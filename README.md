@@ -1,3 +1,5 @@
+<div align="center">
+
 # Abundance Protocol
 
 **Decentralized compute and labor network. Rent GPUs, run agents, settle on Bitcoin.**
@@ -5,6 +7,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A1-ec4899?style=flat-square)](https://dirgha.ai/contribute)
 
+</div>
 ---
 
 Abundance Protocol is a peer-to-peer network for compute and work. Anyone with a GPU can rent it out, anyone running agents can find capacity, and settlement happens on Bitcoin Lightning — escrowed until the work is verified. No central operator. No platform tax. Anyone can join.
