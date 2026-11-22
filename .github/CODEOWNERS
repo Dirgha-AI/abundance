@@ -1,0 +1,20 @@
+# Temporary: uses @salikshah until @dirghaai/maintainers team is created on GitHub.
+# When teams exist, sed -i 's#@salikshah#@dirghaai/maintainers#' then commit.
+
+# Code owners for Abundance Protocol
+# GitHub uses this to auto-request reviews on PRs.
+# Order matters: later patterns override earlier ones for overlapping paths.
+
+# Default owner — everything not explicitly matched below
+*                               @salikshah
+
+# CI and release
+/.github/workflows/             @salikshah
+/package.json                   @salikshah
+/pnpm-lock.yaml                 @salikshah
+/package-lock.json              @salikshah
+
+# Docs are lower barrier — drive-by fixes welcome
+/README.md                      @salikshah
+/CONTRIBUTING.md                @salikshah
+/docs/                          @salikshah
