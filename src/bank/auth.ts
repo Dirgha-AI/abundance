@@ -446,7 +446,7 @@ export class BankAuthService {
     method: AuthMethod;
     walletAddress?: `0x${string}`;
     familyId?: string;
-  }): { refreshToken: string; jti: string; familyId: string; expiresAt: number } {
+  }): { token: string; refreshToken: string; jti: string; familyId: string; expiresAt: number } {
     const jti = randomBytes(16).toString('hex');
     const familyId = claims.familyId ?? randomBytes(16).toString('hex');
     const now = Math.floor(Date.now() / 1000);
