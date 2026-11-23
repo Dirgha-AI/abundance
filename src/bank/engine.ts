@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
+import { LedgerService } from '../db/ledger.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import {
@@ -78,11 +79,18 @@ export class AbundanceBankEngine {
   private ledger: LedgerTransaction[] = [];
   private auditLog: AuditEvent[] = [];
 
+  /** Durable PostgreSQL double-entry ledger (used when DATABASE_URL/NEON_DATABASE_URL is set). */
+  private readonly dbLedger = new LedgerService();
+
   constructor(
     private readonly taskManager?: TaskManager,
     private readonly consensus?: ConsensusEngine
   ) {
     this.seedDemoState();
+    // Initialize the durable PostgreSQL ledger (non-blocking; no-op when DATABASE_URL is unset).
+    this.dbLedger.init().catch(() => {
+      // Fall back to in-memory state if PostgreSQL is unavailable.
+    });
   }
 
   private seedDemoState(): void {
@@ -487,6 +495,60 @@ export class AbundanceBankEngine {
     });
   }
 
+  /**
+   * Commit a double-entry ledger transaction to PostgreSQL when DATABASE_URL is set.
+   * Every outbound payment produces a debit from the entity and a credit to the counterparty.
+   * Idempotency keys make retried x402 / payroll calls exactly-once.
+   */
+  private async recordLedgerTx(input: {
+    transactionId: string;
+    entityId: string;
+    type: 'x402' | 'escrow_70_20_10' | 'payroll' | 'capital_deposit' | 'bounty_earn' | 'refund';
+    description: string;
+    debitEntityId: string;
+    debitAmountMicro: number;
+    creditEntityId: string;
+    creditAmountMicro: number;
+    idempotencyKey: string;
+    counterparty?: string;
+    counterpartyAddr?: string;
+  }): Promise<void> {
+    if (!process.env.DATABASE_URL && !process.env.NEON_DATABASE_URL) return;
+    try {
+      await this.dbLedger.commitTransaction({
+        transaction: {
+          transactionId: input.transactionId,
+          entityId: input.entityId,
+          type: input.type,
+          description: input.description,
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: input.transactionId,
+            entityId: input.debitEntityId,
+            direction: 'debit',
+            amountMicro: input.debitAmountMicro,
+            counterparty: input.counterparty,
+            counterpartyAddr: input.counterpartyAddr,
+            idempotencyKey: `${input.idempotencyKey}-debit`,
+          },
+          {
+            transactionId: input.transactionId,
+            entityId: input.creditEntityId,
+            direction: 'credit',
+            amountMicro: input.creditAmountMicro,
+            counterparty: input.counterparty,
+            counterpartyAddr: input.counterpartyAddr,
+            idempotencyKey: `${input.idempotencyKey}-credit`,
+          },
+        ],
+      });
+    } catch {
+      // Ledger write failures must not break the in-memory fast path.
+    }
+  }
+
   /** Evaluate Delaware AIC Act treasury guardrails before allowing any outbound payment */
   evaluateOutboundPolicy(
     entity: AutonomousEntity,
@@ -678,6 +740,21 @@ export class AbundanceBankEngine {
       `Settled ${formatTusd8(challenge.amountMicro)} tUSD8 to ${challenge.payeeName} (${mode}) — tx ${txHash.slice(0, 14)}…`
     );
 
+    // Durable double-entry ledger: debit entity, credit payee (idempotent by paymentId).
+    void this.recordLedgerTx({
+      transactionId: transaction.id,
+      entityId: entity.id,
+      type: 'x402',
+      description: transaction.description,
+      debitEntityId: entity.id,
+      debitAmountMicro: challenge.amountMicro,
+      creditEntityId: challenge.payeeAddress,
+      creditAmountMicro: challenge.amountMicro,
+      idempotencyKey: `x402-${challenge.paymentId ?? transaction.id}`,
+      counterparty: challenge.payeeName,
+      counterpartyAddr: challenge.payeeAddress,
+    });
+
     return {
       settled: true,
       challenge,
@@ -774,6 +851,22 @@ export class AbundanceBankEngine {
       'allowed',
       `Earned +${formatTusd8(listing.priceMicro)} tUSD8 from ${listing.sellerName} for "${listing.title}".`
     );
+
+    // Durable double-entry ledger: credit entity with bounty earnings (idempotent by listing+agent).
+    void this.recordLedgerTx({
+      transactionId: tx.id,
+      entityId: entity.id,
+      type: 'bounty_earn',
+      description: tx.description,
+      debitEntityId: listing.sellerAddress,
+      debitAmountMicro: listing.priceMicro,
+      creditEntityId: entity.id,
+      creditAmountMicro: listing.priceMicro,
+      idempotencyKey: `bounty-${listing.id}-${agent.agentId}`,
+      counterparty: listing.sellerName,
+      counterpartyAddr: listing.sellerAddress,
+    });
+
     return tx;
   }
 
@@ -880,6 +973,21 @@ export class AbundanceBankEngine {
       'allowed',
       `Locked ${formatTusd8(amountMicro)} tUSD8 for "${escrow.description}" (task ${taskId}).`
     );
+
+    // Durable double-entry ledger: debit entity, credit escrow (idempotent by escrow id).
+    void this.recordLedgerTx({
+      transactionId: tx.id,
+      entityId: entity.id,
+      type: 'escrow_70_20_10',
+      description: tx.description,
+      debitEntityId: entity.id,
+      debitAmountMicro: amountMicro,
+      creditEntityId: escrow.workerAddress,
+      creditAmountMicro: amountMicro,
+      idempotencyKey: `escrow-${escrow.id}`,
+      counterparty: escrow.workerName,
+      counterpartyAddr: escrow.workerAddress,
+    });
 
     return { created: true, escrow, transaction: tx };
   }
@@ -1128,6 +1236,21 @@ export class AbundanceBankEngine {
         'allowed',
         `Disbursed ${formatTusd8(sch.amountMicro)} tUSD8 to ${sch.payeeName}.`
       );
+
+      // Durable double-entry ledger: debit entity, credit payee (idempotent by schedule+run).
+      void this.recordLedgerTx({
+        transactionId: tx.id,
+        entityId: entity.id,
+        type: 'payroll',
+        description: tx.description,
+        debitEntityId: entity.id,
+        debitAmountMicro: sch.amountMicro,
+        creditEntityId: sch.payeeAddress,
+        creditAmountMicro: sch.amountMicro,
+        idempotencyKey: `payroll-${sch.id}-${sch.runCount}`,
+        counterparty: sch.payeeName,
+        counterpartyAddr: sch.payeeAddress,
+      });
     }
 
     return { executed, blocked };
@@ -1214,6 +1337,21 @@ export class AbundanceBankEngine {
       `Incorporated ${entity.legalName} (${entity.charterId}) with ${formatTusd8(entity.tusd8BalanceMicro)} tUSD8.`
     );
 
+    // Durable double-entry ledger: credit entity with initial capital (idempotent by entity id).
+    void this.recordLedgerTx({
+      transactionId: `inc-${id}`,
+      entityId: id,
+      type: 'capital_deposit',
+      description: `Charter ${entity.charterId} initial capitalization`,
+      debitEntityId: entity.windDownBeneficiary,
+      debitAmountMicro: entity.tusd8BalanceMicro,
+      creditEntityId: id,
+      creditAmountMicro: entity.tusd8BalanceMicro,
+      idempotencyKey: `capital-${id}`,
+      counterparty: entity.sponsoringMember,
+      counterpartyAddr: entity.windDownBeneficiary,
+    });
+
     return { entity, managerAgent };
   }
 
@@ -1278,6 +1416,21 @@ export class AbundanceBankEngine {
         timestamp: new Date().toISOString(),
       });
       this.recordAudit(entity.id, entity.sponsoringMember, 'CAPITAL_DEPOSITED', 'allowed', `Deposited +${formatTusd8(addMicro)} tUSD8.`);
+
+      // Durable double-entry ledger: credit entity with top-up (idempotent by entity+deposit).
+      void this.recordLedgerTx({
+        transactionId: `dep-${entity.id}`,
+        entityId: entity.id,
+        type: 'capital_deposit',
+        description: `Treasury top-up (+${formatTusd8(addMicro)} tUSD8)`,
+        debitEntityId: entity.windDownBeneficiary,
+        debitAmountMicro: addMicro,
+        creditEntityId: entity.id,
+        creditAmountMicro: addMicro,
+        idempotencyKey: `deposit-${entity.id}-${addMicro}`,
+        counterparty: entity.sponsoringMember,
+        counterpartyAddr: entity.windDownBeneficiary,
+      });
     }
 
     return entity;
