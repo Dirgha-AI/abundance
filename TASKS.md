@@ -17,7 +17,10 @@
 - [x] SWOT analysis — SWOT_ANALYSIS.md (vs Gnosis Safe, Fireblocks, Turnkey, x402-foundation, Coinbase AP2)
 - [x] P9: MPC custody (Lit Protocol) + 2-of-3 threshold signer for kill switch / wind-down beneficiary (src/mpc/, src/custody/)
 - [x] P10: Compliance & ops — rate limiting, WAF, SOC 2 logging, KYB/KYC, sanctions screening (src/compliance/)
-- [x] Iterate on SWOT gaps until SOTA — All SWOT-identified gaps addressed
+- [x] Critical red analysis — CRITICAL_RED_ANALYSIS.md (fake claims vs reality, real vulnerabilities)
+- [x] Security checks & signals framework — SECURITY_CHECKS_SIGNALS.md (dev practices, runtime signals, verification checks, emergency signals)
+- [x] Professional security unit tests — tests/security/security.test.ts (56 tests: auth, ledger, on-chain verifier, session keys, custody, compliance)
+- [ ] Iterate on SWOT gaps until SOTA
 
 ## Definition of "100% Competition-Proof / SOTA"
 - Zero-custody: no raw private keys on web server; MPC threshold signing
@@ -36,7 +39,21 @@
 |---|---|
 | `npx tsc --noEmit` | 0 errors (except WalletConnect v1/v2 API mismatch — v2 SDK pending registry) |
 | `npx tsx --test src/bank/auth.test.ts src/bank/engine.test.ts` | 7/7 pass |
-| `npx vitest run` | 11/11 files pass, 132 tests pass (4 pre-existing mesh failures unchanged) |
+| `npx vitest run` | 12/12 files pass, 188 tests pass (4 pre-existing mesh failures unchanged) |
+| `npx vitest run tests/security/` | 56/56 security tests pass |
 | Android Path B | 13 Kotlin files, Gradle build, manifest, network security config — ready for Android Studio build |
 | MPC Custody | 2-of-3 multisig, Lit Protocol client, kill switch custody enforcement — 7/7 bank tests pass |
 | Compliance & Ops | SOC 2 logging, rate limiting, WAF, KYB/KYC, sanctions screening, API keys — 7/7 bank tests pass |
+
+## Critical Gaps Remaining (from CRITICAL_RED_ANALYSIS.md)
+- No CSRF protection on state-changing endpoints
+- No CORS configuration
+- No JWT refresh token rotation
+- No MFA enforcement for high-value ops
+- PostgreSQL ledger not tested against real DB (no local DB)
+- Lit Protocol MPC in simulation mode only (no real network connection)
+- WalletConnect v1 installed (deprecated), v2 not on npm registry
+- Android native build not compiled/tested (no Android SDK)
+- Foundry fuzz tests not executed (Foundry not installed)
+- No penetration test, no SOC 2 certification
+- Certificate pinning uses placeholder SPKI pins
