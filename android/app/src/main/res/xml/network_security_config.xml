@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">abundance.bank</domain>
+        <domain includeSubdomains="true">rpc-test.qday.info</domain>
+        <pin-set expiration="2027-11-23">
+            <!-- SHA-256 hashes of the SPKI pins for Abundance Bank TLS certificates -->
+            <!-- Replace with actual pins after certificate deployment -->
+            <pin digest="SHA-256">REPLACE_WITH_ACTUAL_SPKI_PIN</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

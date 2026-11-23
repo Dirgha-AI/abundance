@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Abundance Bank</string>
+    <string name="title_treasury">Treasury</string>
+    <string name="title_x402">x402 Payments</string>
+    <string name="title_escrow">Escrow</string>
+    <string name="title_payroll">Payroll</string>
+    <string name="title_charter">Charter</string>
+    <string name="button_sign_in">Sign In</string>
+    <string name="button_sign_out">Sign Out</string>
+    <string name="button_disarm_kill_switch">Disarm Kill Switch</string>
+    <string name="button_approve_spend">Appro&#173;ve Spend</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+    <string name="error_network">Network error. Please check your connection.</string>
+    <string name="error_auth">Authentication required.</string>
+    <string name="error_biometric">Biometric authentication failed.</string>
+    <string name="error_integrity">Device integrity check failed. Rooted or tampered device detected.</string>
+    <string name="label_tusd8_balance">tUSD8 Balance</string>
+    <string name="label_kill_switch">Emergency Kill Switch</string>
+    <string name="label_per_tx_cap">Per-Transaction Cap</string>
+    <string name="label_daily_cap">Daily Spend Cap</string>
+</resources>

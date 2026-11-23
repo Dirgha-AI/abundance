@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="abundance_blue">#1F40FF</color>
+    <color name="abundance_bg">#FAFAFB</color>
+    <color name="abundance_surface">#FFFFFF</color>
+    <color name="abundance_on_surface">#0D1117</color>
+    <color name="abundance_error">#B91C1C</color>
+    <color name="abundance_success">#0F766E</color>
+    <color name="abundance_warning">#B45309</color>
+    <color name="abundance_text_secondary">#59636E</color>
+    <color name="abundance_border">#E4E6EB</color>
+</resources>

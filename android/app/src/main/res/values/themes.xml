@@ -1,0 +1,19 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.AbundanceBank" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/abundance_blue</item>
+        <item name="android:windowBackground">@color/abundance_bg</item>
+        <item name="materialThemeOverlay">@style/ThemeOverlay.AbundanceBank</item>
+    </style>
+
+    <style name="ThemeOverlay.AbundanceBank" parent="">
+        <item name="colorPrimary">@color/abundance_blue</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+    </style>
+
+    <!-- Secure theme for sensitive screens (blocks screenshots) -->
+    <style name="Theme.AbundanceBank.Secure" parent="Theme.AbundanceBank">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+    </style>
+</resources>
