@@ -531,14 +531,23 @@ export class BankAuthService {
     refreshToken: string;
     expiresAt: number;
   } | null {
-    const payload = this.verifyJWTRefreshToken(refreshToken);
-    if (!payload) return null;
+    // Decode the JWT to get the jti without checking revocation
+    const payload = this.verifyJWT<JWTPayload>(refreshToken);
+    if (!payload || payload.type !== 'refresh') return null;
 
     const record = this.refreshTokens.get(payload.jti);
     if (!record) return null;
 
     const family = this.refreshTokenFamilies.get(record.familyId);
-    if (!family || family.revoked) return null;
+    if (!family) return null;
+
+    if (family.revoked) return null;
+
+    // If token is already revoked, this is theft - revoke entire family
+    if (record.revoked) {
+      family.revoked = true;
+      return null;
+    }
 
     // Revoke the old refresh token (rotation)
     record.revoked = true;
