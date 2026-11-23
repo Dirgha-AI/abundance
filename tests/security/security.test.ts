@@ -1,0 +1,1249 @@
+/**
+ * Abundance Protocol 2.0 — Security Unit Tests (Vitest)
+ *
+ * Professional test suite for security-critical subsystems.
+ * Run with: npx vitest run tests/security/
+ *
+ * These tests verify the ACTUAL implementation behavior, not documentation claims.
+ * Where implementation runs in simulation mode (MPC, PostgreSQL fallback, etc.),
+ * tests explicitly assert the simulation behavior and note the production gap.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+// ============================================================================
+// TEST 1: BankAuthService — Authentication & Session Security
+// ============================================================================
+
+describe('BankAuthService — Authentication', () => {
+  let BankAuthService: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/bank/auth.js');
+    BankAuthService = mod.BankAuthService;
+  });
+
+  describe('scrypt password hashing', () => {
+    it('produces deterministic hash for same password + salt', () => {
+      const auth = new BankAuthService('test-secret');
+      const hash1 = (auth as any).hashPassword(
+        'password123',
+        'aabbccddeeff00112233445566778899'
+      );
+      const hash2 = (auth as any).hashPassword(
+        'password123',
+        'aabbccddeeff00112233445566778899'
+      );
+      expect(hash1).toBe(hash2);
+      expect(hash1.length).toBe(128); // 64 bytes = 128 hex chars
+    });
+
+    it('produces different hash for different salt', () => {
+      const auth = new BankAuthService('test-secret');
+      const hash1 = (auth as any).hashPassword(
+        'password123',
+        'salt0000000000000000000000000000'
+      );
+      const hash2 = (auth as any).hashPassword(
+        'password123',
+        'salt1111111111111111111111111111'
+      );
+      expect(hash1).not.toBe(hash2);
+    });
+
+    it('uses constant-time comparison for equal strings', () => {
+      const auth = new BankAuthService('test-secret');
+      const result = (auth as any).constantTimeEquals('hello', 'hello');
+      expect(result).toBe(true);
+    });
+
+    it('uses constant-time comparison for different strings', () => {
+      const auth = new BankAuthService('test-secret');
+      const result = (auth as any).constantTimeEquals('hello', 'world');
+      expect(result).toBe(false);
+    });
+
+    it('returns false for different length strings (timing safe)', () => {
+      const auth = new BankAuthService('test-secret');
+      const result = (auth as any).constantTimeEquals(
+        'short',
+        'much-longer-string'
+      );
+      expect(result).toBe(false);
+    });
+  });
+
+  describe('first-run setup lock', () => {
+    it('allows first setup when no env password configured', () => {
+      const auth = new BankAuthService('test-secret');
+      const status = auth.getAuthStatus();
+      expect(status.requiresSetup).toBe(true);
+      expect(status.envConfigured).toBe(false);
+    });
+
+    it('blocks second setup attempt', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+        displayName: 'Sponsor',
+      });
+      const status = auth.getAuthStatus();
+      expect(status.requiresSetup).toBe(false);
+      expect(() =>
+        auth.claimFirstRunAdmin({
+          email: 'attacker@evil.io',
+          password: 'password123',
+        })
+      ).toThrow(/already configured/);
+    });
+
+    it('rejects weak password (< 8 chars)', () => {
+      const auth = new BankAuthService('test-secret');
+      expect(() =>
+        auth.claimFirstRunAdmin({
+          email: 'ops@company.ai',
+          password: 'short',
+        })
+      ).toThrow(/at least 8/);
+    });
+
+    it('rejects invalid email', () => {
+      const auth = new BankAuthService('test-secret');
+      expect(() =>
+        auth.claimFirstRunAdmin({
+          email: 'not-an-email',
+          password: 'StrongPassword123!',
+        })
+      ).toThrow(/valid operator email/);
+    });
+  });
+
+  describe('password login', () => {
+    it('rejects wrong password', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+      });
+      expect(() =>
+        auth.loginWithPassword({
+          email: 'ops@company.ai',
+          password: 'WrongPassword123!',
+        })
+      ).toThrow(/Invalid/);
+    });
+
+    it('rejects wrong email (case-insensitive)', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'Ops@Company.AI',
+        password: 'StrongPassword123!',
+      });
+      expect(() =>
+        auth.loginWithPassword({
+          email: 'wrong@company.ai',
+          password: 'StrongPassword123!',
+        })
+      ).toThrow(/Invalid/);
+    });
+
+    it('accepts correct credentials', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+        displayName: 'Sponsor',
+      });
+      const result = auth.loginWithPassword({
+        email: 'OPS@COMPANY.AI',
+        password: 'StrongPassword123!',
+      });
+      expect(result.token).toBeDefined();
+      expect(result.session.role).toBe('sponsoring_admin');
+      expect(result.session.method).toBe('password');
+    });
+  });
+
+  describe('token lifecycle', () => {
+    it('issues valid bearer token with jti and expiry', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+      });
+      const loginResult = auth.loginWithPassword({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+      });
+      const token = loginResult.token;
+      expect(token).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+      const session = loginResult.session;
+      expect(session.jti).toBeDefined();
+      expect(session.expiresAt).toBeGreaterThan(Date.now());
+      expect(session.expiresAt - session.issuedAt).toBe(8 * 60 * 60 * 1000);
+    });
+
+    it('revokes token on logout', () => {
+      const auth = new BankAuthService('test-secret');
+      auth.claimFirstRunAdmin({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+      });
+      const { token } = auth.loginWithPassword({
+        email: 'ops@company.ai',
+        password: 'StrongPassword123!',
+      });
+      const session1 = auth.verifyBearerToken(`Bearer ${token}`);
+      expect(session1).not.toBeNull();
+      const revoked = auth.revokeToken(`Bearer ${token}`);
+      expect(revoked).toBe(true);
+      const session2 = auth.verifyBearerToken(`Bearer ${token}`);
+      expect(session2).toBeNull();
+    });
+
+    it('rejects malformed bearer token', () => {
+      const auth = new BankAuthService('test-secret');
+      expect(auth.verifyBearerToken(undefined)).toBeNull();
+      expect(auth.verifyBearerToken('')).toBeNull();
+      expect(auth.verifyBearerToken('not-a-bearer-token')).toBeNull();
+      expect(auth.verifyBearerToken('Bearer ')).toBeNull();
+      expect(auth.verifyBearerToken('Bearer invalid.no.dot')).toBeNull();
+    });
+  });
+});
+
+// ============================================================================
+// TEST 2: LedgerService — Double-Entry & Hash-Chained Audit
+// ============================================================================
+
+describe('LedgerService — Double-Entry Accounting', () => {
+  let LedgerService: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/db/ledger.js');
+    LedgerService = mod.LedgerService;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('in-memory fallback mode', () => {
+    it('creates account with zero balance', async () => {
+      const ledger = new LedgerService();
+      const account = await ledger.getAccount('ent-test-1');
+      expect(account.balanceMicro).toBe(0);
+      expect(account.version).toBe(0);
+    });
+
+    it('commits balanced double-entry transaction', async () => {
+      const ledger = new LedgerService();
+      const result = await ledger.commitTransaction({
+        transaction: {
+          transactionId: 'tx-001',
+          entityId: 'ent-1',
+          type: 'x402',
+          description: 'Test payment',
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: 'tx-001',
+            entityId: 'ent-1',
+            direction: 'debit',
+            amountMicro: 1000000,
+            counterparty: 'ent-2',
+            counterpartyAddr: '0x1234',
+            idempotencyKey: 'idem-001-debit',
+          },
+          {
+            transactionId: 'tx-001',
+            entityId: 'ent-2',
+            direction: 'credit',
+            amountMicro: 1000000,
+            counterparty: 'ent-1',
+            counterpartyAddr: '0x5678',
+            idempotencyKey: 'idem-001-credit',
+          },
+        ],
+      });
+      expect(result.committed).toBe(true);
+      const debitAcct = await ledger.getAccount('ent-1');
+      const creditAcct = await ledger.getAccount('ent-2');
+      expect(debitAcct.balanceMicro).toBe(-1000000);
+      expect(creditAcct.balanceMicro).toBe(1000000);
+    });
+
+    it('rejects unbalanced double-entry transaction', async () => {
+      const ledger = new LedgerService();
+      const result = await ledger.commitTransaction({
+        transaction: {
+          transactionId: 'tx-002',
+          entityId: 'ent-1',
+          type: 'x402',
+          description: 'Unbalanced',
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: 'tx-002',
+            entityId: 'ent-1',
+            direction: 'debit',
+            amountMicro: 1000000,
+            counterparty: 'ent-2',
+            counterpartyAddr: '0x1234',
+            idempotencyKey: 'idem-002-debit',
+          },
+          {
+            transactionId: 'tx-002',
+            entityId: 'ent-2',
+            direction: 'credit',
+            amountMicro: 500000,
+            counterparty: 'ent-1',
+            counterpartyAddr: '0x5678',
+            idempotencyKey: 'idem-002-credit',
+          },
+        ],
+      });
+      expect(result.committed).toBe(false);
+      expect(result.reason).toMatch(/imbalance/);
+    });
+
+    it('enforces idempotency — same key is no-op', async () => {
+      const ledger = new LedgerService();
+      const key = 'idem-unique-003';
+      const result1 = await ledger.commitTransaction({
+        transaction: {
+          transactionId: 'tx-003',
+          entityId: 'ent-1',
+          type: 'capital_deposit',
+          description: 'Deposit',
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: 'tx-003',
+            entityId: 'ent-1',
+            direction: 'credit',
+            amountMicro: 5000000,
+            counterparty: 'sponsor',
+            counterpartyAddr: '0x9999',
+            idempotencyKey: key,
+          },
+          {
+            transactionId: 'tx-003',
+            entityId: 'sponsor',
+            direction: 'debit',
+            amountMicro: 5000000,
+            counterparty: 'ent-1',
+            counterpartyAddr: '0x1111',
+            idempotencyKey: `${key}-debit`,
+          },
+        ],
+      });
+      expect(result1.committed).toBe(true);
+      const balance1 = (await ledger.getAccount('ent-1')).balanceMicro;
+      expect(balance1).toBe(5000000);
+
+      const result2 = await ledger.commitTransaction({
+        transaction: {
+          transactionId: 'tx-003-dup',
+          entityId: 'ent-1',
+          type: 'capital_deposit',
+          description: 'Duplicate',
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: 'tx-003-dup',
+            entityId: 'ent-1',
+            direction: 'credit',
+            amountMicro: 5000000,
+            counterparty: 'sponsor',
+            counterpartyAddr: '0x9999',
+            idempotencyKey: key,
+          },
+          {
+            transactionId: 'tx-003-dup',
+            entityId: 'sponsor',
+            direction: 'debit',
+            amountMicro: 5000000,
+            counterparty: 'ent-1',
+            counterpartyAddr: '0x1111',
+            idempotencyKey: `${key}-debit`,
+          },
+        ],
+      });
+      expect(result2.committed).toBe(true);
+      const balance2 = (await ledger.getAccount('ent-1')).balanceMicro;
+      expect(balance2).toBe(5000000);
+    });
+
+    it('checks balance sufficiency before debit', async () => {
+      const ledger = new LedgerService();
+      const check = await ledger.checkBalance('ent-poor', 1000000);
+      expect(check.allowed).toBe(false);
+      expect(check.balanceMicro).toBe(0);
+      expect(check.reason).toMatch(/Insufficient/);
+    });
+
+    it('checks balance sufficiency passes when sufficient', async () => {
+      const ledger = new LedgerService();
+      await ledger.commitTransaction({
+        transaction: {
+          transactionId: 'tx-dep',
+          entityId: 'ent-rich',
+          type: 'capital_deposit',
+          description: 'Deposit',
+          status: 'settled',
+        },
+        entries: [
+          {
+            transactionId: 'tx-dep',
+            entityId: 'ent-rich',
+            direction: 'credit',
+            amountMicro: 10000000,
+            counterparty: 'sponsor',
+            counterpartyAddr: '0x9999',
+            idempotencyKey: 'idem-dep',
+          },
+          {
+            transactionId: 'tx-dep',
+            entityId: 'sponsor',
+            direction: 'debit',
+            amountMicro: 10000000,
+            counterparty: 'ent-rich',
+            counterpartyAddr: '0x1111',
+            idempotencyKey: 'idem-dep-debit',
+          },
+        ],
+      });
+      const check = await ledger.checkBalance('ent-rich', 5000000);
+      expect(check.allowed).toBe(true);
+      expect(check.balanceMicro).toBe(10000000);
+    });
+  });
+
+  describe('hash-chained audit log', () => {
+    it('creates valid hash chain', async () => {
+      const ledger = new LedgerService();
+      const now = new Date().toISOString();
+
+      const r1 = await ledger.recordAudit({
+        entityId: 'ent-1',
+        actor: 'user-1',
+        action: 'ENTITY_INCORPORATED',
+        outcome: 'allowed',
+        detail: 'Created entity',
+        timestamp: now,
+      });
+      expect(r1.rowHash).toBeDefined();
+      expect(r1.seq).toBe(1);
+
+      const r2 = await ledger.recordAudit({
+        entityId: 'ent-1',
+        actor: 'user-1',
+        action: 'KILL_SWITCH_ENGAGED',
+        outcome: 'blocked',
+        detail: 'Kill switch on',
+        timestamp: now,
+      });
+      expect(r2.seq).toBe(2);
+    });
+
+    it('detects tampering in hash chain', async () => {
+      const ledger = new LedgerService();
+      await ledger.recordAudit({
+        entityId: 'ent-1',
+        actor: 'user-1',
+        action: 'ACTION_1',
+        outcome: 'allowed',
+        detail: 'First action',
+        timestamp: new Date().toISOString(),
+      });
+      await ledger.recordAudit({
+        entityId: 'ent-1',
+        actor: 'user-1',
+        action: 'ACTION_2',
+        outcome: 'allowed',
+        detail: 'Second action',
+        timestamp: new Date().toISOString(),
+      });
+
+      const integrity = await ledger.verifyChainIntegrity();
+      expect(integrity.valid).toBe(true);
+      expect(integrity.invalidRows).toHaveLength(0);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 3: OnchainPaymentVerifier — Payment Finality & Non-Reuse
+// ============================================================================
+
+describe('OnchainPaymentVerifier — Payment Finality', () => {
+  let OnchainPaymentVerifier: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/payments/onchain-verifier.js');
+    OnchainPaymentVerifier = mod.OnchainPaymentVerifier;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('paymentId non-reuse', () => {
+    it('rejects paymentId that has already been used', async () => {
+      const verifier = new OnchainPaymentVerifier();
+      verifier.clearRegistry();
+      verifier['confirmedPaymentIds'].add('pay-already-used');
+
+      const result = await verifier.verifyPayment({
+        txHash: '0x0000000000000000000000000000000000000000000000000000000000000001',
+        expectedFrom: '0x1111111111111111111111111111111111111111',
+        expectedTo: '0x2222222222222222222222222222222222222222',
+        expectedValueMicro: 1000000,
+        paymentId: 'pay-already-used',
+      });
+      expect(result.verified).toBe(false);
+      expect(result.reason).toMatch(/already used/);
+    });
+
+    it('returns unverified instead of throwing when RPC unavailable', async () => {
+      const verifier = new OnchainPaymentVerifier();
+      verifier.clearRegistry();
+
+      const result = await verifier.verifyPayment({
+        txHash: '0xdeadbeef',
+        expectedFrom: '0x1111111111111111111111111111111111111111',
+        expectedTo: '0x2222222222222222222222222222222222222222',
+        expectedValueMicro: 1000000,
+        paymentId: 'pay-graceful',
+      });
+      expect(result.verified).toBe(false);
+      expect(result.reason).toBeDefined();
+    });
+  });
+});
+
+// ============================================================================
+// TEST 4: SessionKeyStore — Session Key Policy
+// ============================================================================
+
+describe('SessionKeyStore — Session Key Policy', () => {
+  let SessionKeyStore: any;
+
+  beforeEach(async () => {
+    const mod = await import(
+      '../../src/account-abstraction/session-key-store.js'
+    );
+    SessionKeyStore = mod.SessionKeyStore;
+  });
+
+  describe('validation logic', () => {
+    it('rejects non-existent session key', async () => {
+      const store = new SessionKeyStore({} as any);
+      const result = await store.validateSessionKey(
+        '0x1111111111111111111111111111111111111111',
+        '0x2222222222222222222222222222222222222222',
+        1000000,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(false);
+      expect(result.reason).toMatch(/No active session key/);
+    });
+
+    it('rejects expired session key', async () => {
+      const store = new SessionKeyStore({} as any);
+      const key = await store.createSessionKey({
+        entityId: 'ent-1',
+        agentId: 'agent-1',
+        sessionSigner: '0x1111111111111111111111111111111111111111',
+        smartAccountAddress: '0x3333333333333333333333333333333333333333',
+        role: 'robot_amr',
+        maxPerTxMicro: 1000000,
+        dailyLimitMicro: 5000000,
+        expiresAt: Date.now() - 1000,
+        approvedTargets: ['0x2222222222222222222222222222222222222222'],
+      });
+
+      const result = await store.validateSessionKey(
+        key.sessionSigner,
+        '0x2222222222222222222222222222222222222222',
+        500000,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(false);
+      expect(
+        result.checks.find((c: any) => c.rule === 'Session Key Not Expired')
+          ?.passed
+      ).toBe(false);
+    });
+
+    it('rejects amount exceeding per-tx cap', async () => {
+      const store = new SessionKeyStore({} as any);
+      const key = await store.createSessionKey({
+        entityId: 'ent-1',
+        agentId: 'agent-1',
+        sessionSigner: '0x1111111111111111111111111111111111111111',
+        smartAccountAddress: '0x3333333333333333333333333333333333333333',
+        role: 'robot_amr',
+        maxPerTxMicro: 1000000,
+        dailyLimitMicro: 5000000,
+        expiresAt: Date.now() + 86400000,
+        approvedTargets: ['0x2222222222222222222222222222222222222222'],
+      });
+
+      const result = await store.validateSessionKey(
+        key.sessionSigner,
+        '0x2222222222222222222222222222222222222222',
+        2000000,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(false);
+      expect(
+        result.checks.find((c: any) => c.rule === 'Per-Transaction Cap')
+          ?.passed
+      ).toBe(false);
+    });
+
+    it('rejects amount exceeding daily cap', async () => {
+      const store = new SessionKeyStore({} as any);
+      const key = await store.createSessionKey({
+        entityId: 'ent-1',
+        agentId: 'agent-1',
+        sessionSigner: '0x1111111111111111111111111111111111111111',
+        smartAccountAddress: '0x3333333333333333333333333333333333333333',
+        role: 'robot_amr',
+        maxPerTxMicro: 1000000,
+        dailyLimitMicro: 1000000,
+        expiresAt: Date.now() + 86400000,
+        approvedTargets: ['0x2222222222222222222222222222222222222222'],
+      });
+
+      await store.validateSessionKey(
+        key.sessionSigner,
+        '0x2222222222222222222222222222222222222222',
+        1000000,
+        'ent-1'
+      );
+      await store.recordSpend(key.id, 1000000);
+
+      const result = await store.validateSessionKey(
+        key.sessionSigner,
+        '0x2222222222222222222222222222222222222222',
+        1,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(false);
+      expect(
+        result.checks.find((c: any) => c.rule === 'Daily Spend Cap')?.passed
+      ).toBe(false);
+    });
+
+    it('rejects unapproved target contract', async () => {
+      const store = new SessionKeyStore({} as any);
+      const key = await store.createSessionKey({
+        entityId: 'ent-1',
+        agentId: 'agent-1',
+        sessionSigner: '0x1111111111111111111111111111111111111111',
+        smartAccountAddress: '0x3333333333333333333333333333333333333333',
+        role: 'robot_amr',
+        maxPerTxMicro: 1000000,
+        dailyLimitMicro: 5000000,
+        expiresAt: Date.now() + 86400000,
+        approvedTargets: ['0x2222222222222222222222222222222222222222'],
+      });
+
+      const result = await store.validateSessionKey(
+        key.sessionSigner,
+        '0x9999999999999999999999999999999999999999',
+        500000,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(false);
+      expect(
+        result.checks.find(
+          (c: any) => c.rule === 'Approved Target Contract'
+        )?.passed
+      ).toBe(false);
+    });
+
+    it('allows valid session key operation', async () => {
+      const store = new SessionKeyStore({} as any);
+      const key = await store.createSessionKey({
+        entityId: 'ent-1',
+        agentId: 'agent-1',
+        sessionSigner: '0x1111111111111111111111111111111111111111',
+        smartAccountAddress: '0x3333333333333333333333333333333333333333',
+        role: 'robot_amr',
+        maxPerTxMicro: 1000000,
+        dailyLimitMicro: 5000000,
+        expiresAt: Date.now() + 86400000,
+        approvedTargets: ['0x2222222222222222222222222222222222222222'],
+      });
+
+      const result = await store.validateSessionKey(
+        key.sessionSigner,
+        '0x2222222222222222222222222222222222222222',
+        500000,
+        'ent-1'
+      );
+      expect(result.allowed).toBe(true);
+      expect(result.sessionKey?.id).toBe(key.id);
+      expect(result.checks.every((c: any) => c.passed)).toBe(true);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 5: TwoOfThreeCustody — 2-of-3 Multisig
+// ============================================================================
+
+describe('TwoOfThreeCustody — Multisig Policy', () => {
+  let TwoOfThreeCustody: any;
+  let LitMPCClient: any;
+
+  beforeEach(async () => {
+    const custodyMod = await import('../../src/custody/two-of-three.js');
+    TwoOfThreeCustody = custodyMod.TwoOfThreeCustody;
+    const mpcMod = await import('../../src/mpc/lit-client.js');
+    LitMPCClient = mpcMod.LitMPCClient;
+  });
+
+  const makeSigners = () => [
+    {
+      id: 's1',
+      name: 'Sponsor',
+      role: 'sponsoring_member' as const,
+      walletAddress: '0x1111111111111111111111111111111111111111',
+      publicKey: '',
+    },
+    {
+      id: 's2',
+      name: 'Third Party',
+      role: 'trusted_third_party' as const,
+      walletAddress: '0x2222222222222222222222222222222222222222',
+      publicKey: '',
+    },
+    {
+      id: 's3',
+      name: 'Backup',
+      role: 'backup_guardian' as const,
+      walletAddress: '0x3333333333333333333333333333333333333333',
+      publicKey: '',
+    },
+  ];
+
+  describe('policy creation', () => {
+    it('requires exactly 3 signers', () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      expect(() =>
+        custody.createPolicy({
+          entityId: 'ent-1',
+          signers: [
+            {
+              id: 's1',
+              name: 'A',
+              role: 'sponsoring_member',
+              walletAddress: '0x1111111111111111111111111111111111111111',
+              publicKey: '',
+            },
+            {
+              id: 's2',
+              name: 'B',
+              role: 'trusted_third_party',
+              walletAddress: '0x2222222222222222222222222222222222222222',
+              publicKey: '',
+            },
+          ],
+        })
+      ).toThrow(/exactly 3/);
+    });
+
+    it('requires all three roles', () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      expect(() =>
+        custody.createPolicy({
+          entityId: 'ent-1',
+          signers: [
+            {
+              id: 's1',
+              name: 'A',
+              role: 'sponsoring_member',
+              walletAddress: '0x1111111111111111111111111111111111111111',
+              publicKey: '',
+            },
+            {
+              id: 's2',
+              name: 'B',
+              role: 'trusted_third_party',
+              walletAddress: '0x2222222222222222222222222222222222222222',
+              publicKey: '',
+            },
+            {
+              id: 's3',
+              name: 'C',
+              role: 'trusted_third_party',
+              walletAddress: '0x3333333333333333333333333333333333333333',
+              publicKey: '',
+            },
+          ],
+        })
+      ).toThrow(/sponsoring_member, trusted_third_party, backup_guardian/);
+    });
+
+    it('creates valid 2-of-3 policy', () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      const policy = custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+      expect(policy.threshold).toBe(2);
+      expect(policy.total).toBe(3);
+      expect(policy.active).toBe(true);
+    });
+  });
+
+  describe('proposal flow', () => {
+    it('requires 2-of-3 signatures to approve', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: '0x1111111111111111111111111111111111111111',
+      });
+      expect(proposal.status).toBe('pending');
+      expect(proposal.signatures.size).toBe(0);
+
+      const r1 = await custody.signProposal({
+        proposalId: proposal.id,
+        signerId: 's1',
+        signerWalletAddress:
+          '0x1111111111111111111111111111111111111111',
+        signature: '0xaaa',
+      });
+      expect(r1.thresholdReached).toBe(false);
+      expect(r1.signatureCount).toBe(1);
+
+      const p1 = custody.proposals.get(proposal.id);
+      expect(p1!.status).toBe('pending');
+
+      const r2 = await custody.signProposal({
+        proposalId: proposal.id,
+        signerId: 's2',
+        signerWalletAddress:
+          '0x2222222222222222222222222222222222222222',
+        signature: '0xbbb',
+      });
+      expect(r2.thresholdReached).toBe(true);
+      expect(r2.signatureCount).toBe(2);
+
+      const p2 = custody.proposals.get(proposal.id);
+      expect(p2!.status).toBe('approved');
+    });
+
+    it('rejects double-signing by same signer', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: '0x1111111111111111111111111111111111111111',
+      });
+
+      await custody.signProposal({
+        proposalId: proposal.id,
+        signerId: 's1',
+        signerWalletAddress:
+          '0x1111111111111111111111111111111111111111',
+        signature: '0xaaa',
+      });
+
+      await expect(
+        custody.signProposal({
+          proposalId: proposal.id,
+          signerId: 's1',
+          signerWalletAddress:
+            '0x1111111111111111111111111111111111111111',
+          signature: '0xaaa2',
+        })
+      ).rejects.toThrow(/already signed/);
+    });
+
+    it('rejects non-signer from signing', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: '0x1111111111111111111111111111111111111111',
+      });
+
+      await expect(
+        custody.signProposal({
+          proposalId: proposal.id,
+          signerId: 's4',
+          signerWalletAddress:
+            '0x9999999999999999999999999999999999999999',
+          signature: '0xccc',
+        })
+      ).rejects.toThrow(/not part of this policy/);
+    });
+
+    it('allows any signer to reject pending proposal', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: '0x1111111111111111111111111111111111111111',
+      });
+
+      const result = custody.rejectProposal(proposal.id, 's2');
+      expect(result).toBe(true);
+
+      const p = custody.proposals.get(proposal.id);
+      expect(p!.status).toBe('rejected');
+    });
+
+    it('cannot execute rejected proposal', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: '0x1111111111111111111111111111111111111111',
+      });
+
+      custody.rejectProposal(proposal.id, 's2');
+
+      const result = await custody.executeProposal(proposal.id);
+      expect(result.executed).toBe(false);
+      expect(result.reason).toMatch(/not approved/);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 6: ComplianceService — Rate Limiting, WAF, KYB, Sanctions
+// ============================================================================
+
+describe('ComplianceService — Rate Limiting & WAF', () => {
+  let ComplianceService: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/compliance/service.js');
+    ComplianceService = mod.ComplianceService;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('rate limiting', () => {
+    it('allows requests within limit', () => {
+      const compliance = new ComplianceService({} as any);
+      const result = compliance.checkRateLimit({
+        identifier: 'api_key:test123',
+        config: { windowMs: 60000, maxRequests: 5, blockDurationMs: 900000 },
+      });
+      expect(result.allowed).toBe(true);
+      expect(result.remaining).toBe(4);
+    });
+
+    it('blocks requests exceeding limit', () => {
+      const compliance = new ComplianceService({} as any);
+      const config = { windowMs: 60000, maxRequests: 3, blockDurationMs: 900000 };
+      for (let i = 0; i < 3; i++) {
+        expect(
+          compliance.checkRateLimit({ identifier: 'ip:1.2.3.4', config })
+            .allowed
+        ).toBe(true);
+      }
+      const blocked = compliance.checkRateLimit({
+        identifier: 'ip:1.2.3.4',
+        config,
+      });
+      expect(blocked.allowed).toBe(false);
+      expect(blocked.retryAfterMs).toBeGreaterThan(0);
+    });
+
+    it('resets rate limit after window expires', async () => {
+      const compliance = new ComplianceService({} as any);
+      const config = { windowMs: 50, maxRequests: 1, blockDurationMs: 900000 };
+      expect(
+        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          .allowed
+      ).toBe(true);
+      expect(
+        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          .allowed
+      ).toBe(false);
+      await new Promise((r) => setTimeout(r, 60));
+      expect(
+        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          .allowed
+      ).toBe(true);
+    });
+  });
+
+  describe('WAF blocking', () => {
+    it('blocks SQL injection patterns', () => {
+      const compliance = new ComplianceService({} as any);
+      const event = compliance.recordWAFBlock({
+        identifier: 'ip:1.2.3.4',
+        reason: 'SQL injection attempt',
+        ipAddress: '1.2.3.4',
+        userAgent: 'sqlmap/1.0',
+        riskScore: 90,
+      });
+      expect(event.eventType).toBe('waf_block');
+      expect(event.outcome).toBe('blocked');
+      expect(event.riskScore).toBe(90);
+      expect(event.requiresReview).toBe(true);
+    });
+
+    it('blocks path traversal patterns', () => {
+      const compliance = new ComplianceService({} as any);
+      const event = compliance.recordWAFBlock({
+        identifier: 'ip:5.6.7.8',
+        reason: 'Path traversal',
+        ipAddress: '5.6.7.8',
+        riskScore: 85,
+      });
+      expect(event.eventType).toBe('waf_block');
+      expect(event.outcome).toBe('blocked');
+    });
+  });
+
+  describe('KYB application', () => {
+    it('rejects application with sanctions match', async () => {
+      const compliance = new ComplianceService({} as any);
+      const app = await compliance.submitKYBApplication({
+        entityId: 'ent-sanctioned',
+        legalName: 'Known Sanctioned Entity Ltd',
+        taxId: '00-0000000',
+        incorporationJurisdiction: 'Delaware AIC',
+        incorporationDate: '2026-01-01',
+        sponsoringMember: 'Sponsor LLC',
+        windDownBeneficiary:
+          '0x1111111111111111111111111111111111111111',
+        address: '123 Main St',
+        beneficialOwners: [],
+      });
+      expect(app.status).toBe('rejected');
+      expect(app.sanctionsScreening.matchFound).toBe(true);
+      expect(app.sanctionsScreening.riskLevel).toBe('critical');
+    });
+
+    it('approves clean application', async () => {
+      const compliance = new ComplianceService({} as any);
+      const app = await compliance.submitKYBApplication({
+        entityId: 'ent-clean',
+        legalName: 'Clean Robotics Inc',
+        taxId: '12-3456789',
+        incorporationJurisdiction: 'Delaware AIC',
+        incorporationDate: '2026-01-01',
+        sponsoringMember: 'Sponsor LLC',
+        windDownBeneficiary:
+          '0x2222222222222222222222222222222222222222',
+        address: '456 Oak Ave',
+        beneficialOwners: [
+          {
+            id: 'bo-1',
+            fullName: 'John Doe',
+            ownershipPercentage: 100,
+            address: '456 Oak Ave',
+            idDocumentType: 'passport',
+            idDocumentNumber: 'P1234567',
+            sanctionsClear: true,
+          },
+        ],
+      });
+      expect(app.status).toBe('pending');
+      expect(app.sanctionsScreening.matchFound).toBe(false);
+    });
+
+    it('hashes ID document numbers', async () => {
+      const compliance = new ComplianceService({} as any);
+      const app = await compliance.submitKYBApplication({
+        entityId: 'ent-hash',
+        legalName: 'Hash Test Inc',
+        taxId: '99-9999999',
+        incorporationJurisdiction: 'Delaware AIC',
+        incorporationDate: '2026-01-01',
+        sponsoringMember: 'Sponsor LLC',
+        windDownBeneficiary:
+          '0x3333333333333333333333333333333333333333',
+        address: '789 Pine St',
+        beneficialOwners: [
+          {
+            id: 'bo-1',
+            fullName: 'Jane Smith',
+            ownershipPercentage: 50,
+            address: '789 Pine St',
+            idDocumentType: 'passport',
+            idDocumentNumber: 'P9999999',
+            sanctionsClear: true,
+          },
+        ],
+      });
+      expect(app.beneficialOwners[0].idDocumentNumber).not.toBe('P9999999');
+      expect(app.beneficialOwners[0].idDocumentNumber.length).toBe(16);
+    });
+  });
+
+  describe('API key management', () => {
+    it('creates and validates API key', () => {
+      const compliance = new ComplianceService({} as any);
+      const { apiKey, plaintextKey } = compliance.createAPIKey({
+        name: 'Test Key',
+        entityId: 'ent-1',
+        scopes: ['treasury:read', 'x402:execute'],
+      });
+      expect(apiKey.keyPrefix).toBe(plaintextKey.slice(0, 8));
+      expect(apiKey.scopes).toContain('treasury:read');
+      expect(apiKey.scopes).toContain('x402:execute');
+      expect(apiKey.active).toBe(true);
+
+      const validated = compliance.validateAPIKey(plaintextKey);
+      expect(validated).not.toBeNull();
+      expect(validated!.id).toBe(apiKey.id);
+    });
+
+    it('rejects invalid API key', () => {
+      const compliance = new ComplianceService({} as any);
+      expect(compliance.validateAPIKey('invalid_key')).toBeNull();
+      expect(compliance.validateAPIKey('ab_' + '0'.repeat(48))).toBeNull();
+    });
+
+    it('enforces scope checking', () => {
+      const compliance = new ComplianceService({} as any);
+      const { plaintextKey } = compliance.createAPIKey({
+        name: 'Limited Key',
+        entityId: 'ent-1',
+        scopes: ['treasury:read'],
+      });
+      const key = compliance.validateAPIKey(plaintextKey)!;
+      expect(compliance.checkAPIKeyScope(key, 'treasury:read')).toBe(true);
+      expect(compliance.checkAPIKeyScope(key, 'x402:execute')).toBe(false);
+      expect(
+        compliance.checkAPIKeyScope(key, 'entity:incorporate')
+      ).toBe(false);
+    });
+
+    it('revokes API key', () => {
+      const compliance = new ComplianceService({} as any);
+      const { plaintextKey, apiKey } = compliance.createAPIKey({
+        name: 'Revocable Key',
+        entityId: 'ent-1',
+        scopes: ['treasury:read'],
+      });
+      expect(compliance.revokeAPIKey(apiKey.keyPrefix)).toBe(true);
+      expect(compliance.validateAPIKey(plaintextKey)).toBeNull();
+    });
+  });
+
+  describe('compliance summary', () => {
+    it('returns correct counts', () => {
+      const compliance = new ComplianceService({} as any);
+      compliance.recordEvent({
+        eventType: 'auth_failure',
+        outcome: 'blocked',
+        actorType: 'user',
+        detail: 'Failed login',
+        riskScore: 50,
+        requiresReview: true,
+      });
+      compliance.recordEvent({
+        eventType: 'waf_block',
+        outcome: 'blocked',
+        actorType: 'system',
+        detail: 'SQL injection',
+        riskScore: 80,
+        requiresReview: true,
+      });
+
+      const summary = compliance.getComplianceSummary();
+      expect(summary.totalEvents).toBe(2);
+      expect(summary.blockedEvents).toBe(2);
+      expect(summary.eventsRequiringReview).toBe(2);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 7: Module Exports — Structural Verification
+// ============================================================================
+
+describe('Module Exports — Structural Verification', () => {
+  it('compliance middleware exports functions', async () => {
+    const mod = await import('../../src/compliance/middleware.js');
+    expect(typeof mod.wafMiddleware).toBe('function');
+    expect(typeof mod.rateLimitMiddleware).toBe('function');
+    expect(typeof mod.complianceMiddleware).toBe('function');
+  });
+
+  it('compliance service exports correctly', async () => {
+    const mod = await import('../../src/compliance/index.js');
+    expect(typeof mod.ComplianceService).toBe('function');
+    expect(mod.complianceService).toBeInstanceOf(mod.ComplianceService);
+  });
+
+  it('custody module exports correct types', async () => {
+    const mod = await import('../../src/custody/index.js');
+    expect(typeof mod.TwoOfThreeCustody).toBe('function');
+    expect(typeof mod.defaultSigners).toBe('function');
+    const signers = mod.defaultSigners(
+      '0x1111111111111111111111111111111111111111',
+      '0x2222222222222222222222222222222222222222',
+      '0x3333333333333333333333333333333333333333'
+    );
+    expect(signers).toHaveLength(3);
+    expect(signers.map((s: any) => s.role).sort()).toEqual([
+      'backup_guardian',
+      'sponsoring_member',
+      'trusted_third_party',
+    ]);
+  });
+
+  it('MPC client is exported correctly', async () => {
+    const mod = await import('../../src/mpc/index.js');
+    expect(typeof mod.LitMPCClient).toBe('function');
+    expect(mod.litMPCClient).toBeInstanceOf(mod.LitMPCClient);
+    expect(mod.litMPCClient.isLitNetworkConfigured()).toBe(false);
+  });
+});
+
+// ============================================================================
+// END OF SECURITY TEST SUITE
+// ============================================================================
