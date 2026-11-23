@@ -100,6 +100,7 @@ export function createBankRouter(
       const result = auth.loginWithPassword({
         email: String(body.email || ''),
         password: String(body.password || ''),
+        entityId: body.entityId ? String(body.entityId) : undefined,
       });
       // Compliance: log successful login
       comp.recordEvent({
@@ -431,6 +432,7 @@ export function createBankRouter(
 
     // --- Settlement phase: authentication required ---
     let authorizedEntity: string | null = null;
+    let bearerEntityScope: string | null = null;
     let authenticatedEnterpriseSession: EnterpriseAuthSession | null = null;
     // Sandbox settlement is only permitted for a scoped sandbox_operator token (per vision),
     // or when explicitly enabled by test configuration. Never for API keys or live roles.
@@ -460,6 +462,8 @@ export function createBankRouter(
       } else if (bearerSession) {
         // Sandbox operator tokens are the ONLY bearer sessions allowed to use sandbox settlement.
         isSandboxSession = bearerSession.role === 'sandbox_operator';
+        // Entity-scoped bearer tokens may only settle from their own entity.
+        bearerEntityScope = bearerSession.entityId ?? null;
         // Map role to enterprise session (no entity binding for bearer — owner-level authority)
         const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
           sponsoring_admin: 'sponsoring_member', wallet_operator: 'fleet_operator', sandbox_operator: 'viewer',
@@ -511,6 +515,17 @@ export function createBankRouter(
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
         });
         return c.json({ error: 'API key not authorized for this entity' }, 403);
+      }
+
+      // SECURITY: entity-scoped bearer tokens may only settle from their own entity.
+      if (x402.requireAuth && bearerEntityScope && bearerEntityScope !== payload.entityId) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'user',
+          entityId: payload.entityId, detail: `Entity-scoped token (${bearerEntityScope}) tried to settle for ${payload.entityId}`,
+          riskScore: 90, requiresReview: true,
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+        });
+        return c.json({ error: 'Token not authorized for this entity' }, 403);
       }
 
       // SECURITY: settlement mode is SERVER-CONTROLLED, never trusted from client.

@@ -14,6 +14,8 @@ export interface AuthSession {
   method: AuthMethod;
   issuedAt: number;
   expiresAt: number;
+  /** Optional entity scope: when set, the session may only act on this entity. */
+  entityId?: string;
 }
 
 interface StoredCredential {
@@ -165,6 +167,7 @@ export class BankAuthService {
   loginWithPassword(input: {
     email: string;
     password: string;
+    entityId?: string;
   }): { token: string; session: AuthSession } {
     const email = input.email.trim().toLowerCase();
     const password = input.password || '';
@@ -183,6 +186,7 @@ export class BankAuthService {
         email: expectedEmail,
         role: 'sponsoring_admin',
         method: 'password',
+        entityId: input.entityId,
       });
     }
 
@@ -203,6 +207,7 @@ export class BankAuthService {
       email: this.claimedAdmin.email,
       role: 'sponsoring_admin',
       method: 'password',
+      entityId: input.entityId,
     });
   }
 
