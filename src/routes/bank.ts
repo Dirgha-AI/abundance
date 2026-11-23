@@ -9,6 +9,7 @@ import {
   rateLimitMiddleware,
   wafMiddleware,
 } from '../compliance/index.js';
+import { corsMiddleware, csrfMiddleware, issueCSRFCookie, clearCSRFCookie } from '../security/index.js';
 
 export function createBankRouter(
   bank: AbundanceBankEngine,
@@ -28,6 +29,10 @@ export function createBankRouter(
   app.use('*', wafMiddleware(comp));
   // SOC 2 compliance logging on all routes
   app.use('*', complianceMiddleware(comp));
+  // CORS security — strict origin allowlisting, no wildcard with credentials
+  app.use('*', corsMiddleware());
+  // CSRF protection on state-changing endpoints (double-submit cookie pattern)
+  app.use('*', csrfMiddleware());
 
   // --- Public Authentication Routes ---
   app.get('/api/auth/status', (c) => c.json(auth.getAuthStatus()));
@@ -80,6 +85,15 @@ export function createBankRouter(
         riskScore: 10,
         metadata: { method: 'password', role: result.session.role },
       });
+
+      // Issue CSRF token cookie for state-changing request protection
+      const { token: csrfToken, setCookie } = issueCSRFCookie(
+        c,
+        result.session.email ?? result.session.sub
+      );
+      c.header('Set-Cookie', setCookie);
+      c.header('X-CSRF-Token', csrfToken);
+
       return c.json(result, 200);
     } catch (err) {
       // Compliance: log failed login
@@ -135,6 +149,15 @@ export function createBankRouter(
         riskScore: 15,
         metadata: { method: 'siwe_wallet', chainId: 44005, role: result.session.role },
       });
+
+      // Issue CSRF token cookie for state-changing request protection
+      const { token: csrfToken, setCookie } = issueCSRFCookie(
+        c,
+        result.session.walletAddress ?? result.session.sub
+      );
+      c.header('Set-Cookie', setCookie);
+      c.header('X-CSRF-Token', csrfToken);
+
       return c.json(result, 200);
     } catch (err) {
       // Compliance: log failed wallet login (includes nonce replay attacks)
@@ -176,6 +199,15 @@ export function createBankRouter(
       riskScore: 25,
       metadata: { method: 'sandbox', role: result.session.role },
     });
+
+    // Issue CSRF token cookie for state-changing request protection
+    const { token: csrfToken, setCookie } = issueCSRFCookie(
+      c,
+      result.session.email ?? result.session.sub
+    );
+    c.header('Set-Cookie', setCookie);
+    c.header('X-CSRF-Token', csrfToken);
+
     return c.json(result, 200);
   });
 
@@ -198,6 +230,10 @@ export function createBankRouter(
       ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
       riskScore: 10,
     });
+
+    // Clear CSRF cookie on logout
+    c.header('Set-Cookie', clearCSRFCookie());
+
     return c.json({ signedOut: true }, 200);
   });
 

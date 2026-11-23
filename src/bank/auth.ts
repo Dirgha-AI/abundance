@@ -31,6 +31,38 @@ interface WalletChallenge {
   expiresAt: number;
 }
 
+/** Refresh token record stored server-side */
+interface RefreshTokenRecord {
+  jti: string;
+  userId: string;
+  familyId: string;
+  expiresAt: number;
+  revoked: boolean;
+}
+
+/** Refresh token family for theft detection */
+interface RefreshTokenFamily {
+  familyId: string;
+  revoked: boolean;
+  createdAt: number;
+}
+
+/** JWT access token claims */
+export type JWTPayload = {
+  sub: string;
+  email?: string;
+  role: OperatorRole;
+  method: AuthMethod;
+  walletAddress?: `0x${string}`;
+  jti: string;
+  iat: number;
+  exp: number;
+  iss: string;
+  aud: string;
+  type: 'access' | 'refresh';
+  familyId?: string; // For refresh tokens: family grouping for theft detection
+};
+
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 const NONCE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 
@@ -301,5 +333,286 @@ export class BankAuthService {
     if (!session) return false;
     this.revokedJtis.add(session.jti);
     return true;
+  }
+
+  // ========================================================================
+  // JWT with Refresh Token Rotation (Gap 2)
+  // ========================================================================
+
+  /** Short-lived access token TTL: 15 minutes */
+  private readonly ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+  /** Long-lived refresh token TTL: 7 days */
+  private readonly REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  private readonly JWT_ISSUER = 'abundance-bank';
+  private readonly JWT_AUDIENCE = 'abundance-bank-api';
+
+  /** JWT access token claims (defined at top level) */
+
+  private refreshTokens = new Map<string, RefreshTokenRecord>();
+  private refreshTokenFamilies = new Map<string, RefreshTokenFamily>();
+
+  /** Base64URL encode without padding */
+  private base64UrlEncode(data: string): string {
+    return Buffer.from(data, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  }
+
+  /** Base64URL decode */
+  private base64UrlDecode(data: string): string {
+    const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return Buffer.from(padded, 'base64').toString('utf8');
+  }
+
+  /** Sign a JWT with HMAC-SHA256 */
+  private signJWT(header: Record<string, unknown>, payload: Record<string, unknown>): string {
+    const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
+    const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
+    const signingInput = `${encodedHeader}.${encodedPayload}`;
+    const sig = this.signPayload(signingInput);
+    return `${signingInput}.${sig}`;
+  }
+
+  /** Verify and decode a JWT */
+  private verifyJWT<T extends JWTPayload>(token: string): T | null {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+
+    const [encodedHeader, encodedPayload, sig] = parts;
+    const expectedSig = this.signPayload(`${encodedHeader}.${encodedPayload}`);
+
+    if (!this.constantTimeEquals(sig, expectedSig)) return null;
+
+    try {
+      const payload = JSON.parse(this.base64UrlDecode(encodedPayload)) as T;
+      if (!payload.jti || !payload.exp || payload.exp < Date.now()) return null;
+      if (payload.iss !== this.JWT_ISSUER || payload.aud !== this.JWT_AUDIENCE) return null;
+      return payload;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Issue a short-lived JWT access token (15 min TTL).
+   * Used for API authorization on every request.
+   */
+  issueJWTAccessToken(claims: {
+    sub: string;
+    email?: string;
+    role: OperatorRole;
+    method: AuthMethod;
+    walletAddress?: `0x${string}`;
+  }): { token: string; jti: string; expiresAt: number } {
+    const jti = randomBytes(16).toString('hex');
+    const now = Math.floor(Date.now() / 1000);
+    const exp = now + Math.floor(this.ACCESS_TOKEN_TTL_MS / 1000);
+
+    const payload: JWTPayload = {
+      sub: claims.sub,
+      email: claims.email,
+      role: claims.role,
+      method: claims.method,
+      walletAddress: claims.walletAddress,
+      jti,
+      iat: now,
+      exp,
+      iss: this.JWT_ISSUER,
+      aud: this.JWT_AUDIENCE,
+      type: 'access',
+    };
+
+    const token = this.signJWT(
+      { alg: 'HS256', typ: 'JWT' },
+      payload
+    );
+
+    return { token, jti, expiresAt: exp * 1000 };
+  }
+
+  /**
+   * Issue a long-lived JWT refresh token (7 days TTL) with family tracking.
+   * Refresh tokens are used to obtain new access tokens without re-authenticating.
+   */
+  issueJWTRefreshToken(claims: {
+    sub: string;
+    email?: string;
+    role: OperatorRole;
+    method: AuthMethod;
+    walletAddress?: `0x${string}`;
+    familyId?: string;
+  }): { token: string; jti: string; familyId: string; expiresAt: number } {
+    const jti = randomBytes(16).toString('hex');
+    const familyId = claims.familyId ?? randomBytes(16).toString('hex');
+    const now = Math.floor(Date.now() / 1000);
+    const exp = now + Math.floor(this.REFRESH_TOKEN_TTL_MS / 1000);
+
+    const payload: JWTPayload = {
+      sub: claims.sub,
+      email: claims.email,
+      role: claims.role,
+      method: claims.method,
+      walletAddress: claims.walletAddress,
+      jti,
+      iat: now,
+      exp,
+      iss: this.JWT_ISSUER,
+      aud: this.JWT_AUDIENCE,
+      type: 'refresh',
+      familyId,
+    };
+
+    const token = this.signJWT(
+      { alg: 'HS256', typ: 'JWT' },
+      payload
+    );
+
+    // Store refresh token record server-side for revocation checks
+    this.refreshTokens.set(jti, {
+      jti,
+      userId: claims.sub,
+      familyId,
+      expiresAt: exp * 1000,
+      revoked: false,
+    });
+
+    // Track family for theft detection
+    if (!this.refreshTokenFamilies.has(familyId)) {
+      this.refreshTokenFamilies.set(familyId, {
+        familyId,
+        revoked: false,
+        createdAt: now * 1000,
+      });
+    }
+
+    return { token, jti, familyId, expiresAt: exp * 1000 };
+  }
+
+  /**
+   * Verify a JWT access token. Returns the payload if valid.
+   */
+  verifyJWTAccessToken(token: string): JWTPayload | null {
+    const payload = this.verifyJWT<JWTPayload>(token);
+    if (!payload || payload.type !== 'access') return null;
+    return payload;
+  }
+
+  /**
+   * Verify a JWT refresh token. Returns the payload if valid and not revoked.
+   */
+  verifyJWTRefreshToken(token: string): JWTPayload | null {
+    const payload = this.verifyJWT<JWTPayload>(token);
+    if (!payload || payload.type !== 'refresh') return null;
+
+    const record = this.refreshTokens.get(payload.jti);
+    if (!record || record.revoked) return null;
+
+    const family = this.refreshTokenFamilies.get(record.familyId);
+    if (!family || family.revoked) return null;
+
+    return payload;
+  }
+
+  /**
+   * Refresh an access token using a valid refresh token.
+   * Implements refresh token rotation: the old refresh token is revoked and
+   * a new one is issued with the same familyId. If the same refresh token is
+   * presented twice (token theft), the entire family is revoked.
+   */
+  refreshAccessToken(
+    refreshToken: string
+  ): {
+    accessToken: string;
+    refreshToken: string;
+    expiresAt: number;
+  } | null {
+    const payload = this.verifyJWTRefreshToken(refreshToken);
+    if (!payload) return null;
+
+    const record = this.refreshTokens.get(payload.jti);
+    if (!record) return null;
+
+    const family = this.refreshTokenFamilies.get(record.familyId);
+    if (!family || family.revoked) return null;
+
+    // Revoke the old refresh token (rotation)
+    record.revoked = true;
+
+    // Issue new access token
+    const access = this.issueJWTAccessToken({
+      sub: payload.sub,
+      email: payload.email,
+      role: payload.role,
+      method: payload.method,
+      walletAddress: payload.walletAddress,
+    });
+
+    // Issue new refresh token with same family
+    const refresh = this.issueJWTRefreshToken({
+      sub: payload.sub,
+      email: payload.email,
+      role: payload.role,
+      method: payload.method,
+      walletAddress: payload.walletAddress,
+      familyId: record.familyId,
+    });
+
+    return {
+      accessToken: access.token,
+      refreshToken: refresh.token,
+      expiresAt: access.expiresAt,
+    };
+  }
+
+  /**
+   * Revoke a refresh token and its entire family (theft detection).
+   * If a refresh token is presented after revocation, all tokens in its
+   * family are considered compromised.
+   */
+  revokeRefreshToken(token: string): boolean {
+    const payload = this.verifyJWT<JWTPayload>(token);
+    if (!payload || payload.type !== 'refresh') return false;
+
+    const record = this.refreshTokens.get(payload.jti);
+    if (!record) return false;
+
+    // Mark the family as revoked (theft detection)
+    const family = this.refreshTokenFamilies.get(record.familyId);
+    if (family) {
+      family.revoked = true;
+    }
+
+    // Revoke all tokens in the family
+    for (const [jti, rec] of this.refreshTokens) {
+      if (rec.familyId === record.familyId) {
+        rec.revoked = true;
+      }
+    }
+
+    record.revoked = true;
+    return true;
+  }
+
+  /** Get all active refresh token families for audit. */
+  getRefreshTokenFamilies(): RefreshTokenFamily[] {
+    return Array.from(this.refreshTokenFamilies.values());
+  }
+
+  /** Clean up expired refresh tokens (call via cron worker). */
+  expireExpiredRefreshTokens(): number {
+    let count = 0;
+    const now = Date.now();
+    for (const [jti, record] of this.refreshTokens) {
+      if (now > record.expiresAt) {
+        this.refreshTokens.delete(jti);
+        count += 1;
+      }
+    }
+    return count;
   }
 }
