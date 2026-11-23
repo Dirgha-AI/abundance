@@ -179,8 +179,8 @@ export class LedgerService {
   // Private helpers
   // ------------------------------------------------------------------
 
-  private computeRowHash(prevHash: string, input: AuditEventInput): string {
-    const payload = `${prevHash}${input.auditId ?? randomUUID()}${input.entityId}${input.actor}${input.action}${input.outcome}${input.detail}${input.timestamp}`;
+  private computeRowHash(prevHash: string, input: AuditEventInput, auditId: string, timestamp: string): string {
+    const payload = `${prevHash}${auditId}${input.entityId}${input.actor}${input.action}${input.outcome}${input.detail}${timestamp}`;
     return createHash('sha256').update(payload).digest('hex');
   }
 
@@ -221,7 +221,12 @@ export class LedgerService {
         return { entityId, balanceMicro: 0, version: 0, updatedAt: new Date().toISOString() };
       }
       const r = res.rows[0];
-      return { entityId: r.entityId, balanceMicro: Number(r.balanceMicro), version: r.version, updatedAt: r.updatedAt.toISOString() };
+      return {
+        entityId: r.entityId,
+        balanceMicro: Number(r.balanceMicro),
+        version: r.version,
+        updatedAt: typeof r.updatedAt === 'object' && r.updatedAt !== null ? (r.updatedAt as Date).toISOString() : String(r.updatedAt),
+      };
     });
   }
 
@@ -427,7 +432,7 @@ export class LedgerService {
 
     if (!this.usePostgres) {
       this.auditSeq += 1;
-      const rowHash = this.computeRowHash(this.prevHash, { ...input, auditId, timestamp });
+      const rowHash = this.computeRowHash(this.prevHash, input, auditId, timestamp);
       this.auditLog.push({ auditId, entityId: input.entityId, actor: input.actor, action: input.action, outcome: input.outcome, detail: input.detail, timestamp, prevHash: this.prevHash, rowHash, seq: this.auditSeq });
       this.prevHash = rowHash;
       return { auditId, rowHash, seq: this.auditSeq };
@@ -442,7 +447,7 @@ export class LedgerService {
       const prevRow = maxSeq === 0 ? null : await client.query(`SELECT row_hash FROM audit_events WHERE seq = $1`, [maxSeq]);
       const prevHash = prevRow?.rows[0]?.row_hash ?? '';
 
-      const rowHash = this.computeRowHash(prevHash, { ...input, auditId, timestamp });
+      const rowHash = this.computeRowHash(prevHash, input, auditId, timestamp);
 
       await client.query(
         `INSERT INTO audit_events (audit_id, entity_id, actor, action, outcome, detail, timestamp, prev_hash, row_hash, seq)
@@ -459,7 +464,7 @@ export class LedgerService {
       let prevHash = '';
       const invalidRows: string[] = [];
       for (const row of this.auditLog) {
-        const expected = this.computeRowHash(prevHash, { ...row, auditId: row.auditId, timestamp: row.timestamp });
+        const expected = this.computeRowHash(prevHash, row, row.auditId, row.timestamp);
         if (expected !== row.rowHash) invalidRows.push(row.auditId);
         prevHash = row.rowHash;
       }

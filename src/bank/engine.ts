@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
 import { onchainVerifier } from '../payments/onchain-verifier.js';
 import type { OnchainVerificationResult } from '../payments/onchain-verifier.js';
+import { SessionKeyStore } from '../account-abstraction/session-key-store.js';
+import type { SessionKey, SessionKeyInput, SessionKeyValidationResult } from '../account-abstraction/types.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import {
@@ -84,6 +86,9 @@ export class AbundanceBankEngine {
   /** Durable PostgreSQL double-entry ledger (used when DATABASE_URL/NEON_DATABASE_URL is set). */
   private readonly dbLedger = new LedgerService();
 
+  /** Session key store for ERC-4337 scoped robot / agent keys (shares the dbLedger). */
+  private readonly sessionKeyStore = new SessionKeyStore(this.dbLedger);
+
   constructor(
     private readonly taskManager?: TaskManager,
     private readonly consensus?: ConsensusEngine
@@ -91,6 +96,10 @@ export class AbundanceBankEngine {
     this.seedDemoState();
     // Initialize the durable PostgreSQL ledger (non-blocking; no-op when DATABASE_URL is unset).
     this.dbLedger.init().catch(() => {
+      // Fall back to in-memory state if PostgreSQL is unavailable.
+    });
+    // Initialize session key schema (non-blocking; no-op when DATABASE_URL is unset).
+    this.sessionKeyStore.init().catch(() => {
       // Fall back to in-memory state if PostgreSQL is unavailable.
     });
   }
@@ -651,6 +660,8 @@ export class AbundanceBankEngine {
     paymentId?: string;
     settlementMode?: SettlementMode;
     onChainTxHash?: string;
+    /** Optional session key ID for ERC-4337 scoped robot / agent payments */
+    sessionKeyId?: string;
   }): Promise<{
     settled: boolean;
     reason?: string;
@@ -824,7 +835,82 @@ export class AbundanceBankEngine {
           : makeSyntheticTxHash(`x402-${challenge.paymentId}`);
     }
 
-    // Apply debit & accounting (only after policy + on-chain checks pass)
+    // --- Session key enforcement (ERC-4337 scoped robot / agent keys) ---
+    let sessionKey: SessionKey | undefined;
+    if (input.sessionKeyId) {
+      const sk = await this.sessionKeyStore.getSessionKey(input.sessionKeyId);
+      if (!sk || !sk.active) {
+        const blockedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: agent.agentId,
+          agentName: agent.name,
+          direction: 'outbound',
+          protocol: 'x402',
+          amountMicro: challenge.amountMicro,
+          counterparty: challenge.payeeName,
+          counterpartyAddress: challenge.payeeAddress,
+          description: `x402 payment rejected: session key ${input.sessionKeyId} not found or revoked`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash,
+          policyChecks: [{ rule: 'Session Key', passed: false, detail: 'Session key not found or revoked' }],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(blockedTx);
+        this.recordAudit(
+          entity.id,
+          agent.name,
+          'X402_PAYMENT_SESSION_KEY_INVALID',
+          'blocked',
+          `Session key ${input.sessionKeyId} not found or revoked (${listing.title})`
+        );
+        return { settled: false, reason: 'Session key not found or revoked', challenge, transaction: blockedTx };
+      }
+
+      const validation = await this.sessionKeyStore.validateSessionKey(
+        sk.sessionSigner,
+        challenge.payeeAddress,
+        challenge.amountMicro,
+        entity.id
+      );
+
+      if (!validation.allowed) {
+        const blockedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: agent.agentId,
+          agentName: agent.name,
+          direction: 'outbound',
+          protocol: 'x402',
+          amountMicro: challenge.amountMicro,
+          counterparty: challenge.payeeName,
+          counterpartyAddress: challenge.payeeAddress,
+          description: `x402 payment rejected: session key policy violated for ${listing.title}`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash,
+          policyChecks: [
+            ...policy.checks,
+            ...validation.checks,
+          ],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(blockedTx);
+        this.recordAudit(
+          entity.id,
+          agent.name,
+          'X402_PAYMENT_SESSION_KEY_BLOCKED',
+          'blocked',
+          `Session key policy violated: ${validation.reason} (${listing.title})`
+        );
+        return { settled: false, reason: validation.reason, challenge, transaction: blockedTx };
+      }
+
+      sessionKey = sk;
+    }
+
+    // Apply debit & accounting (only after policy + on-chain + session key checks pass)
     entity.tusd8BalanceMicro -= challenge.amountMicro;
     entity.dailySpentMicro += challenge.amountMicro;
     agent.spentTodayMicro += challenge.amountMicro;
@@ -877,6 +963,11 @@ export class AbundanceBankEngine {
       counterpartyAddr: challenge.payeeAddress,
     });
 
+    // Record spend against session key daily limit (if session key was used).
+    if (sessionKey) {
+      await this.sessionKeyStore.recordSpend(sessionKey.id, challenge.amountMicro);
+    }
+
     return {
       settled: true,
       challenge,
@@ -888,6 +979,7 @@ export class AbundanceBankEngine {
         confirmationOfPayee: challenge.payeeChecksum,
         verifiedAt: new Date().toISOString(),
         onchainVerified,
+        sessionKeyId: sessionKey?.id,
         ...(onchainReceipt?.receipt ? { txHash: onchainReceipt.receipt.transactionHash } : {}),
       },
     };
@@ -995,7 +1087,7 @@ export class AbundanceBankEngine {
   }
 
   /** Lock funds in Abundance 70/20/10 Compute Escrow */
-  createEscrowJob(input: {
+  async createEscrowJob(input: {
     entityId: string;
     payerAgentId: string;
     workerName: string;
@@ -1004,7 +1096,9 @@ export class AbundanceBankEngine {
     amountTusd8: number;
     settlementMode?: SettlementMode;
     onChainTxHash?: string;
-  }): { created: boolean; reason?: string; escrow?: EscrowJob; transaction: LedgerTransaction } {
+    /** Optional session key ID for ERC-4337 scoped robot / agent payments */
+    sessionKeyId?: string;
+  }): Promise<{ created: boolean; reason?: string; escrow?: EscrowJob; transaction: LedgerTransaction }> {
     const entity = this.getEntity(input.entityId);
     const payerAgent = this.getAgent(input.payerAgentId);
     const amountMicro = toMicroTusd8(input.amountTusd8);
@@ -1032,6 +1126,81 @@ export class AbundanceBankEngine {
       this.ledger.unshift(blockedTx);
       this.recordAudit(entity.id, payerAgent.name, 'ESCROW_LOCK_BLOCKED', 'blocked', policy.reason ?? 'Policy rejected');
       return { created: false, reason: policy.reason, transaction: blockedTx };
+    }
+
+    // --- Session key enforcement (ERC-4337 scoped robot / agent keys) ---
+    let escrowSessionKey: SessionKey | undefined;
+    if (input.sessionKeyId) {
+      const sk = await this.sessionKeyStore.getSessionKey(input.sessionKeyId);
+      if (!sk || !sk.active) {
+        const blockedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: payerAgent.agentId,
+          agentName: payerAgent.name,
+          direction: 'escrow_lock',
+          protocol: 'escrow_70_20_10',
+          amountMicro,
+          counterparty: input.workerName,
+          counterpartyAddress: input.workerAddress,
+          description: `Escrow lock rejected: session key ${input.sessionKeyId} not found or revoked`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash: '0x0',
+          policyChecks: [{ rule: 'Session Key', passed: false, detail: 'Session key not found or revoked' }],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(blockedTx);
+        this.recordAudit(
+          entity.id,
+          payerAgent.name,
+          'ESCROW_LOCK_SESSION_KEY_INVALID',
+          'blocked',
+          `Session key ${input.sessionKeyId} not found or revoked`
+        );
+        return { created: false, reason: 'Session key not found or revoked', transaction: blockedTx };
+      }
+
+      const validation = await this.sessionKeyStore.validateSessionKey(
+        sk.sessionSigner,
+        input.workerAddress,
+        amountMicro,
+        entity.id
+      );
+
+      if (!validation.allowed) {
+        const blockedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: payerAgent.agentId,
+          agentName: payerAgent.name,
+          direction: 'escrow_lock',
+          protocol: 'escrow_70_20_10',
+          amountMicro,
+          counterparty: input.workerName,
+          counterpartyAddress: input.workerAddress,
+          description: `Escrow lock rejected: session key policy violated`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash: '0x0',
+          policyChecks: [
+            ...policy.checks,
+            ...validation.checks,
+          ],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(blockedTx);
+        this.recordAudit(
+          entity.id,
+          payerAgent.name,
+          'ESCROW_LOCK_SESSION_KEY_BLOCKED',
+          'blocked',
+          `Session key policy violated: ${validation.reason}`
+        );
+        return { created: false, reason: validation.reason, transaction: blockedTx };
+      }
+
+      escrowSessionKey = sk;
     }
 
     entity.tusd8BalanceMicro -= amountMicro;
@@ -1112,6 +1281,11 @@ export class AbundanceBankEngine {
       counterparty: escrow.workerName,
       counterpartyAddr: escrow.workerAddress,
     });
+
+    // Record spend against session key daily limit (if session key was used).
+    if (escrowSessionKey) {
+      await this.sessionKeyStore.recordSpend(escrowSessionKey.id, amountMicro);
+    }
 
     return { created: true, escrow, transaction: tx };
   }
@@ -1290,16 +1464,84 @@ export class AbundanceBankEngine {
     return schedule;
   }
 
-  runPayrollCycle(entityId: string, settlementMode: SettlementMode = 'sandbox'): {
+  async runPayrollCycle(entityId: string, settlementMode: SettlementMode = 'sandbox', sessionKeyId?: string): Promise<{
     executed: LedgerTransaction[];
     blocked: LedgerTransaction[];
-  } {
+  }> {
     const entity = this.getEntity(entityId);
     const activeSchedules = Array.from(this.schedules.values()).filter(
       (s) => s.entityId === entityId && s.active
     );
     const executed: LedgerTransaction[] = [];
     const blocked: LedgerTransaction[] = [];
+
+    // --- Session key enforcement (ERC-4337 scoped robot / agent keys) ---
+    let payrollSessionKey: SessionKey | undefined;
+    if (sessionKeyId) {
+      const sk = await this.sessionKeyStore.getSessionKey(sessionKeyId);
+      if (!sk || !sk.active) {
+        return {
+          executed: [],
+          blocked: activeSchedules.map((sch) => {
+            const btx: LedgerTransaction = {
+              id: `tx-${randomUUID().slice(0, 8)}`,
+              entityId: entity.id,
+              agentId: entity.managerAgentId,
+              agentName: 'Autonomous Payroll Engine',
+              direction: 'outbound',
+              protocol: 'payroll',
+              amountMicro: sch.amountMicro,
+              counterparty: sch.payeeName,
+              counterpartyAddress: sch.payeeAddress,
+              description: `Payroll rejected: session key ${sessionKeyId} not found or revoked`,
+              status: 'blocked',
+              settlementMode,
+              txHash: '0x0',
+              policyChecks: [{ rule: 'Session Key', passed: false, detail: 'Session key not found or revoked' }],
+              timestamp: new Date().toISOString(),
+            };
+            this.ledger.unshift(btx);
+            return btx;
+          }),
+        };
+      }
+
+      const validation = await this.sessionKeyStore.validateSessionKey(
+        sk.sessionSigner,
+        '0x0000000000000000000000000000000000000000',
+        activeSchedules.reduce((sum, s) => sum + s.amountMicro, 0),
+        entity.id
+      );
+
+      if (!validation.allowed) {
+        return {
+          executed: [],
+          blocked: activeSchedules.map((sch) => {
+            const btx: LedgerTransaction = {
+              id: `tx-${randomUUID().slice(0, 8)}`,
+              entityId: entity.id,
+              agentId: entity.managerAgentId,
+              agentName: 'Autonomous Payroll Engine',
+              direction: 'outbound',
+              protocol: 'payroll',
+              amountMicro: sch.amountMicro,
+              counterparty: sch.payeeName,
+              counterpartyAddress: sch.payeeAddress,
+              description: `Payroll rejected: session key policy violated`,
+              status: 'blocked',
+              settlementMode,
+              txHash: '0x0',
+              policyChecks: validation.checks,
+              timestamp: new Date().toISOString(),
+            };
+            this.ledger.unshift(btx);
+            return btx;
+          }),
+        };
+      }
+
+      payrollSessionKey = sk;
+    }
 
     for (const sch of activeSchedules) {
       const policy = this.evaluateOutboundPolicy(entity, sch.amountMicro, sch.payeeAddress, 95);
@@ -1375,6 +1617,11 @@ export class AbundanceBankEngine {
         counterparty: sch.payeeName,
         counterpartyAddr: sch.payeeAddress,
       });
+
+      // Record spend against session key daily limit (if session key was used).
+      if (payrollSessionKey) {
+        await this.sessionKeyStore.recordSpend(payrollSessionKey.id, sch.amountMicro);
+      }
     }
 
     return { executed, blocked };
@@ -1558,5 +1805,34 @@ export class AbundanceBankEngine {
     }
 
     return entity;
+  }
+
+  // ===================================================================
+  // ERC-4337 Session Key Management
+  // ===================================================================
+
+  /** Create a new scoped session key for an agent (ERC-4337). */
+  async createSessionKey(input: SessionKeyInput): Promise<SessionKey> {
+    return this.sessionKeyStore.createSessionKey(input);
+  }
+
+  /** List active session keys for an entity. */
+  async listSessionKeys(entityId: string): Promise<SessionKey[]> {
+    return this.sessionKeyStore.listSessionKeys(entityId);
+  }
+
+  /** Revoke a session key by ID. */
+  async revokeSessionKey(sessionKeyId: string): Promise<boolean> {
+    return this.sessionKeyStore.revokeSessionKey(sessionKeyId);
+  }
+
+  /** Get a session key by ID. */
+  async getSessionKey(sessionKeyId: string): Promise<SessionKey | null> {
+    return this.sessionKeyStore.getSessionKey(sessionKeyId);
+  }
+
+  /** Reset daily spending limits across all session keys (call via cron worker). */
+  async resetDailySpending(): Promise<number> {
+    return this.sessionKeyStore.resetDailySpending();
   }
 }

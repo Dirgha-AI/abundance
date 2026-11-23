@@ -211,7 +211,7 @@ export function createBankRouter(
       if (!body.description?.trim() || !body.amountTusd8 || Number(body.amountTusd8) <= 0) {
         return c.json({ error: 'Description and positive tUSD8 amount are required' }, 400);
       }
-      const result = bank.createEscrowJob({
+      const result = await bank.createEscrowJob({
         entityId: body.entityId,
         payerAgentId: body.payerAgentId,
         workerName: body.workerName || 'Abundance H100 Worker',
@@ -220,6 +220,7 @@ export function createBankRouter(
         amountTusd8: Number(body.amountTusd8),
         settlementMode: body.settlementMode,
         onChainTxHash: body.txHash,
+        sessionKeyId: body.sessionKeyId,
       });
       if (!result.created) {
         return c.json({ error: result.reason, transaction: result.transaction }, 403);
@@ -278,7 +279,7 @@ export function createBankRouter(
   app.post('/api/bank/payroll/run', async (c) => {
     try {
       const body = await c.req.json();
-      const result = bank.runPayrollCycle(body.entityId, body.settlementMode);
+      const result = await bank.runPayrollCycle(body.entityId, body.settlementMode, body.sessionKeyId);
       return c.json(result, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);

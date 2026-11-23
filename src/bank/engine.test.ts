@@ -26,7 +26,7 @@ test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed',
   assert.equal(blocked.settled, false);
   assert.match(blocked.reason ?? '', /Kill Switch/i);
 
-  const payroll = bank.runPayrollCycle('ent-helios-aic');
+  const payroll = await bank.runPayrollCycle('ent-helios-aic');
   assert.equal(payroll.executed.length, 0);
   assert.ok(payroll.blocked.length > 0);
 
@@ -41,9 +41,9 @@ test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed',
   assert.ok(settled.transaction.txHash.startsWith('0x'));
 });
 
-test('Per-transaction cap rejects oversized escrow locks', () => {
+test('Per-transaction cap rejects oversized escrow locks', async () => {
   const bank = new AbundanceBankEngine();
-  const res = bank.createEscrowJob({
+  const res = await bank.createEscrowJob({
     entityId: 'ent-helios-aic',
     payerAgentId: 'agt-helios-cfo',
     workerName: 'Mega Cluster',
@@ -55,11 +55,11 @@ test('Per-transaction cap rejects oversized escrow locks', () => {
   assert.match(res.reason ?? '', /Per-Transaction Cap/i);
 });
 
-test('Escrow lifecycle settles 70/20/10 after commit-reveal and supports dispute refunds', () => {
+test('Escrow lifecycle settles 70/20/10 after commit-reveal and supports dispute refunds', async () => {
   const bank = new AbundanceBankEngine();
   const before = bank.getEntity('ent-helios-aic').tusd8BalanceMicro;
 
-  const locked = bank.createEscrowJob({
+  const locked = await bank.createEscrowJob({
     entityId: 'ent-helios-aic',
     payerAgentId: 'agt-helios-cfo',
     workerName: 'GPU Worker',
@@ -80,7 +80,7 @@ test('Escrow lifecycle settles 70/20/10 after commit-reveal and supports dispute
   assert.equal(settled.split.treasuryMicro, toMicroTusd8(20));
 
   // Dispute + refund path
-  const disputeJob = bank.createEscrowJob({
+  const disputeJob = await bank.createEscrowJob({
     entityId: 'ent-helios-aic',
     payerAgentId: 'agt-helios-cfo',
     workerName: 'Flaky Worker',

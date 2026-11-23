@@ -1,12 +1,28 @@
 import {
   createPublicClient,
+  defineChain,
   http,
   keccak256,
   toHex,
+  type Chain,
   type Hex,
   type PublicClient,
 } from 'viem';
 import { AEVUM_NETWORK } from '../bank/types.js';
+
+const qdayAevumChain: Chain = defineChain({
+  id: AEVUM_NETWORK.chainId,
+  name: AEVUM_NETWORK.name,
+  nativeCurrency: {
+    name: AEVUM_NETWORK.nativeCurrency.name,
+    symbol: AEVUM_NETWORK.nativeCurrency.symbol,
+    decimals: AEVUM_NETWORK.nativeCurrency.decimals,
+  },
+  rpcUrls: {
+    default: { http: [AEVUM_NETWORK.rpcUrl] },
+  },
+  testnet: true,
+});
 
 /** ERC-20 Transfer event topic: keccak256("Transfer(address,address,uint256)") */
 export const ERC20_TRANSFER_TOPIC: Hex = keccak256(
@@ -38,7 +54,7 @@ export class OnchainPaymentVerifier {
 
   constructor(rpcUrl?: string, tusd8Contract?: Hex) {
     this.client = createPublicClient({
-      chain: AEVUM_NETWORK as never, // cast: viem chain type compatibility
+      chain: qdayAevumChain,
       transport: http(rpcUrl || process.env.QDAY_AEVUM_RPC_URL || AEVUM_NETWORK.rpcUrl),
     });
     this.tusd8Contract =
