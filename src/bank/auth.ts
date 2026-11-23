@@ -390,7 +390,7 @@ export class BankAuthService {
 
     try {
       const payload = JSON.parse(this.base64UrlDecode(encodedPayload)) as T;
-      if (!payload.jti || !payload.exp || payload.exp < Date.now()) return null;
+      if (!payload.jti || !payload.exp || payload.exp * 1000 < Date.now()) return null;
       if (payload.iss !== this.JWT_ISSUER || payload.aud !== this.JWT_AUDIENCE) return null;
       return payload;
     } catch {
@@ -490,7 +490,7 @@ export class BankAuthService {
       });
     }
 
-    return { token, jti, familyId, expiresAt: exp * 1000 };
+    return { token, refreshToken: token, jti, familyId, expiresAt: exp * 1000 };
   }
 
   /**

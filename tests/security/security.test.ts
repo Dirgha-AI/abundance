@@ -1245,5 +1245,350 @@ describe('Module Exports — Structural Verification', () => {
 });
 
 // ============================================================================
+// ============================================================================
+// TEST 8: CSRF Protection — Double-Submit Cookie Pattern
+// ============================================================================
+
+describe('CSRFProtection — Double-Submit Cookie', () => {
+  let CSRFProtection: any;
+  let csrfProtection: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/security/csrf.js');
+    CSRFProtection = mod.CSRFProtection;
+    csrfProtection = mod.csrfProtection;
+    csrfProtection['store'].tokens.clear();
+  });
+
+  describe('token generation and validation', () => {
+    it('generates and validates a CSRF token', () => {
+      const token = csrfProtection.generateToken('user-1');
+      expect(typeof token).toBe('string');
+      expect(token.length).toBe(64); // 32 bytes hex
+
+      expect(csrfProtection.validateToken(token, 'user-1')).toBe(true);
+    });
+
+    it('rejects token for wrong user', () => {
+      const token = csrfProtection.generateToken('user-1');
+      expect(csrfProtection.validateToken(token, 'user-2')).toBe(false);
+    });
+
+    it('rejects undefined token', () => {
+      expect(csrfProtection.validateToken(undefined, 'user-1')).toBe(false);
+    });
+
+    it('rejects empty token', () => {
+      expect(csrfProtection.validateToken('', 'user-1')).toBe(false);
+    });
+
+    it('rejects unknown token', () => {
+      expect(csrfProtection.validateToken('unknown-token', 'user-1')).toBe(false);
+    });
+
+    it('revokes token', () => {
+      const token = csrfProtection.generateToken('user-1');
+      expect(csrfProtection.validateToken(token, 'user-1')).toBe(true);
+      expect(csrfProtection.revokeToken(token)).toBe(true);
+      expect(csrfProtection.validateToken(token, 'user-1')).toBe(false);
+    });
+
+    it('expires tokens after TTL', async () => {
+      const csrf = new CSRFProtection(100); // 100ms TTL
+      const token = csrf.generateToken('user-1');
+      expect(csrf.validateToken(token, 'user-1')).toBe(true);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(csrf.validateToken(token, 'user-1')).toBe(false);
+    });
+
+    it('cleans up expired tokens', async () => {
+      const csrf = new CSRFProtection(50); // 50ms TTL
+      csrf.generateToken('user-1');
+      csrf.generateToken('user-2');
+      await new Promise((r) => setTimeout(r, 100));
+      const count = csrf.expireExpiredTokens();
+      expect(count).toBe(2);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 9: CORS Security — Strict Origin Allowlisting
+// ============================================================================
+
+describe('CORSSecurity — Origin Allowlisting', () => {
+  let CORSSecurity: any;
+  let DEFAULT_CORS_CONFIG: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/security/cors.js');
+    CORSSecurity = mod.CORSSecurity;
+    DEFAULT_CORS_CONFIG = mod.DEFAULT_CORS_CONFIG;
+  });
+
+  describe('origin validation', () => {
+    it('allows configured origins', () => {
+      const cors = new CORSSecurity(DEFAULT_CORS_CONFIG);
+      expect(cors.isOriginAllowed('https://abundance.bank')).toBe(true);
+      expect(cors.isOriginAllowed('https://www.abundance.bank')).toBe(true);
+      expect(cors.isOriginAllowed('https://localhost:5173')).toBe(true);
+    });
+
+    it('rejects unknown origins', () => {
+      const cors = new CORSSecurity(DEFAULT_CORS_CONFIG);
+      expect(cors.isOriginAllowed('https://evil.com')).toBe(false);
+      expect(cors.isOriginAllowed('http://abundance.bank')).toBe(false); // wrong protocol
+      expect(cors.isOriginAllowed('https://abundance.bank.evil.com')).toBe(false); // subdomain attack
+    });
+
+    it('rejects undefined origin', () => {
+      const cors = new CORSSecurity(DEFAULT_CORS_CONFIG);
+      expect(cors.isOriginAllowed(undefined)).toBe(false);
+    });
+
+    it('getAllowOriginHeader returns null for disallowed origins', () => {
+      const cors = new CORSSecurity(DEFAULT_CORS_CONFIG);
+      expect(cors.getAllowOriginHeader('https://evil.com')).toBeNull();
+      expect(cors.getAllowOriginHeader('https://abundance.bank')).toBe('https://abundance.bank');
+    });
+  });
+
+  describe('custom CORS config', () => {
+    it('uses custom allowed origins', () => {
+      const cors = new CORSSecurity({
+        allowedOrigins: ['https://trusted.example.com'],
+        allowedMethods: ['GET', 'POST'],
+        allowedHeaders: ['Authorization'],
+        exposedHeaders: [],
+        allowCredentials: true,
+        maxAge: 3600,
+        logBlockedOrigins: false,
+      });
+      expect(cors.isOriginAllowed('https://trusted.example.com')).toBe(true);
+      expect(cors.isOriginAllowed('https://evil.com')).toBe(false);
+    });
+  });
+});
+
+// ============================================================================
+// TEST 10: JWT with Refresh Token Rotation
+// ============================================================================
+
+describe('JWT with Refresh Token Rotation', () => {
+  let BankAuthService: any;
+
+  beforeEach(async () => {
+    const mod = await import('../../src/bank/auth.js');
+    BankAuthService = mod.BankAuthService;
+  });
+
+  describe('JWT access token', () => {
+    it('issues valid access token', () => {
+      const auth = new BankAuthService('test-secret');
+      const result = auth.issueJWTAccessToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      expect(result.token).toBeDefined();
+      expect(result.jti).toBeDefined();
+      expect(result.expiresAt).toBeGreaterThan(Date.now());
+      // Access token TTL is 15 minutes
+      expect(result.expiresAt - Date.now()).toBeLessThan(16 * 60 * 1000);
+      expect(result.expiresAt - Date.now()).toBeGreaterThan(14 * 60 * 1000);
+    });
+
+    it('verifies valid access token', () => {
+      const auth = new BankAuthService('test-secret');
+      const { token } = auth.issueJWTAccessToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      const payload = auth.verifyJWTAccessToken(token);
+      expect(payload).not.toBeNull();
+      expect(payload!.sub).toBe('user-1');
+      expect(payload!.role).toBe('sponsoring_admin');
+      expect(payload!.type).toBe('access');
+    });
+
+    it('rejects tampered access token', () => {
+      const auth = new BankAuthService('test-secret');
+      const { token } = auth.issueJWTAccessToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      // Tamper with the payload
+      const tampered = token.slice(0, -5) + 'XXXXX';
+      expect(auth.verifyJWTAccessToken(tampered)).toBeNull();
+    });
+
+    it('rejects refresh token used as access token', () => {
+      const auth = new BankAuthService('test-secret');
+      const { token: refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      expect(auth.verifyJWTAccessToken(refreshToken)).toBeNull();
+    });
+  });
+
+  describe('JWT refresh token', () => {
+    it('issues valid refresh token', () => {
+      const auth = new BankAuthService('test-secret');
+      const result = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      expect(result.token).toBeDefined();
+      expect(result.jti).toBeDefined();
+      expect(result.familyId).toBeDefined();
+      expect(result.expiresAt).toBeGreaterThan(Date.now());
+      // Refresh token TTL is 7 days
+      expect(result.expiresAt - Date.now()).toBeLessThan(8 * 24 * 60 * 60 * 1000);
+      expect(result.expiresAt - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
+    });
+
+    it('verifies valid refresh token', () => {
+      const auth = new BankAuthService('test-secret');
+      const { token } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      const payload = auth.verifyJWTRefreshToken(token);
+      expect(payload).not.toBeNull();
+      expect(payload!.sub).toBe('user-1');
+      expect(payload!.type).toBe('refresh');
+      expect(payload!.familyId).toBeDefined();
+    });
+
+    it('rejects access token used as refresh token', () => {
+      const auth = new BankAuthService('test-secret');
+      const { token: accessToken } = auth.issueJWTAccessToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+      expect(auth.verifyJWTRefreshToken(accessToken)).toBeNull();
+    });
+  });
+
+  describe('refresh token rotation', () => {
+    it('rotates refresh token on refresh', () => {
+      const auth = new BankAuthService('test-secret');
+      const { refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+
+      const result = auth.refreshAccessToken(refreshToken);
+      expect(result).not.toBeNull();
+      expect(result!.accessToken).toBeDefined();
+      expect(result!.refreshToken).toBeDefined();
+      expect(result!.refreshToken).not.toBe(refreshToken); // New token (rotation)
+
+      // Old refresh token should be revoked
+      expect(auth.verifyJWTRefreshToken(refreshToken)).toBeNull();
+    });
+
+    it('detects refresh token theft (reuse after rotation)', () => {
+      const auth = new BankAuthService('test-secret');
+      const { refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+
+      // First rotation — valid
+      auth.refreshAccessToken(refreshToken);
+
+      // Second attempt with same old token — should be rejected (theft detected)
+      const result = auth.refreshAccessToken(refreshToken);
+      expect(result).toBeNull();
+
+      // Family should be revoked
+      const families = auth.getRefreshTokenFamilies();
+      const revokedFamily = families.find((f) => f.revoked);
+      expect(revokedFamily).toBeDefined();
+    });
+
+    it('issues new access token with same claims', () => {
+      const auth = new BankAuthService('test-secret');
+      const { refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'siwe_wallet',
+        walletAddress: '0x1234567890123456789012345678901234567890',
+      });
+
+      const result = auth.refreshAccessToken(refreshToken);
+      expect(result).not.toBeNull();
+
+      const payload = auth.verifyJWTAccessToken(result!.accessToken);
+      expect(payload!.sub).toBe('user-1');
+      expect(payload!.email).toBe('user@example.com');
+      expect(payload!.role).toBe('sponsoring_admin');
+      expect(payload!.method).toBe('siwe_wallet');
+      expect(payload!.walletAddress).toBe('0x1234567890123456789012345678901234567890');
+    });
+
+    it('revokes entire family on token theft', () => {
+      const auth = new BankAuthService('test-secret');
+      const { refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+
+      // Rotate once (valid)
+      auth.refreshAccessToken(refreshToken);
+
+      // Try to use the original token again (theft)
+      auth.revokeRefreshToken(refreshToken);
+
+      // All tokens in the family should now be revoked
+      const families = auth.getRefreshTokenFamilies();
+      expect(families.some((f) => f.revoked)).toBe(true);
+    });
+  });
+
+  describe('refresh token expiration and cleanup', () => {
+    it('expires expired refresh tokens', async () => {
+      const auth = new BankAuthService('test-secret');
+      const { refreshToken } = auth.issueJWTRefreshToken({
+        sub: 'user-1',
+        email: 'user@example.com',
+        role: 'sponsoring_admin',
+        method: 'password',
+      });
+
+      // Manually expire the token
+      const payload = auth.verifyJWTRefreshToken(refreshToken);
+      const record = auth['refreshTokens'].get(payload!.jti);
+      record.expiresAt = Date.now() - 1000; // Expired
+
+      const count = auth.expireExpiredRefreshTokens();
+      expect(count).toBe(1);
+    });
+  });
+});
+
+// ============================================================================
 // END OF SECURITY TEST SUITE
 // ============================================================================
