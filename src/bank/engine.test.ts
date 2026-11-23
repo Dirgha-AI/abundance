@@ -14,11 +14,11 @@ test('compute702010Split conserves exact 6-decimal tUSD8 total with zero dust lo
   assert.equal(formatTusd8(toMicroTusd8(400)), '400.00');
 });
 
-test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed', () => {
+test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed', async () => {
   const bank = new AbundanceBankEngine();
   bank.updateEntityPolicy('ent-helios-aic', { killSwitchActive: true });
 
-  const blocked = bank.settleX402Payment({
+  const blocked = await bank.settleX402Payment({
     resourceId: 'mkt-charge-bay-12',
     entityId: 'ent-helios-aic',
     agentId: 'agt-amr-07',
@@ -32,7 +32,7 @@ test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed',
 
   // Disarm and verify settlement succeeds
   bank.updateEntityPolicy('ent-helios-aic', { killSwitchActive: false });
-  const settled = bank.settleX402Payment({
+  const settled = await bank.settleX402Payment({
     resourceId: 'mkt-charge-bay-12',
     entityId: 'ent-helios-aic',
     agentId: 'agt-amr-07',

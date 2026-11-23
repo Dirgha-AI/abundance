@@ -96,7 +96,7 @@ export function createBankRouter(
 
   // Genuine HTTP 402 Payment Required machine-to-machine endpoint
   // Publicly discoverable per x402 spec: returns 402 challenge without X-PAYMENT, enforces entity policy on settlement
-  app.get('/api/x402/resource/:id', (c) => {
+  app.get('/api/x402/resource/:id', async (c) => {
     const resourceId = c.req.param('id');
     const paymentHeader = c.req.header('X-PAYMENT');
 
@@ -126,7 +126,7 @@ export function createBankRouter(
         settlementMode?: 'sandbox' | 'aevum_live';
         txHash?: string;
       };
-      const result = bank.settleX402Payment({
+      const result = await bank.settleX402Payment({
         resourceId,
         entityId: payload.entityId,
         agentId: payload.agentId,

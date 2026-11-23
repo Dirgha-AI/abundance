@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
+import { onchainVerifier } from '../payments/onchain-verifier.js';
+import type { OnchainVerificationResult } from '../payments/onchain-verifier.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import {
@@ -642,20 +644,20 @@ export class AbundanceBankEngine {
   }
 
   /** Settle a machine-to-machine x402 payment after validating challenge + entity policy */
-  settleX402Payment(input: {
+  async settleX402Payment(input: {
     resourceId: string;
     entityId: string;
     agentId: string;
     paymentId?: string;
     settlementMode?: SettlementMode;
     onChainTxHash?: string;
-  }): {
+  }): Promise<{
     settled: boolean;
     reason?: string;
     challenge: X402Challenge;
     transaction: LedgerTransaction;
     resourcePayload?: Record<string, unknown>;
-  } {
+  }> {
     const entity = this.getEntity(input.entityId);
     const agent = this.getAgent(input.agentId);
     const listing = this.listings.get(input.resourceId);
@@ -702,17 +704,132 @@ export class AbundanceBankEngine {
       return { settled: false, reason: policy.reason, challenge, transaction: blockedTx };
     }
 
-    // Apply debit & accounting
+    // --- Non-reuse check: each paymentId can only settle once ---
+    if (input.paymentId && onchainVerifier.isPaymentIdUsed(input.paymentId)) {
+      const duplicateTx: LedgerTransaction = {
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: agent.agentId,
+        agentName: agent.name,
+        direction: 'outbound',
+        protocol: 'x402',
+        amountMicro: challenge.amountMicro,
+        counterparty: challenge.payeeName,
+        counterpartyAddress: challenge.payeeAddress,
+        description: `Duplicate x402 payment rejected for ${listing.title}`,
+        status: 'blocked',
+        settlementMode: mode,
+        txHash: '0x0',
+        policyChecks: [{ rule: 'PaymentId Non-Reuse', passed: false, detail: `Payment ID ${input.paymentId} already settled` }],
+        timestamp: new Date().toISOString(),
+      };
+      this.ledger.unshift(duplicateTx);
+      this.recordAudit(
+        entity.id,
+        agent.name,
+        'X402_PAYMENT_DUPLICATE',
+        'blocked',
+        `Payment ID ${input.paymentId} already settled (${listing.title})`
+      );
+      return {
+        settled: false,
+        reason: `Payment ID already settled: ${input.paymentId}`,
+        challenge,
+        transaction: duplicateTx,
+      };
+    }
+
+    // --- On-chain finality verification (aevum_live mode) ---
+    let onchainVerified = false;
+    let onchainReceipt: OnchainVerificationResult | undefined;
+    let txHash: string;
+
+    if (mode === 'aevum_live') {
+      // Live settlement requires a real on-chain transaction hash
+      if (!input.onChainTxHash || !input.onChainTxHash.startsWith('0x')) {
+        const missingHashTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: agent.agentId,
+          agentName: agent.name,
+          direction: 'outbound',
+          protocol: 'x402',
+          amountMicro: challenge.amountMicro,
+          counterparty: challenge.payeeName,
+          counterpartyAddress: challenge.payeeAddress,
+          description: `x402 payment rejected: on-chain txHash required for live settlement (${listing.title})`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash: '0x0',
+          policyChecks: [{ rule: 'On-Chain Finality', passed: false, detail: 'No transaction hash provided for live settlement' }],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(missingHashTx);
+        this.recordAudit(
+          entity.id,
+          agent.name,
+          'X402_PAYMENT_NO_TXHASH',
+          'blocked',
+          `Live settlement rejected: no on-chain txHash provided (${listing.title})`
+        );
+        return { settled: false, reason: 'On-chain txHash required for live settlement', challenge, transaction: missingHashTx };
+      }
+
+      txHash = input.onChainTxHash;
+
+      // Verify the on-chain tUSD8 transfer
+      onchainReceipt = await onchainVerifier.verifyPayment({
+        txHash: txHash as `0x${string}`,
+        expectedFrom: entity.treasuryAddress,
+        expectedTo: challenge.payeeAddress,
+        expectedValueMicro: challenge.amountMicro,
+        paymentId: input.paymentId ?? txHash,
+      });
+
+      onchainVerified = onchainReceipt.verified;
+
+      if (!onchainVerified) {
+        const failedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: agent.agentId,
+          agentName: agent.name,
+          direction: 'outbound',
+          protocol: 'x402',
+          amountMicro: challenge.amountMicro,
+          counterparty: challenge.payeeName,
+          counterpartyAddress: challenge.payeeAddress,
+          description: `On-chain verification failed: ${onchainReceipt.reason} (${listing.title})`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash,
+          policyChecks: [{ rule: 'On-Chain Finality', passed: false, detail: onchainReceipt.reason ?? 'Verification failed' }],
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(failedTx);
+        this.recordAudit(
+          entity.id,
+          agent.name,
+          'X402_PAYMENT_ONCHAIN_FAILED',
+          'blocked',
+          `On-chain verification failed: ${onchainReceipt.reason} (${listing.title}, tx ${txHash.slice(0, 14)}…)`
+        );
+        return { settled: false, reason: onchainReceipt.reason ?? 'On-chain verification failed', challenge, transaction: failedTx };
+      }
+    } else {
+      // Sandbox mode: synthetic hash (backward compatible)
+      txHash =
+        input.onChainTxHash && input.onChainTxHash.startsWith('0x')
+          ? input.onChainTxHash
+          : makeSyntheticTxHash(`x402-${challenge.paymentId}`);
+    }
+
+    // Apply debit & accounting (only after policy + on-chain checks pass)
     entity.tusd8BalanceMicro -= challenge.amountMicro;
     entity.dailySpentMicro += challenge.amountMicro;
     agent.spentTodayMicro += challenge.amountMicro;
     listing.fulfilledCount += 1;
     this.pendingChallenges.delete(challenge.paymentId);
-
-    const txHash =
-      input.onChainTxHash && input.onChainTxHash.startsWith('0x')
-        ? input.onChainTxHash
-        : makeSyntheticTxHash(`x402-${challenge.paymentId}`);
 
     const transaction: LedgerTransaction = {
       id: `tx-${randomUUID().slice(0, 8)}`,
@@ -728,7 +845,12 @@ export class AbundanceBankEngine {
       status: 'settled',
       settlementMode: mode,
       txHash,
-      policyChecks: policy.checks,
+      policyChecks: [
+        ...policy.checks,
+        ...(onchainVerified
+          ? [{ rule: 'On-Chain Finality', passed: true, detail: 'tUSD8 Transfer verified on-chain' }]
+          : [{ rule: 'On-Chain Finality', passed: true, detail: 'Sandbox mode — synthetic txHash' }]),
+      ],
       timestamp: new Date().toISOString(),
     };
     this.ledger.unshift(transaction);
@@ -765,6 +887,8 @@ export class AbundanceBankEngine {
         fulfilledBy: listing.sellerName,
         confirmationOfPayee: challenge.payeeChecksum,
         verifiedAt: new Date().toISOString(),
+        onchainVerified,
+        ...(onchainReceipt?.receipt ? { txHash: onchainReceipt.receipt.transactionHash } : {}),
       },
     };
   }
