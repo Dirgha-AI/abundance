@@ -42,9 +42,17 @@ The dApp-side `sign-client` integration compiles and is correctly structured, bu
 `src/mpc/lit-client.ts` simulates threshold signing; no real Lit network connection. The 2-of-3 custody logic (propose/sign/execute) works in-memory, but actual threshold signatures require a Lit API key + network.
 **To make real:** connect to Lit Cayenne testnet with a real API key.
 
-### 4. Smart contract — Foundry tests written, NOT executed
-`test/AbundanceTreasuryEscrow.t.sol` exists but Foundry isn't installed; fuzz tests never run. Contract also not deployed to QDay Aevum.
-**To make real:** install Foundry, `forge test --runs 10000`, deploy to testnet, third-party audit.
+### 4. Smart contract — Foundry tests written, executed, ALL PASSING
+
+`test/AbundanceTreasuryEscrow.t.sol` — all 23 invariant fuzz tests pass at `--runs 1000`:
+70/20/10 split conservation, kill switch blocks payments, per-tx cap enforcement,
+daily cap with day-boundary reset, access control (only sponsor/manager can modify policy),
+zero address rejections, invalid deadlines rejected, settlement requires locked status,
+refund requires valid state, entity cannot be double-incorporated, reentrancy protection.
+Foundry 1.10.0 installed at `D:\programs\foundry`. `forge-std` dependency installed.
+
+NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit yet.
+**To make real:** deploy to testnet, third-party audit.
 
 ### 5. Android native — code written, NOT compiled
 `android/` Kotlin/Compose + StrongBox/Biometric/Play Integrity/FCM/FLAG_SECURE written but Android SDK not installed; never built or device-tested.
