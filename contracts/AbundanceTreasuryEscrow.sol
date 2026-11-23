@@ -7,7 +7,6 @@ pragma solidity ^0.8.24;
  *         policy controls for autonomous AI companies and robotics fleets on QDay Aevum.
  * @dev Target Network: QDay Aevum Testnet (Chain ID 44005)
  *      Target Stablecoin: tUSD8 (0x456569838f1d43009A91ebA4263147Afd7233483, 6 decimals)
- *      Built on top of @dirgha/abundance-protocol (Apache-2.0).
  */
 
 interface IERC20 {

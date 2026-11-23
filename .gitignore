@@ -1,21 +1,21 @@
-node_modules/
-dist/
-*.log
-*.tsbuildinfo
-.DS_Store
+# Foundry
+lib/
+out/
+cache/
+
+# Environment
 .env
-.env.local
-.env.*.local
-.env.production
 
-coverage/
-.vitest/
+# Node
+node_modules/
 
-# Local dev
-.idea/
+# Foundry lock file (optional - commit if you want pinned deps)
+# foundry.lock
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
 .vscode/
-!.vscode/settings.json
-
-*.bak
-*.tmp
-.claude/
+.idea/
