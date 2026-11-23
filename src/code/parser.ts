@@ -1,12 +1,3 @@
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const Parser = require('tree-sitter') as typeof import('tree-sitter');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const JavaScript = require('tree-sitter-javascript') as any;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { typescript } = require('tree-sitter-typescript') as { typescript: any };
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const Python = require('tree-sitter-python') as any;
-
 export interface ASTNode { type: string; startLine: number; endLine: number; text?: string; children?: ASTNode[] }
 export interface ParsedAST { language: string; nodes: ASTNode[]; raw: string }
 export interface FunctionNode { name: string; startLine: number; endLine: number; body: string; params: string[] }
@@ -14,16 +5,9 @@ export interface ClassNode { name: string; startLine: number; endLine: number; m
 
 export class CodeParser {
   private parsers = new Map<string, any>();
-  private getParser(lang: string) {
-    if (!this.parsers.has(lang)) {
-      const p = new Parser();
-      if (lang === 'javascript') p.setLanguage(JavaScript);
-      else if (lang === 'typescript') p.setLanguage(typescript);
-      else if (lang === 'python') p.setLanguage(Python);
-      else return null;
-      this.parsers.set(lang, p);
-    }
-    return this.parsers.get(lang);
+  private getParser(_lang: string) {
+    // Tree-sitter native bindings are optional; fall back to built-in regex extractors
+    return this.parsers.get(_lang) ?? null;
   }
 
   detectLanguage(filename: string): string {

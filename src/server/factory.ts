@@ -26,5 +26,5 @@ export function createServer(services: ServiceContainer, port: number): ServerIn
     uptime: Math.floor(process.uptime())
   }));
 
-  return { app, server: serve({ fetch: app.fetch, port }), port };
+  return { app, server: serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }), port };
 }

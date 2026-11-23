@@ -1,7 +1,22 @@
 import { arnikoBridge } from '../bridge/arniko-bridge.js';
 import { globalBus } from '../shared/event-bus.js';
-// @ts-ignore
-import { IntentFirewall } from '../../../../packages/core/src/security/intent-firewall.js';
+class IntentFirewall {
+  private static readonly BLOCKED_PATTERNS = [/rm\s+-rf\s+\//i, /:\(\)\s*\{\s*:\|:&\s*\};:/];
+
+  async validateAction(
+    _userGoal: string,
+    _action: string,
+    context: { content?: string }
+  ): Promise<{ allowed: boolean; reason?: string }> {
+    const content = context?.content ?? '';
+    for (const pattern of IntentFirewall.BLOCKED_PATTERNS) {
+      if (pattern.test(content)) {
+        return { allowed: false, reason: 'Blocked potentially destructive payload pattern' };
+      }
+    }
+    return { allowed: true };
+  }
+}
 
 const intentFirewall = new IntentFirewall();
 

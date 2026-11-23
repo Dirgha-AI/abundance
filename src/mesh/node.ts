@@ -4,6 +4,7 @@ import { noise } from '@chainsafe/libp2p-noise'
 import { yamux } from '@chainsafe/libp2p-yamux'
 import { bootstrap } from '@libp2p/bootstrap'
 import { gossipsub } from '@chainsafe/libp2p-gossipsub'
+import { identify } from '@libp2p/identify'
 import { mdns } from '@libp2p/mdns'
 import type { Libp2p } from 'libp2p'
 import type { Message } from '@libp2p/interface'
@@ -36,7 +37,10 @@ export class BuckyNode {
           mdns(),
           ...(this.config.bootstrapPeers?.length ? [bootstrap({ list: this.config.bootstrapPeers })] : [])
         ],
-        services: { pubsub: gossipsub({ emitSelf: false, fallbackToFloodsub: true, allowPublishToZeroTopicPeers: true }) },
+        services: {
+          identify: identify(),
+          pubsub: gossipsub({ emitSelf: false, fallbackToFloodsub: true, allowPublishToZeroTopicPeers: true }),
+        },
         addresses: { listen: [`/ip4/0.0.0.0/tcp/${this.config.listenPort}`] }
       }
       this.node = await createLibp2p(options)

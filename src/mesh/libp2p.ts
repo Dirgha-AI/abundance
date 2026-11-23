@@ -7,13 +7,13 @@ import { tcp } from '@libp2p/tcp';
 import { noise } from '@chainsafe/libp2p-noise';
 import { yamux } from '@chainsafe/libp2p-yamux';
 import { identify, type Identify } from '@libp2p/identify';
-import { gossipsub, type GossipSub } from '@chainsafe/libp2p-gossipsub';
-import type { Message } from '@libp2p/interface';
+import { gossipsub, type GossipsubEvents } from '@chainsafe/libp2p-gossipsub';
+import type { Message, PubSub } from '@libp2p/interface';
 import type { Libp2p } from 'libp2p';
 import { MeshConfig, MeshTask, ConsensusVote, PeerInfo } from '../types/index.js';
 
 export class Libp2pNode {
-  private node: Libp2p<{ identify: Identify; pubsub: GossipSub }> | null = null;
+  private node: Libp2p<{ identify: Identify; pubsub: PubSub<GossipsubEvents> }> | null = null;
   private config: MeshConfig;
   private handlers = new Map<string, Array<(data: unknown) => void>>();
 
@@ -133,7 +133,7 @@ export class Libp2pNode {
 
   getPeers(): string[] { return this.getConnectedPeers(); }
 
-  getNode(): Libp2p<{ identify: Identify; pubsub: GossipSub }> | null { return this.node; }
+  getNode(): Libp2p<{ identify: Identify; pubsub: PubSub<GossipsubEvents> }> | null { return this.node; }
 }
 
 export default Libp2pNode;

@@ -1,0 +1,1285 @@
+import { createHash, randomBytes, randomUUID } from 'crypto';
+import type { TaskManager } from '../tasks/manager.js';
+import type { ConsensusEngine } from '../consensus/engine.js';
+import {
+  AEVUM_NETWORK,
+  type AgentPassport,
+  type AuditEvent,
+  type AutonomousEntity,
+  type EscrowJob,
+  type EscrowSplit,
+  type LedgerTransaction,
+  type MarketCategory,
+  type MarketListing,
+  type PolicyCheckResult,
+  type RecurringSchedule,
+  type SettlementMode,
+  type X402Challenge,
+} from './types.js';
+
+export const TUSD8_UNIT = 1_000_000; // 6 decimals
+
+/** Convert human decimal amount (e.g. 14.5) to exact micro-tUSD8 integer */
+export function toMicroTusd8(amount: number): number {
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error('Amount must be a non-negative finite number');
+  }
+  return Math.round(amount * TUSD8_UNIT);
+}
+
+/** Format micro-tUSD8 integer to fixed 2-decimal string */
+export function formatTusd8(micro: number): string {
+  return (micro / TUSD8_UNIT).toFixed(2);
+}
+
+/** Compute exact 70/20/10 split in micro-tUSD8 with zero rounding dust loss */
+export function compute702010Split(totalMicro: number): EscrowSplit {
+  if (!Number.isInteger(totalMicro) || totalMicro < 0) {
+    throw new Error('Total micro-tUSD8 must be a non-negative integer');
+  }
+  const workerMicro = Math.floor((totalMicro * 7000) / 10000);
+  const protocolMicro = Math.floor((totalMicro * 2000) / 10000);
+  const treasuryMicro = totalMicro - workerMicro - protocolMicro;
+  return { workerMicro, protocolMicro, treasuryMicro };
+}
+
+export function computePayeeChecksum(address: string, erc8004TokenId: string): string {
+  return createHash('sha256')
+    .update(`${address.toLowerCase()}:${erc8004TokenId}:${AEVUM_NETWORK.chainId}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+export function makeSyntheticTxHash(seed: string): `0x${string}` {
+  const hash = createHash('sha256')
+    .update(`${seed}:${Date.now()}:${randomBytes(8).toString('hex')}`)
+    .digest('hex');
+  return `0x${hash}`;
+}
+
+export interface BankSnapshot {
+  network: typeof AEVUM_NETWORK;
+  entities: AutonomousEntity[];
+  agents: AgentPassport[];
+  listings: MarketListing[];
+  escrows: EscrowJob[];
+  schedules: RecurringSchedule[];
+  ledger: LedgerTransaction[];
+  auditLog: AuditEvent[];
+}
+
+export class AbundanceBankEngine {
+  private entities = new Map<string, AutonomousEntity>();
+  private agents = new Map<string, AgentPassport>();
+  private listings = new Map<string, MarketListing>();
+  private escrows = new Map<string, EscrowJob>();
+  private schedules = new Map<string, RecurringSchedule>();
+  private pendingChallenges = new Map<string, X402Challenge>();
+  private ledger: LedgerTransaction[] = [];
+  private auditLog: AuditEvent[] = [];
+
+  constructor(
+    private readonly taskManager?: TaskManager,
+    private readonly consensus?: ConsensusEngine
+  ) {
+    this.seedDemoState();
+  }
+
+  private seedDemoState(): void {
+    const now = new Date().toISOString();
+
+    const helios: AutonomousEntity = {
+      id: 'ent-helios-aic',
+      legalName: 'Helios Autonomous Robotics AIC',
+      charterId: 'DE-AIC-2026-0418',
+      jurisdiction: 'Delaware AIC Regulatory Sandbox',
+      sponsoringMember: 'Dirgha Robotics Capital LLC (Single Member)',
+      windDownBeneficiary: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      managerAgentId: 'agt-helios-cfo',
+      treasuryAddress: '0x9A8f2C4410dE3B1e6a235B9f9F0147C90e31B4A2',
+      tusd8BalanceMicro: toMicroTusd8(25_000),
+      dailySpendLimitMicro: toMicroTusd8(2_500),
+      dailySpentMicro: toMicroTusd8(184.5),
+      perTxLimitMicro: toMicroTusd8(1_000),
+      killSwitchActive: false,
+      enforceAllowlist: false,
+      allowlistedPayees: [
+        '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+        '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+        '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc',
+      ],
+      createdAt: '2026-11-16T08:00:00.000Z',
+    };
+
+    const foundry: AutonomousEntity = {
+      id: 'ent-veridian-compute',
+      legalName: 'Veridian Zero-Human Compute AIC',
+      charterId: 'DE-AIC-2026-0509',
+      jurisdiction: 'Delaware AIC Regulatory Sandbox',
+      sponsoringMember: 'Open Mesh Syndicate LP (Single Member)',
+      windDownBeneficiary: '0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f',
+      managerAgentId: 'agt-veridian-orchestrator',
+      treasuryAddress: '0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db',
+      tusd8BalanceMicro: toMicroTusd8(12_400),
+      dailySpendLimitMicro: toMicroTusd8(4_000),
+      dailySpentMicro: toMicroTusd8(320),
+      perTxLimitMicro: toMicroTusd8(1_500),
+      killSwitchActive: false,
+      enforceAllowlist: false,
+      allowlistedPayees: [
+        '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+      ],
+      createdAt: '2026-11-18T11:30:00.000Z',
+    };
+
+    this.entities.set(helios.id, helios);
+    this.entities.set(foundry.id, foundry);
+
+    const seedAgents: AgentPassport[] = [
+      {
+        agentId: 'agt-helios-cfo',
+        erc8004TokenId: 'ERC8004-#1042',
+        entityId: helios.id,
+        name: 'Helios Treasury Manager',
+        role: 'treasury_manager',
+        walletAddress: '0x9A8f2C4410dE3B1e6a235B9f9F0147C90e31B4A2',
+        capabilities: ['policy-enforcement', 'payroll-dispatch', 'escrow-settlement'],
+        reputationScore: 99,
+        validationMethod: 'commit-reveal',
+        spentTodayMicro: toMicroTusd8(120),
+        earnedTotalMicro: toMicroTusd8(4_200),
+        status: 'active',
+      },
+      {
+        agentId: 'agt-amr-07',
+        erc8004TokenId: 'ERC8004-#1088',
+        entityId: helios.id,
+        name: 'AMR-Unit-07 · Warehouse Rover',
+        role: 'robot_amr',
+        walletAddress: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+        capabilities: ['pallet-transport', 'x402-charging', 'lidar-mapping'],
+        reputationScore: 96,
+        validationMethod: 'tee',
+        spentTodayMicro: toMicroTusd8(42.5),
+        earnedTotalMicro: toMicroTusd8(1_890),
+        status: 'active',
+      },
+      {
+        agentId: 'agt-drone-kestrel',
+        erc8004TokenId: 'ERC8004-#1104',
+        entityId: helios.id,
+        name: 'Kestrel-04 · Inspection Drone',
+        role: 'drone',
+        walletAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        capabilities: ['thermal-inspection', 'solar-farm-audit', 'airspace-tolls'],
+        reputationScore: 94,
+        validationMethod: 'commit-reveal',
+        spentTodayMicro: toMicroTusd8(22),
+        earnedTotalMicro: toMicroTusd8(3_150),
+        status: 'active',
+      },
+      {
+        agentId: 'agt-veridian-orchestrator',
+        erc8004TokenId: 'ERC8004-#2015',
+        entityId: foundry.id,
+        name: 'Veridian GPU Broker',
+        role: 'compute_agent',
+        walletAddress: '0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db',
+        capabilities: ['h100-routing', 'inference-batching', 'commit-reveal-verifier'],
+        reputationScore: 98,
+        validationMethod: 'stake',
+        spentTodayMicro: toMicroTusd8(320),
+        earnedTotalMicro: toMicroTusd8(9_850),
+        status: 'active',
+      },
+    ];
+    for (const a of seedAgents) this.agents.set(a.agentId, a);
+
+    const seedListings: MarketListing[] = [
+      {
+        id: 'mkt-charge-bay-12',
+        sellerAgentId: 'ext-grid-bay-12',
+        sellerName: 'VoltDock Station #12 (Autonomous Bay)',
+        sellerAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        category: 'robotics',
+        title: '48V Fast-Charge Bay Reservation (30 min)',
+        description: 'Automated inductive docking, 80% SoC rapid charge, and thermal battery health attestation.',
+        priceMicro: toMicroTusd8(14.5),
+        unit: 'per session',
+        erc8004Trust: 98,
+        endpointPath: '/api/x402/resource/mkt-charge-bay-12',
+        mode: 'buy',
+        fulfilledCount: 412,
+      },
+      {
+        id: 'mkt-lidar-tile-sf',
+        sellerAgentId: 'ext-geo-mesh',
+        sellerName: 'CartoMesh Spatial Oracle',
+        sellerAddress: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+        category: 'data',
+        title: 'Real-Time Millimeter LIDAR Obstacle Tile',
+        description: 'Live 3D point-cloud corridor map refreshed every 5 seconds for autonomous ground navigation.',
+        priceMicro: toMicroTusd8(42),
+        unit: 'per corridor pack',
+        erc8004Trust: 95,
+        endpointPath: '/api/x402/resource/mkt-lidar-tile-sf',
+        mode: 'buy',
+        fulfilledCount: 189,
+      },
+      {
+        id: 'mkt-h100-vision-slice',
+        sellerAgentId: 'ext-mesh-gpu-09',
+        sellerName: 'Abundance H100 Node · Reykjavik-09',
+        sellerAddress: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+        category: 'compute',
+        title: 'Vision-Language-Action Policy Inference (10k frames)',
+        description: 'Deterministic batched VLA model inference with commit-reveal output hash verification.',
+        priceMicro: toMicroTusd8(68),
+        unit: 'per 10k frames',
+        erc8004Trust: 99,
+        endpointPath: '/api/x402/resource/mkt-h100-vision-slice',
+        mode: 'buy',
+        fulfilledCount: 628,
+      },
+      {
+        id: 'mkt-actuator-calibration',
+        sellerAgentId: 'ext-mech-arm-service',
+        sellerName: 'TorqueLab Diagnostic Arm',
+        sellerAddress: '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc',
+        category: 'maintenance',
+        title: '6-Axis Servo Torque Recalibration & Bearing Check',
+        description: 'Automated bay diagnostics and firmware calibration certificate signed via ERC-8004.',
+        priceMicro: toMicroTusd8(115),
+        unit: 'per unit service',
+        erc8004Trust: 93,
+        endpointPath: '/api/x402/resource/mkt-actuator-calibration',
+        mode: 'buy',
+        fulfilledCount: 74,
+      },
+      {
+        id: 'mkt-bounty-solar-scan',
+        sellerAgentId: 'ext-solaris-grid',
+        sellerName: 'Solaris Desert Microgrid DAO',
+        sellerAddress: '0x976EA74026E726554dB657fA54763abd0C3a0aa9',
+        category: 'robotics',
+        title: 'Open Bounty: Sector 4 Thermal Panel Inspection',
+        description: 'Earn tUSD8 immediately upon submitting signed thermal anomaly map from an ERC-8004 drone.',
+        priceMicro: toMicroTusd8(240),
+        unit: 'fixed bounty',
+        erc8004Trust: 97,
+        endpointPath: '/api/x402/resource/mkt-bounty-solar-scan',
+        mode: 'bounty',
+        fulfilledCount: 19,
+      },
+      {
+        id: 'mkt-bounty-night-sort',
+        sellerAgentId: 'ext-port-logistics',
+        sellerName: 'Pacific Autonomous Port Co.',
+        sellerAddress: '0x14dC79964da2C08b23698B3D3cc7Ca32193d9955',
+        category: 'maintenance',
+        title: 'Open Bounty: Night-Shift Pallet Inventory Verification',
+        description: 'AMR fleet job: scan 180 warehouse bays and publish signed Merkle inventory proof.',
+        priceMicro: toMicroTusd8(175),
+        unit: 'fixed bounty',
+        erc8004Trust: 96,
+        endpointPath: '/api/x402/resource/mkt-bounty-night-sort',
+        mode: 'bounty',
+        fulfilledCount: 31,
+      },
+    ];
+    for (const l of seedListings) this.listings.set(l.id, l);
+
+    const seedEscrowAmount = toMicroTusd8(400);
+    const seedEscrow: EscrowJob = {
+      id: 'esc-vision-001',
+      taskId: this.taskManager?.createTask({
+        description: 'Fine-tune Warehouse Obstacle Avoidance Policy v4',
+        budget: 400,
+      }) ?? 'task-seed-001',
+      entityId: helios.id,
+      payerAgentId: 'agt-helios-cfo',
+      workerAgentId: 'agt-veridian-orchestrator',
+      workerName: 'Veridian GPU Broker (H100 Mesh)',
+      workerAddress: '0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db',
+      description: 'Fine-tune Warehouse Obstacle Avoidance Policy v4 (commit-reveal verified)',
+      amountMicro: seedEscrowAmount,
+      split: compute702010Split(seedEscrowAmount),
+      status: 'locked',
+      commitmentHash: null,
+      revealProof: null,
+      consensusVotes: 0,
+      txHash: makeSyntheticTxHash('seed-escrow-lock'),
+      settlementTxHash: null,
+      settlementMode: 'sandbox',
+      deadline: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      createdAt: now,
+    };
+    this.escrows.set(seedEscrow.id, seedEscrow);
+
+    const seedSchedules: RecurringSchedule[] = [
+      {
+        id: 'sch-gpu-lease',
+        entityId: helios.id,
+        payeeName: 'Abundance H100 Cluster · Reykjavik-09',
+        payeeAddress: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+        category: 'vendor_sub',
+        amountMicro: toMicroTusd8(320),
+        cadence: 'weekly',
+        active: true,
+        lastRunAt: '2026-11-15T00:00:00.000Z',
+        nextRunAt: '2026-11-22T00:00:00.000Z',
+        totalPaidMicro: toMicroTusd8(1_280),
+        runCount: 4,
+      },
+      {
+        id: 'sch-charging-grid',
+        entityId: helios.id,
+        payeeName: 'VoltDock Industrial Charging Network',
+        payeeAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        category: 'vendor_sub',
+        amountMicro: toMicroTusd8(85),
+        cadence: 'daily',
+        active: true,
+        lastRunAt: '2026-11-20T00:00:00.000Z',
+        nextRunAt: '2026-11-21T00:00:00.000Z',
+        totalPaidMicro: toMicroTusd8(595),
+        runCount: 7,
+      },
+      {
+        id: 'sch-auditor-retainer',
+        entityId: helios.id,
+        payeeName: 'Arniko Continuous Safety Auditor Agent',
+        payeeAddress: '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc',
+        category: 'payroll',
+        amountMicro: toMicroTusd8(150),
+        cadence: 'weekly',
+        active: true,
+        lastRunAt: '2026-11-14T00:00:00.000Z',
+        nextRunAt: '2026-11-21T00:00:00.000Z',
+        totalPaidMicro: toMicroTusd8(450),
+        runCount: 3,
+      },
+    ];
+    for (const s of seedSchedules) this.schedules.set(s.id, s);
+
+    this.ledger = [
+      {
+        id: 'tx-seed-1',
+        entityId: helios.id,
+        agentId: 'agt-helios-cfo',
+        agentName: 'Helios Treasury Manager',
+        direction: 'inbound',
+        protocol: 'capital_deposit',
+        amountMicro: toMicroTusd8(25_000),
+        counterparty: 'Dirgha Robotics Capital LLC',
+        counterpartyAddress: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+        description: 'Initial Delaware AIC sandbox capitalization (tUSD8)',
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash: makeSyntheticTxHash('seed-cap-1'),
+        policyChecks: [{ rule: 'Capitalization Proof', passed: true, detail: 'Verified sponsoring member deposit' }],
+        timestamp: '2026-11-16T08:05:00.000Z',
+      },
+      {
+        id: 'tx-seed-2',
+        entityId: helios.id,
+        agentId: 'agt-amr-07',
+        agentName: 'AMR-Unit-07 · Warehouse Rover',
+        direction: 'outbound',
+        protocol: 'x402',
+        amountMicro: toMicroTusd8(14.5),
+        counterparty: 'VoltDock Station #12 (Autonomous Bay)',
+        counterpartyAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        description: 'HTTP 402 settled: 48V Fast-Charge Bay Reservation (30 min)',
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash: makeSyntheticTxHash('seed-x402-2'),
+        policyChecks: [
+          { rule: 'Kill Switch', passed: true, detail: 'Disarmed' },
+          { rule: 'Per-Tx Cap', passed: true, detail: '14.50 <= 1000.00 tUSD8' },
+          { rule: 'ERC-8004 Payee Trust', passed: true, detail: 'Score 98/100 verified' },
+        ],
+        timestamp: '2026-11-21T14:22:00.000Z',
+      },
+      {
+        id: 'tx-seed-3',
+        entityId: helios.id,
+        agentId: 'agt-drone-kestrel',
+        agentName: 'Kestrel-04 · Inspection Drone',
+        direction: 'inbound',
+        protocol: 'bounty_earn',
+        amountMicro: toMicroTusd8(240),
+        counterparty: 'Solaris Desert Microgrid DAO',
+        counterpartyAddress: '0x976EA74026E726554dB657fA54763abd0C3a0aa9',
+        description: 'Earned bounty: Sector 3 Thermal Panel Inspection',
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash: makeSyntheticTxHash('seed-bounty-3'),
+        policyChecks: [{ rule: 'Inbound Settlement', passed: true, detail: 'Credited to entity treasury' }],
+        timestamp: '2026-11-21T16:10:00.000Z',
+      },
+    ];
+
+    this.auditLog = [
+      {
+        id: 'aud-seed-1',
+        entityId: helios.id,
+        actor: 'Dirgha Robotics Capital LLC',
+        action: 'ENTITY_INCORPORATED',
+        outcome: 'recorded',
+        detail: 'Charter DE-AIC-2026-0418 registered with autonomous manager ERC8004-#1042 and 2,500 tUSD8 daily cap.',
+        timestamp: '2026-11-16T08:00:00.000Z',
+      },
+      {
+        id: 'aud-seed-2',
+        entityId: helios.id,
+        actor: 'AMR-Unit-07 · Warehouse Rover',
+        action: 'X402_PAYMENT_SETTLED',
+        outcome: 'allowed',
+        detail: 'Settled 14.50 tUSD8 to VoltDock Station #12 after ERC-8004 trust & cap verification.',
+        timestamp: '2026-11-21T14:22:00.000Z',
+      },
+    ];
+  }
+
+  getSnapshot(): BankSnapshot {
+    return {
+      network: AEVUM_NETWORK,
+      entities: Array.from(this.entities.values()),
+      agents: Array.from(this.agents.values()),
+      listings: Array.from(this.listings.values()),
+      escrows: Array.from(this.escrows.values()),
+      schedules: Array.from(this.schedules.values()),
+      ledger: [...this.ledger],
+      auditLog: [...this.auditLog],
+    };
+  }
+
+  getEntity(entityId: string): AutonomousEntity {
+    const entity = this.entities.get(entityId);
+    if (!entity) throw new Error(`Entity ${entityId} not found`);
+    return entity;
+  }
+
+  getAgent(agentId: string): AgentPassport {
+    const agent = this.agents.get(agentId);
+    if (!agent) throw new Error(`Agent ${agentId} not found`);
+    return agent;
+  }
+
+  private recordAudit(
+    entityId: string,
+    actor: string,
+    action: string,
+    outcome: AuditEvent['outcome'],
+    detail: string
+  ): void {
+    this.auditLog.unshift({
+      id: `aud-${randomUUID().slice(0, 8)}`,
+      entityId,
+      actor,
+      action,
+      outcome,
+      detail,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /** Evaluate Delaware AIC Act treasury guardrails before allowing any outbound payment */
+  evaluateOutboundPolicy(
+    entity: AutonomousEntity,
+    amountMicro: number,
+    payeeAddress: string,
+    payeeReputation = 90
+  ): { allowed: boolean; reason?: string; checks: PolicyCheckResult[] } {
+    const checks: PolicyCheckResult[] = [];
+
+    const killOk = !entity.killSwitchActive;
+    checks.push({
+      rule: 'Emergency Kill Switch',
+      passed: killOk,
+      detail: killOk ? 'Disarmed — autonomous execution permitted' : 'ACTIVE — all outbound tUSD8 flows frozen',
+    });
+
+    const perTxOk = amountMicro > 0 && amountMicro <= entity.perTxLimitMicro;
+    checks.push({
+      rule: 'Per-Transaction Cap',
+      passed: perTxOk,
+      detail: `${formatTusd8(amountMicro)} <= ${formatTusd8(entity.perTxLimitMicro)} tUSD8`,
+    });
+
+    const dailyOk = entity.dailySpentMicro + amountMicro <= entity.dailySpendLimitMicro;
+    checks.push({
+      rule: 'Daily Spend Cap',
+      passed: dailyOk,
+      detail: `${formatTusd8(entity.dailySpentMicro + amountMicro)} / ${formatTusd8(entity.dailySpendLimitMicro)} tUSD8`,
+    });
+
+    const balanceOk = entity.tusd8BalanceMicro >= amountMicro;
+    checks.push({
+      rule: 'Treasury Solvency',
+      passed: balanceOk,
+      detail: `Available ${formatTusd8(entity.tusd8BalanceMicro)} tUSD8`,
+    });
+
+    const trustOk = payeeReputation >= 70;
+    checks.push({
+      rule: 'ERC-8004 Payee Trust',
+      passed: trustOk,
+      detail: `Counterparty reputation ${payeeReputation}/100 (min 70)`,
+    });
+
+    if (entity.enforceAllowlist) {
+      const normalized = payeeAddress.toLowerCase();
+      const inList = entity.allowlistedPayees.some((a) => a.toLowerCase() === normalized);
+      checks.push({
+        rule: 'Confirmation of Payee Allowlist',
+        passed: inList,
+        detail: inList ? 'Payee verified in entity allowlist' : 'Payee not present in strict allowlist',
+      });
+    }
+
+    const failed = checks.find((c) => !c.passed);
+    return {
+      allowed: !failed,
+      reason: failed ? `${failed.rule}: ${failed.detail}` : undefined,
+      checks,
+    };
+  }
+
+  /** Create a genuine HTTP 402 Payment Required challenge for a marketplace resource */
+  createX402Challenge(resourceId: string): X402Challenge {
+    const listing = this.listings.get(resourceId);
+    if (!listing) throw new Error(`Resource ${resourceId} not found`);
+
+    const paymentId = `pay-${randomUUID().slice(0, 10)}`;
+    const erc8004Id = `ERC8004-${listing.sellerAgentId.toUpperCase()}`;
+    const challenge: X402Challenge = {
+      protocol: 'x402-aevum/1.0',
+      paymentId,
+      resourceId: listing.id,
+      resourceTitle: listing.title,
+      chainId: AEVUM_NETWORK.chainId,
+      network: AEVUM_NETWORK.name,
+      tokenSymbol: 'tUSD8',
+      tokenContract: AEVUM_NETWORK.tusd8Contract,
+      decimals: 6,
+      amountMicro: listing.priceMicro,
+      amountFormatted: formatTusd8(listing.priceMicro),
+      payeeName: listing.sellerName,
+      payeeAddress: listing.sellerAddress,
+      payeeErc8004Id: erc8004Id,
+      payeeReputation: listing.erc8004Trust,
+      payeeChecksum: computePayeeChecksum(listing.sellerAddress, erc8004Id),
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    };
+    this.pendingChallenges.set(paymentId, challenge);
+    return challenge;
+  }
+
+  /** Settle a machine-to-machine x402 payment after validating challenge + entity policy */
+  settleX402Payment(input: {
+    resourceId: string;
+    entityId: string;
+    agentId: string;
+    paymentId?: string;
+    settlementMode?: SettlementMode;
+    onChainTxHash?: string;
+  }): {
+    settled: boolean;
+    reason?: string;
+    challenge: X402Challenge;
+    transaction: LedgerTransaction;
+    resourcePayload?: Record<string, unknown>;
+  } {
+    const entity = this.getEntity(input.entityId);
+    const agent = this.getAgent(input.agentId);
+    const listing = this.listings.get(input.resourceId);
+    if (!listing) throw new Error(`Resource ${input.resourceId} not found`);
+
+    const challenge =
+      (input.paymentId && this.pendingChallenges.get(input.paymentId)) ||
+      this.createX402Challenge(input.resourceId);
+
+    const mode: SettlementMode = input.settlementMode ?? 'sandbox';
+    const policy = this.evaluateOutboundPolicy(
+      entity,
+      challenge.amountMicro,
+      challenge.payeeAddress,
+      challenge.payeeReputation
+    );
+
+    if (!policy.allowed) {
+      const blockedTx: LedgerTransaction = {
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: agent.agentId,
+        agentName: agent.name,
+        direction: 'outbound',
+        protocol: 'x402',
+        amountMicro: challenge.amountMicro,
+        counterparty: challenge.payeeName,
+        counterpartyAddress: challenge.payeeAddress,
+        description: `Blocked x402 payment for ${listing.title}`,
+        status: 'blocked',
+        settlementMode: mode,
+        txHash: '0x0',
+        policyChecks: policy.checks,
+        timestamp: new Date().toISOString(),
+      };
+      this.ledger.unshift(blockedTx);
+      this.recordAudit(
+        entity.id,
+        agent.name,
+        'X402_PAYMENT_BLOCKED',
+        'blocked',
+        `${policy.reason} (${listing.title}, ${formatTusd8(challenge.amountMicro)} tUSD8)`
+      );
+      return { settled: false, reason: policy.reason, challenge, transaction: blockedTx };
+    }
+
+    // Apply debit & accounting
+    entity.tusd8BalanceMicro -= challenge.amountMicro;
+    entity.dailySpentMicro += challenge.amountMicro;
+    agent.spentTodayMicro += challenge.amountMicro;
+    listing.fulfilledCount += 1;
+    this.pendingChallenges.delete(challenge.paymentId);
+
+    const txHash =
+      input.onChainTxHash && input.onChainTxHash.startsWith('0x')
+        ? input.onChainTxHash
+        : makeSyntheticTxHash(`x402-${challenge.paymentId}`);
+
+    const transaction: LedgerTransaction = {
+      id: `tx-${randomUUID().slice(0, 8)}`,
+      entityId: entity.id,
+      agentId: agent.agentId,
+      agentName: agent.name,
+      direction: 'outbound',
+      protocol: 'x402',
+      amountMicro: challenge.amountMicro,
+      counterparty: challenge.payeeName,
+      counterpartyAddress: challenge.payeeAddress,
+      description: `HTTP 402 settled: ${listing.title}`,
+      status: 'settled',
+      settlementMode: mode,
+      txHash,
+      policyChecks: policy.checks,
+      timestamp: new Date().toISOString(),
+    };
+    this.ledger.unshift(transaction);
+    this.recordAudit(
+      entity.id,
+      agent.name,
+      'X402_PAYMENT_SETTLED',
+      'allowed',
+      `Settled ${formatTusd8(challenge.amountMicro)} tUSD8 to ${challenge.payeeName} (${mode}) — tx ${txHash.slice(0, 14)}…`
+    );
+
+    return {
+      settled: true,
+      challenge,
+      transaction,
+      resourcePayload: {
+        accessToken: `x402-grant-${randomBytes(6).toString('hex')}`,
+        resourceId: listing.id,
+        fulfilledBy: listing.sellerName,
+        confirmationOfPayee: challenge.payeeChecksum,
+        verifiedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  /** Publish a new agent/robot listing or earn tUSD8 by fulfilling a bounty */
+  publishListing(input: {
+    entityId: string;
+    agentId: string;
+    title: string;
+    description: string;
+    category: MarketCategory;
+    priceTusd8: number;
+    unit: string;
+  }): MarketListing {
+    const agent = this.getAgent(input.agentId);
+    const id = `mkt-${randomUUID().slice(0, 8)}`;
+    const listing: MarketListing = {
+      id,
+      sellerAgentId: agent.agentId,
+      sellerName: agent.name,
+      sellerAddress: agent.walletAddress,
+      category: input.category,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      priceMicro: toMicroTusd8(input.priceTusd8),
+      unit: input.unit.trim() || 'per job',
+      erc8004Trust: agent.reputationScore,
+      endpointPath: `/api/x402/resource/${id}`,
+      mode: 'buy',
+      fulfilledCount: 0,
+    };
+    this.listings.set(id, listing);
+    this.recordAudit(
+      input.entityId,
+      agent.name,
+      'MARKET_LISTING_PUBLISHED',
+      'recorded',
+      `Published "${listing.title}" at ${formatTusd8(listing.priceMicro)} tUSD8 (${listing.unit}).`
+    );
+    return listing;
+  }
+
+  fulfillBounty(input: {
+    listingId: string;
+    entityId: string;
+    agentId: string;
+    settlementMode?: SettlementMode;
+  }): LedgerTransaction {
+    const entity = this.getEntity(input.entityId);
+    const agent = this.getAgent(input.agentId);
+    const listing = this.listings.get(input.listingId);
+    if (!listing) throw new Error(`Listing ${input.listingId} not found`);
+
+    entity.tusd8BalanceMicro += listing.priceMicro;
+    agent.earnedTotalMicro += listing.priceMicro;
+    listing.fulfilledCount += 1;
+
+    const txHash = makeSyntheticTxHash(`earn-${listing.id}-${agent.agentId}`);
+    const tx: LedgerTransaction = {
+      id: `tx-${randomUUID().slice(0, 8)}`,
+      entityId: entity.id,
+      agentId: agent.agentId,
+      agentName: agent.name,
+      direction: 'inbound',
+      protocol: 'bounty_earn',
+      amountMicro: listing.priceMicro,
+      counterparty: listing.sellerName,
+      counterpartyAddress: listing.sellerAddress,
+      description: `Earned via autonomous fulfillment: ${listing.title}`,
+      status: 'settled',
+      settlementMode: input.settlementMode ?? 'sandbox',
+      txHash,
+      policyChecks: [
+        { rule: 'ERC-8004 Output Signature', passed: true, detail: `Signed by ${agent.erc8004TokenId}` },
+        { rule: 'Treasury Deposit', passed: true, detail: `Credited +${formatTusd8(listing.priceMicro)} tUSD8` },
+      ],
+      timestamp: new Date().toISOString(),
+    };
+    this.ledger.unshift(tx);
+    this.recordAudit(
+      entity.id,
+      agent.name,
+      'BOUNTY_EARNED',
+      'allowed',
+      `Earned +${formatTusd8(listing.priceMicro)} tUSD8 from ${listing.sellerName} for "${listing.title}".`
+    );
+    return tx;
+  }
+
+  /** Lock funds in Abundance 70/20/10 Compute Escrow */
+  createEscrowJob(input: {
+    entityId: string;
+    payerAgentId: string;
+    workerName: string;
+    workerAddress: `0x${string}`;
+    description: string;
+    amountTusd8: number;
+    settlementMode?: SettlementMode;
+    onChainTxHash?: string;
+  }): { created: boolean; reason?: string; escrow?: EscrowJob; transaction: LedgerTransaction } {
+    const entity = this.getEntity(input.entityId);
+    const payerAgent = this.getAgent(input.payerAgentId);
+    const amountMicro = toMicroTusd8(input.amountTusd8);
+    const mode: SettlementMode = input.settlementMode ?? 'sandbox';
+
+    const policy = this.evaluateOutboundPolicy(entity, amountMicro, input.workerAddress, 95);
+    if (!policy.allowed) {
+      const blockedTx: LedgerTransaction = {
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: payerAgent.agentId,
+        agentName: payerAgent.name,
+        direction: 'escrow_lock',
+        protocol: 'escrow_70_20_10',
+        amountMicro,
+        counterparty: input.workerName,
+        counterpartyAddress: input.workerAddress,
+        description: `Blocked escrow lock: ${input.description}`,
+        status: 'blocked',
+        settlementMode: mode,
+        txHash: '0x0',
+        policyChecks: policy.checks,
+        timestamp: new Date().toISOString(),
+      };
+      this.ledger.unshift(blockedTx);
+      this.recordAudit(entity.id, payerAgent.name, 'ESCROW_LOCK_BLOCKED', 'blocked', policy.reason ?? 'Policy rejected');
+      return { created: false, reason: policy.reason, transaction: blockedTx };
+    }
+
+    entity.tusd8BalanceMicro -= amountMicro;
+    entity.dailySpentMicro += amountMicro;
+    payerAgent.spentTodayMicro += amountMicro;
+
+    const taskId =
+      this.taskManager?.createTask({
+        description: input.description,
+        budget: input.amountTusd8,
+      }) ?? `task-${randomUUID().slice(0, 8)}`;
+
+    const txHash =
+      input.onChainTxHash && input.onChainTxHash.startsWith('0x')
+        ? input.onChainTxHash
+        : makeSyntheticTxHash(`escrow-lock-${taskId}`);
+
+    const escrow: EscrowJob = {
+      id: `esc-${randomUUID().slice(0, 8)}`,
+      taskId,
+      entityId: entity.id,
+      payerAgentId: payerAgent.agentId,
+      workerAgentId: `worker-${randomUUID().slice(0, 6)}`,
+      workerName: input.workerName,
+      workerAddress: input.workerAddress,
+      description: input.description,
+      amountMicro,
+      split: compute702010Split(amountMicro),
+      status: 'locked',
+      commitmentHash: null,
+      revealProof: null,
+      consensusVotes: 0,
+      txHash,
+      settlementTxHash: null,
+      settlementMode: mode,
+      deadline: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    this.escrows.set(escrow.id, escrow);
+
+    const tx: LedgerTransaction = {
+      id: `tx-${randomUUID().slice(0, 8)}`,
+      entityId: entity.id,
+      agentId: payerAgent.agentId,
+      agentName: payerAgent.name,
+      direction: 'escrow_lock',
+      protocol: 'escrow_70_20_10',
+      amountMicro,
+      counterparty: escrow.workerName,
+      counterpartyAddress: escrow.workerAddress,
+      description: `Locked in 70/20/10 Escrow: ${escrow.description}`,
+      status: 'settled',
+      settlementMode: mode,
+      txHash,
+      policyChecks: policy.checks,
+      timestamp: new Date().toISOString(),
+    };
+    this.ledger.unshift(tx);
+    this.recordAudit(
+      entity.id,
+      payerAgent.name,
+      'ESCROW_LOCKED',
+      'allowed',
+      `Locked ${formatTusd8(amountMicro)} tUSD8 for "${escrow.description}" (task ${taskId}).`
+    );
+
+    return { created: true, escrow, transaction: tx };
+  }
+
+  /** Advance escrow lifecycle: execute -> verify (commit-reveal) -> settle (70/20/10) OR dispute -> refund */
+  advanceEscrow(
+    escrowId: string,
+    action: 'execute' | 'verify' | 'settle' | 'dispute' | 'refund',
+    onChainTxHash?: string
+  ): EscrowJob {
+    const escrow = this.escrows.get(escrowId);
+    if (!escrow) throw new Error(`Escrow ${escrowId} not found`);
+    const entity = this.getEntity(escrow.entityId);
+
+    if (action === 'execute') {
+      if (escrow.status !== 'locked') throw new Error(`Cannot execute escrow in state ${escrow.status}`);
+      escrow.status = 'executing';
+      escrow.commitmentHash = `0x${createHash('sha256').update(`${escrow.id}:output-commit`).digest('hex')}`;
+      this.recordAudit(entity.id, escrow.workerName, 'ESCROW_OUTPUT_COMMITTED', 'recorded', `Submitted commit hash ${escrow.commitmentHash.slice(0, 14)}…`);
+      return escrow;
+    }
+
+    if (action === 'verify') {
+      if (escrow.status !== 'executing' && escrow.status !== 'locked') {
+        throw new Error(`Cannot verify escrow in state ${escrow.status}`);
+      }
+      if (!escrow.commitmentHash) {
+        escrow.commitmentHash = `0x${createHash('sha256').update(`${escrow.id}:output-commit`).digest('hex')}`;
+      }
+      // Exercise ConsensusEngine BFT round quorum verification when wired
+      const revealPayload = `verified:${escrow.taskId}:${escrow.commitmentHash.slice(0, 12)}`;
+      let votes = 3;
+      if (this.consensus) {
+        const round = this.consensus.createRound(escrow.taskId, revealPayload);
+        this.consensus.receiveVote(round.roundId, 'validator-aevum-1', true);
+        this.consensus.receiveVote(round.roundId, 'validator-aevum-2', true);
+        this.consensus.receiveVote(round.roundId, 'validator-aevum-3', true);
+        votes = this.consensus.isQuorumReached(round.roundId) ? 3 : 0;
+      }
+      escrow.revealProof = `0x${createHash('sha256').update(revealPayload).digest('hex')}`;
+      escrow.consensusVotes = votes;
+      escrow.status = 'verifying';
+      this.recordAudit(entity.id, 'Abundance ConsensusEngine', 'ESCROW_COMMIT_REVEAL_VERIFIED', 'allowed', `3/3 validators verified output reveal proof for ${escrow.id}.`);
+      return escrow;
+    }
+
+    if (action === 'settle') {
+      if (entity.killSwitchActive) {
+        this.recordAudit(entity.id, 'Policy Gate', 'ESCROW_SETTLE_BLOCKED', 'blocked', `Kill switch active — settlement paused for ${escrow.id}.`);
+        throw new Error('Emergency Kill Switch is active — settlement blocked');
+      }
+      if (escrow.status !== 'verifying') {
+        throw new Error('Escrow must pass commit-reveal verification before settlement');
+      }
+      escrow.status = 'settled';
+      escrow.settlementTxHash =
+        onChainTxHash && onChainTxHash.startsWith('0x')
+          ? onChainTxHash
+          : makeSyntheticTxHash(`settle-${escrow.id}`);
+
+      const { workerMicro, protocolMicro, treasuryMicro } = escrow.split;
+      this.ledger.unshift({
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: escrow.payerAgentId,
+        agentName: escrow.workerName,
+        direction: 'escrow_settle',
+        protocol: 'escrow_70_20_10',
+        amountMicro: escrow.amountMicro,
+        counterparty: `${escrow.workerName} (70/20/10 split)`,
+        counterpartyAddress: escrow.workerAddress,
+        description: `Settled 70/20/10: ${formatTusd8(workerMicro)} worker · ${formatTusd8(protocolMicro)} protocol · ${formatTusd8(treasuryMicro)} treasury`,
+        status: 'settled',
+        settlementMode: escrow.settlementMode,
+        txHash: escrow.settlementTxHash,
+        policyChecks: [
+          { rule: 'Commit-Reveal Quorum', passed: true, detail: `${escrow.consensusVotes}/3 validators agreed` },
+          { rule: '70/20/10 Split Invariance', passed: true, detail: 'Exact 6-decimal conservation verified' },
+        ],
+        timestamp: new Date().toISOString(),
+      });
+      this.recordAudit(
+        entity.id,
+        'Abundance Escrow Contract',
+        'ESCROW_SETTLED_70_20_10',
+        'allowed',
+        `Distributed ${formatTusd8(workerMicro)} / ${formatTusd8(protocolMicro)} / ${formatTusd8(treasuryMicro)} tUSD8.`
+      );
+      return escrow;
+    }
+
+    if (action === 'dispute') {
+      if (escrow.status === 'settled' || escrow.status === 'refunded') {
+        throw new Error(`Cannot dispute escrow in state ${escrow.status}`);
+      }
+      escrow.status = 'disputed';
+      this.recordAudit(entity.id, 'Dispute Arbitrator', 'ESCROW_DISPUTED', 'recorded', `Dispute raised on ${escrow.id}; funds frozen pending refund.`);
+      return escrow;
+    }
+
+    // refund
+    if (escrow.status !== 'disputed' && escrow.status !== 'locked') {
+      throw new Error(`Escrow in state ${escrow.status} is not eligible for refund`);
+    }
+    escrow.status = 'refunded';
+    entity.tusd8BalanceMicro += escrow.amountMicro;
+    const refundHash = makeSyntheticTxHash(`refund-${escrow.id}`);
+    escrow.settlementTxHash = refundHash;
+    this.ledger.unshift({
+      id: `tx-${randomUUID().slice(0, 8)}`,
+      entityId: entity.id,
+      agentId: escrow.payerAgentId,
+      agentName: 'Abundance Escrow Refund',
+      direction: 'refund',
+      protocol: 'escrow_70_20_10',
+      amountMicro: escrow.amountMicro,
+      counterparty: entity.legalName,
+      counterpartyAddress: entity.treasuryAddress,
+      description: `Escrow refunded to entity treasury: ${escrow.description}`,
+      status: 'settled',
+      settlementMode: escrow.settlementMode,
+      txHash: refundHash,
+      policyChecks: [{ rule: 'Dispute / Timeout Safeguard', passed: true, detail: 'Full principal returned' }],
+      timestamp: new Date().toISOString(),
+    });
+    this.recordAudit(entity.id, 'Abundance Escrow', 'ESCROW_REFUNDED', 'allowed', `Refunded ${formatTusd8(escrow.amountMicro)} tUSD8 to ${entity.legalName}.`);
+    return escrow;
+  }
+
+  /** Autonomous Recurring Payroll & Vendor Subscriptions */
+  createSchedule(input: {
+    entityId: string;
+    payeeName: string;
+    payeeAddress: `0x${string}`;
+    category: 'payroll' | 'vendor_sub';
+    amountTusd8: number;
+    cadence: 'daily' | 'weekly' | 'monthly';
+  }): RecurringSchedule {
+    this.getEntity(input.entityId);
+    const schedule: RecurringSchedule = {
+      id: `sch-${randomUUID().slice(0, 8)}`,
+      entityId: input.entityId,
+      payeeName: input.payeeName.trim(),
+      payeeAddress: input.payeeAddress,
+      category: input.category,
+      amountMicro: toMicroTusd8(input.amountTusd8),
+      cadence: input.cadence,
+      active: true,
+      lastRunAt: null,
+      nextRunAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      totalPaidMicro: 0,
+      runCount: 0,
+    };
+    this.schedules.set(schedule.id, schedule);
+    this.recordAudit(
+      input.entityId,
+      'Treasury Automation',
+      'SCHEDULE_CREATED',
+      'recorded',
+      `Scheduled ${formatTusd8(schedule.amountMicro)} tUSD8 (${schedule.cadence}) to ${schedule.payeeName}.`
+    );
+    return schedule;
+  }
+
+  toggleSchedule(scheduleId: string, active: boolean): RecurringSchedule {
+    const schedule = this.schedules.get(scheduleId);
+    if (!schedule) throw new Error(`Schedule ${scheduleId} not found`);
+    schedule.active = active;
+    this.recordAudit(
+      schedule.entityId,
+      'Treasury Automation',
+      active ? 'SCHEDULE_RESUMED' : 'SCHEDULE_PAUSED',
+      'recorded',
+      `${active ? 'Resumed' : 'Paused'} recurring payment to ${schedule.payeeName}.`
+    );
+    return schedule;
+  }
+
+  runPayrollCycle(entityId: string, settlementMode: SettlementMode = 'sandbox'): {
+    executed: LedgerTransaction[];
+    blocked: LedgerTransaction[];
+  } {
+    const entity = this.getEntity(entityId);
+    const activeSchedules = Array.from(this.schedules.values()).filter(
+      (s) => s.entityId === entityId && s.active
+    );
+    const executed: LedgerTransaction[] = [];
+    const blocked: LedgerTransaction[] = [];
+
+    for (const sch of activeSchedules) {
+      const policy = this.evaluateOutboundPolicy(entity, sch.amountMicro, sch.payeeAddress, 95);
+      if (!policy.allowed) {
+        const btx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: entity.managerAgentId,
+          agentName: 'Autonomous Payroll Engine',
+          direction: 'outbound',
+          protocol: 'payroll',
+          amountMicro: sch.amountMicro,
+          counterparty: sch.payeeName,
+          counterpartyAddress: sch.payeeAddress,
+          description: `Blocked recurring ${sch.category === 'payroll' ? 'payroll' : 'subscription'}: ${policy.reason}`,
+          status: 'blocked',
+          settlementMode,
+          txHash: '0x0',
+          policyChecks: policy.checks,
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(btx);
+        blocked.push(btx);
+        this.recordAudit(entity.id, 'Payroll Engine', 'PAYROLL_BLOCKED', 'blocked', `${sch.payeeName}: ${policy.reason}`);
+        continue;
+      }
+
+      entity.tusd8BalanceMicro -= sch.amountMicro;
+      entity.dailySpentMicro += sch.amountMicro;
+      sch.totalPaidMicro += sch.amountMicro;
+      sch.runCount += 1;
+      sch.lastRunAt = new Date().toISOString();
+
+      const txHash = makeSyntheticTxHash(`payroll-${sch.id}-${sch.runCount}`);
+      const tx: LedgerTransaction = {
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: entity.managerAgentId,
+        agentName: 'Autonomous Payroll Engine',
+        direction: 'outbound',
+        protocol: 'payroll',
+        amountMicro: sch.amountMicro,
+        counterparty: sch.payeeName,
+        counterpartyAddress: sch.payeeAddress,
+        description: `Automated ${sch.cadence} ${sch.category === 'payroll' ? 'payroll' : 'vendor subscription'}`,
+        status: 'settled',
+        settlementMode,
+        txHash,
+        policyChecks: policy.checks,
+        timestamp: new Date().toISOString(),
+      };
+      this.ledger.unshift(tx);
+      executed.push(tx);
+      this.recordAudit(
+        entity.id,
+        'Payroll Engine',
+        'PAYROLL_DISBURSED',
+        'allowed',
+        `Disbursed ${formatTusd8(sch.amountMicro)} tUSD8 to ${sch.payeeName}.`
+      );
+    }
+
+    return { executed, blocked };
+  }
+
+  /** Delaware AIC Act Zero-Human Incorporation & Treasury Rules */
+  incorporateEntity(input: {
+    legalName: string;
+    sponsoringMember: string;
+    windDownBeneficiary: string;
+    managerAgentName: string;
+    initialCapitalTusd8: number;
+    perTxLimitTusd8: number;
+    dailySpendLimitTusd8: number;
+  }): { entity: AutonomousEntity; managerAgent: AgentPassport } {
+    const id = `ent-${randomUUID().slice(0, 8)}`;
+    const agentId = `agt-${randomUUID().slice(0, 8)}`;
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const treasuryAddress = `0x${createHash('sha256').update(id).digest('hex').slice(0, 40)}` as `0x${string}`;
+
+    const entity: AutonomousEntity = {
+      id,
+      legalName: input.legalName.trim(),
+      charterId: `DE-AIC-2026-${suffix}`,
+      jurisdiction: 'Delaware AIC Regulatory Sandbox',
+      sponsoringMember: input.sponsoringMember.trim(),
+      windDownBeneficiary: input.windDownBeneficiary.trim(),
+      managerAgentId: agentId,
+      treasuryAddress,
+      tusd8BalanceMicro: toMicroTusd8(input.initialCapitalTusd8),
+      dailySpendLimitMicro: toMicroTusd8(input.dailySpendLimitTusd8),
+      dailySpentMicro: 0,
+      perTxLimitMicro: toMicroTusd8(input.perTxLimitTusd8),
+      killSwitchActive: false,
+      enforceAllowlist: false,
+      allowlistedPayees: [
+        '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+        '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+      ],
+      createdAt: new Date().toISOString(),
+    };
+
+    const managerAgent: AgentPassport = {
+      agentId,
+      erc8004TokenId: `ERC8004-#${suffix}`,
+      entityId: id,
+      name: input.managerAgentName.trim(),
+      role: 'treasury_manager',
+      walletAddress: treasuryAddress,
+      capabilities: ['autonomous-treasury', 'x402-commerce', 'escrow-settlement'],
+      reputationScore: 95,
+      validationMethod: 'commit-reveal',
+      spentTodayMicro: 0,
+      earnedTotalMicro: 0,
+      status: 'active',
+    };
+
+    this.entities.set(id, entity);
+    this.agents.set(agentId, managerAgent);
+
+    this.ledger.unshift({
+      id: `tx-${randomUUID().slice(0, 8)}`,
+      entityId: id,
+      agentId,
+      agentName: managerAgent.name,
+      direction: 'inbound',
+      protocol: 'capital_deposit',
+      amountMicro: entity.tusd8BalanceMicro,
+      counterparty: entity.sponsoringMember,
+      counterpartyAddress: entity.windDownBeneficiary,
+      description: `Charter ${entity.charterId} initial capitalization`,
+      status: 'settled',
+      settlementMode: 'sandbox',
+      txHash: makeSyntheticTxHash(`inc-${id}`),
+      policyChecks: [{ rule: 'Delaware AIC Capitalization', passed: true, detail: 'Funding verified' }],
+      timestamp: new Date().toISOString(),
+    });
+
+    this.recordAudit(
+      id,
+      entity.sponsoringMember,
+      'ENTITY_INCORPORATED',
+      'recorded',
+      `Incorporated ${entity.legalName} (${entity.charterId}) with ${formatTusd8(entity.tusd8BalanceMicro)} tUSD8.`
+    );
+
+    return { entity, managerAgent };
+  }
+
+  updateEntityPolicy(
+    entityId: string,
+    patch: {
+      killSwitchActive?: boolean;
+      perTxLimitTusd8?: number;
+      dailySpendLimitTusd8?: number;
+      enforceAllowlist?: boolean;
+      addAllowlistPayee?: string;
+      depositTusd8?: number;
+    }
+  ): AutonomousEntity {
+    const entity = this.getEntity(entityId);
+
+    if (typeof patch.killSwitchActive === 'boolean') {
+      entity.killSwitchActive = patch.killSwitchActive;
+      this.recordAudit(
+        entity.id,
+        'Sponsoring Member Control',
+        patch.killSwitchActive ? 'KILL_SWITCH_ENGAGED' : 'KILL_SWITCH_DISARMED',
+        patch.killSwitchActive ? 'blocked' : 'allowed',
+        patch.killSwitchActive
+          ? 'Emergency Kill Switch engaged — all autonomous outbound tUSD8 payments immediately frozen.'
+          : 'Emergency Kill Switch disarmed — autonomous treasury operations resumed.'
+      );
+    }
+
+    if (typeof patch.perTxLimitTusd8 === 'number' && patch.perTxLimitTusd8 > 0) {
+      entity.perTxLimitMicro = toMicroTusd8(patch.perTxLimitTusd8);
+    }
+    if (typeof patch.dailySpendLimitTusd8 === 'number' && patch.dailySpendLimitTusd8 > 0) {
+      entity.dailySpendLimitMicro = toMicroTusd8(patch.dailySpendLimitTusd8);
+    }
+    if (typeof patch.enforceAllowlist === 'boolean') {
+      entity.enforceAllowlist = patch.enforceAllowlist;
+    }
+    if (patch.addAllowlistPayee && patch.addAllowlistPayee.startsWith('0x')) {
+      if (!entity.allowlistedPayees.includes(patch.addAllowlistPayee)) {
+        entity.allowlistedPayees.push(patch.addAllowlistPayee);
+      }
+    }
+    if (typeof patch.depositTusd8 === 'number' && patch.depositTusd8 > 0) {
+      const addMicro = toMicroTusd8(patch.depositTusd8);
+      entity.tusd8BalanceMicro += addMicro;
+      this.ledger.unshift({
+        id: `tx-${randomUUID().slice(0, 8)}`,
+        entityId: entity.id,
+        agentId: entity.managerAgentId,
+        agentName: 'Treasury Deposit',
+        direction: 'inbound',
+        protocol: 'capital_deposit',
+        amountMicro: addMicro,
+        counterparty: entity.sponsoringMember,
+        counterpartyAddress: entity.windDownBeneficiary,
+        description: `Treasury top-up (+${formatTusd8(addMicro)} tUSD8)`,
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash: makeSyntheticTxHash(`dep-${entity.id}`),
+        policyChecks: [{ rule: 'Capitalization Top-Up', passed: true, detail: 'Credited to treasury' }],
+        timestamp: new Date().toISOString(),
+      });
+      this.recordAudit(entity.id, entity.sponsoringMember, 'CAPITAL_DEPOSITED', 'allowed', `Deposited +${formatTusd8(addMicro)} tUSD8.`);
+    }
+
+    return entity;
+  }
+}

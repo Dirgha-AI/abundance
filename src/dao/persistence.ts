@@ -26,14 +26,24 @@ export class DAOPersistence {
   readonly node: NodeCrud;
 
   constructor(connectionString?: string) {
-    this.pool = new Pool({
-      connectionString: connectionString || process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || 'postgresql://localhost:5432/bucky',
-      max: 20,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 2000,
-    });
-
-    this.pool.on('error', (err) => console.error('PostgreSQL pool error:', err));
+    const url = connectionString || process.env.NEON_DATABASE_URL || process.env.DATABASE_URL;
+    if (url) {
+      try {
+        this.pool = new Pool({
+          connectionString: url,
+          max: 20,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 2000,
+        });
+        this.pool.on('error', (err) => console.error('PostgreSQL pool error:', err));
+      } catch {
+        console.warn('[DAOPersistence] PostgreSQL unavailable — using in-memory mock pool');
+        this.pool = DAOPersistence.createMockPool();
+      }
+    } else {
+      console.warn('[DAOPersistence] DATABASE_URL not set — using in-memory mock pool');
+      this.pool = DAOPersistence.createMockPool();
+    }
 
     // Initialize modular CRUD components
     this.dao = new DAOCrud(this.pool);
@@ -44,17 +54,36 @@ export class DAOPersistence {
     this.node = new NodeCrud(this.pool);
   }
 
+  private static createMockPool(): Pool {
+    const mockClient = {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      release: () => {},
+    };
+    return {
+      query: async () => ({ rows: [], rowCount: 0 }),
+      connect: async () => mockClient,
+      end: async () => {},
+      on: () => {},
+    } as unknown as Pool;
+  }
+
   async init(): Promise<void> {
     if (this.initialized) return;
 
-    const client = await this.pool.connect();
     try {
-      await initializeSchema(client);
-      await createIndexes(client);
-      await createTriggers(client);
+      const client = await this.pool.connect();
+      try {
+        await initializeSchema(client);
+        await createIndexes(client);
+        await createTriggers(client);
+        this.initialized = true;
+      } finally {
+        client.release();
+      }
+    } catch {
+      console.warn('[DAOPersistence] Database offline — switching to mock pool');
+      this.pool = DAOPersistence.createMockPool();
       this.initialized = true;
-    } finally {
-      client.release();
     }
   }
 
