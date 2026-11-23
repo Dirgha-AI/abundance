@@ -295,6 +295,11 @@ export class TwoOfThreeCustody {
     };
   }
 
+  /** Get a proposal by ID (for the engine to apply its payload after execution). */
+  getProposal(proposalId: string): MultisigProposal | null {
+    return this.proposals.get(proposalId) ?? null;
+  }
+
   /** Reject a proposal (any signer can reject before threshold is reached). */
   rejectProposal(proposalId: string, rejectedBy: string): boolean {
     const proposal = this.proposals.get(proposalId);

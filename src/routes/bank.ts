@@ -258,6 +258,38 @@ export function createBankRouter(
     return c.json({ signedOut: true }, 200);
   });
 
+  // JWT refresh: exchange a valid refresh token for a new access + refresh pair (rotation).
+  // Reusing a revoked refresh token revokes the whole family (theft detection).
+  app.post('/api/auth/refresh', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => `auth_refresh:${c.req.header('x-forwarded-for') ?? 'unknown'}`,
+    config: { windowMs: 60 * 1000, maxRequests: 30, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
+    try {
+      const body = await c.req.json();
+      const refreshToken = String(body.refreshToken || '');
+      const result = auth.refreshAccessToken(refreshToken);
+      if (!result) {
+        comp.recordEvent({
+          eventType: 'auth_failure', outcome: 'blocked', actorType: 'user',
+          detail: 'JWT refresh rejected (invalid/revoked/expired refresh token)',
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          riskScore: 70, requiresReview: true, metadata: { method: 'jwt_refresh' },
+        });
+        return c.json({ error: 'Invalid or revoked refresh token' }, 401);
+      }
+      // Issue a fresh CSRF token bound to the access token subject.
+      const accessPayload = auth.verifyJWTAccessToken(result.accessToken);
+      if (accessPayload) {
+        const { token: csrfToken, setCookie } = issueCSRFCookie(c, accessPayload.sub);
+        c.header('Set-Cookie', setCookie);
+        c.header('X-CSRF-Token', csrfToken);
+      }
+      return c.json(result, 200);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
   // --- Server-Side Bearer Auth Middleware for Protected Treasury API ---
   app.use('/api/bank/*', async (c, next) => {
     const session = auth.verifyBearerToken(c.req.header('authorization'));
@@ -726,6 +758,167 @@ export function createBankRouter(
       return c.json({ error: (err as Error).message }, 400);
     }
   });
+
+  // --- ERC-4337 Session Key Management (scoped robot / agent keys) ---
+  app.post('/api/bank/session-keys', async (c) => {
+    try {
+      const body = await c.req.json();
+      const key = await bank.createSessionKey({
+        entityId: body.entityId,
+        agentId: body.agentId,
+        sessionSigner: body.sessionSigner,
+        smartAccountAddress: body.smartAccountAddress,
+        role: body.role || 'robot_amr',
+        maxPerTxMicro: Number(body.maxPerTxMicro || 0),
+        dailyLimitMicro: Number(body.dailyLimitMicro || 0),
+        expiresAt: Number(body.expiresAt || Date.now() + 86400000),
+        approvedTargets: body.approvedTargets || [],
+      });
+      return c.json({ key }, 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.get('/api/bank/session-keys', async (c) => {
+    const entityId = c.req.query('entityId');
+    if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
+    const keys = await bank.listSessionKeys(entityId);
+    return c.json({ keys }, 200);
+  });
+
+  app.delete('/api/bank/session-keys/:id', async (c) => {
+    const ok = await bank.revokeSessionKey(c.req.param('id'));
+    return c.json({ revoked: ok }, ok ? 200 : 404);
+  });
+
+  // --- 2-of-3 MPC Custody (kill switch / wind-down beneficiary) ---
+  app.post('/api/bank/custody/policy', async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await bank.createCustodyPolicy({
+        entityId: body.entityId,
+        signers: body.signers,
+        protectedActions: body.protectedActions,
+      });
+      return c.json(result, 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.get('/api/bank/custody/policy', (c) => {
+    const entityId = c.req.query('entityId');
+    if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
+    return c.json(bank.getCustodyPolicy(entityId), 200);
+  });
+
+  app.post('/api/bank/custody/propose/kill-switch', async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await bank.proposeKillSwitchToggle({
+        entityId: body.entityId,
+        killSwitchActive: Boolean(body.killSwitchActive),
+        proposedBy: body.proposedBy,
+        ttlMs: body.ttlMs,
+      });
+      return c.json(result, 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.post('/api/bank/custody/propose/beneficiary', async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await bank.proposeWindDownBeneficiaryChange({
+        entityId: body.entityId,
+        newBeneficiary: body.newBeneficiary,
+        proposedBy: body.proposedBy,
+        ttlMs: body.ttlMs,
+      });
+      return c.json(result, 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.post('/api/bank/custody/sign', async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await bank.signCustodyProposal({
+        proposalId: body.proposalId,
+        signerId: body.signerId,
+        signerWalletAddress: body.signerWalletAddress,
+        signature: body.signature,
+      });
+      return c.json(result, 200);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.post('/api/bank/custody/execute', async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = await bank.executeCustodyProposal(body.proposalId);
+      return c.json(result, result.executed ? 200 : 403);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.get('/api/bank/custody/proposals', (c) => {
+    const entityId = c.req.query('entityId');
+    if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
+    return c.json({ proposals: bank.listPendingCustodyProposals(entityId) }, 200);
+  });
+
+  // --- KYB / KYC onboarding + sanctions screening ---
+  app.post('/api/bank/kyb', async (c) => {
+    try {
+      const body = await c.req.json();
+      const application = await comp.submitKYBApplication({
+        entityId: body.entityId,
+        legalName: body.legalName,
+        taxId: body.taxId,
+        incorporationJurisdiction: body.incorporationJurisdiction || 'Delaware AIC',
+        incorporationDate: body.incorporationDate || new Date().toISOString().slice(0, 10),
+        sponsoringMember: body.sponsoringMember,
+        windDownBeneficiary: body.windDownBeneficiary,
+        website: body.website,
+        phone: body.phone,
+        address: body.address || '',
+        beneficialOwners: body.beneficialOwners || [],
+      });
+      return c.json({ application }, 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.get('/api/bank/kyb', (c) => {
+    const status = c.req.query('status') as any;
+    return c.json({ applications: comp.listKYBApplications(status) }, 200);
+  });
+
+  app.post('/api/bank/kyb/:id/review', async (c) => {
+    try {
+      const body = await c.req.json();
+      const application = comp.reviewKYBApplication({
+        applicationId: c.req.param('id'),
+        reviewerId: body.reviewerId,
+        status: body.status,
+        rejectionReason: body.rejectionReason,
+      });
+      return c.json({ application }, 200);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  // --- Compliance summary / audit export (SOC 2 evidence) ---
+  app.get('/api/bank/compliance/summary', (c) => c.json(comp.getComplianceSummary(), 200));
 
   return app;
 }

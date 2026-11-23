@@ -2039,7 +2039,32 @@ export class AbundanceBankEngine {
     reason?: string;
     txHash?: string;
   }> {
-    return this.custody.executeProposal(proposalId);
+    const proposal = this.custody.getProposal(proposalId);
+    const result = await this.custody.executeProposal(proposalId);
+    if (!result.executed || !proposal) return result;
+
+    // Apply the approved 2-of-3 decision to the entity (the whole point of custody).
+    const entity = this.getEntity(proposal.entityId);
+    if (proposal.action === 'kill_switch_toggle') {
+      entity.killSwitchActive = Boolean(proposal.payload.killSwitchActive);
+      this.recordAudit(
+        entity.id,
+        '2-of-3 MPC Custody',
+        entity.killSwitchActive ? 'KILL_SWITCH_ENGAGED' : 'KILL_SWITCH_DISARMED',
+        entity.killSwitchActive ? 'blocked' : 'allowed',
+        `Kill switch ${entity.killSwitchActive ? 'engaged' : 'disarmed'} via approved 2-of-3 custody proposal ${proposalId}.`
+      );
+    } else if (proposal.action === 'wind_down_beneficiary_change') {
+      entity.windDownBeneficiary = String(proposal.payload.newBeneficiary);
+      this.recordAudit(
+        entity.id,
+        '2-of-3 MPC Custody',
+        'WIND_DOWN_BENEFICIARY_CHANGED',
+        'recorded',
+        `Wind-down beneficiary changed to ${entity.windDownBeneficiary} via approved 2-of-3 custody proposal ${proposalId}.`
+      );
+    }
+    return result;
   }
 
   /** Reject a pending custody proposal. */
