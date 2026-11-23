@@ -3,6 +3,7 @@
  */
 import 'dotenv/config';
 import { serve } from '@hono/node-server';
+import { Pool } from 'pg';
 import { loadConfig } from '../config/index.js';
 import { initializeCoreServices } from '../services/core.js';
 import { detectHardware } from './hardware.js';
@@ -11,6 +12,28 @@ import { createDaemonApp } from './app.js';
 
 function log(...args: unknown[]): void {
   console.log('[BuckyDaemon]', ...args);
+}
+
+/**
+ * Verify PostgreSQL connectivity at startup and report loudly.
+ * The ledger falls back to in-memory when DATABASE_URL is unset; this makes the
+ * active mode explicit so operators know whether durable ledger/audit is live.
+ */
+async function checkDatabase(): Promise<void> {
+  const url = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
+  if (!url) {
+    log('DATABASE_URL not set — ledger/audit running in IN-MEMORY fallback mode (not durable).');
+    return;
+  }
+  const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
+  try {
+    const res = await pool.query('SELECT COUNT(*)::int AS n FROM ledger_entries');
+    log(`PostgreSQL connected — durable double-entry ledger active (${res.rows[0].n} ledger entries).`);
+  } catch (err) {
+    log('WARNING: DATABASE_URL set but PostgreSQL unreachable — falling back to in-memory:', err instanceof Error ? err.message : err);
+  } finally {
+    await pool.end().catch(() => {});
+  }
 }
 
 async function main(): Promise<void> {
@@ -49,6 +72,8 @@ async function main(): Promise<void> {
 
   const services = initializeCoreServices(config);
   setupEventHandlers(services);
+
+  await checkDatabase();
 
   let meshStatus: 'running' | 'starting' | 'offline' = 'starting';
   const app = createDaemonApp(services, {

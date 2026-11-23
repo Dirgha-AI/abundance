@@ -155,7 +155,7 @@ export class LedgerService {
           action TEXT NOT NULL,
           outcome TEXT NOT NULL CHECK (outcome IN ('allowed','blocked','recorded')),
           detail TEXT NOT NULL,
-          timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          timestamp TEXT NOT NULL,
           prev_hash TEXT NOT NULL,
           row_hash TEXT NOT NULL UNIQUE,
           seq BIGINT NOT NULL
