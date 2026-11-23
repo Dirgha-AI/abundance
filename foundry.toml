@@ -1,0 +1,16 @@
+[project]
+title = "Abundance Treasury Escrow"
+version = "1.0.0"
+license = "Apache-2.0"
+
+[dependencies]
+# OpenZeppelin contracts for reentrancy guard and access control
+# @openzeppelin/contracts = "^4.9.0"
+
+[remappings]
+# @dirgha/abundance-protocol=../
+
+[profile.default]
+src = "foundry_src"
+out = "out"
+libs = ["lib"]

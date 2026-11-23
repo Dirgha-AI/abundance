@@ -1,12 +1,16 @@
 import { Hono } from 'hono';
 import { AbundanceBankEngine } from '../bank/engine.js';
 import { BankAuthService, type AuthSession } from '../bank/auth.js';
+import { EnterpriseIdentityService } from '../identity/service.js';
+import type { EnterpriseAuthSession } from '../identity/types.js';
 
 export function createBankRouter(
   bank: AbundanceBankEngine,
-  auth: BankAuthService = new BankAuthService()
-): Hono<{ Variables: { authSession: AuthSession } }> {
-  const app = new Hono<{ Variables: { authSession: AuthSession } }>();
+  auth: BankAuthService = new BankAuthService(),
+  identity?: EnterpriseIdentityService
+): Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null } }> {
+  const app = new Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null } }>();
+  const entIdentity = identity ?? new EnterpriseIdentityService(auth);
 
   // --- Public Authentication Routes ---
   app.get('/api/auth/status', (c) => c.json(auth.getAuthStatus()));
@@ -88,6 +92,23 @@ export function createBankRouter(
       return c.json({ error: 'Authentication required. Please sign in.' }, 401);
     }
     c.set('authSession', session);
+
+    // Upgrade bank session to enterprise session for RBAC
+    let enterpriseSession: EnterpriseAuthSession | null = null;
+    try {
+      const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
+        sponsoring_admin: 'sponsoring_member',
+        wallet_operator: 'fleet_operator',
+        sandbox_operator: 'viewer',
+      };
+      enterpriseSession = entIdentity.upgradeBankSession(session, {
+        role: roleMap[session.role] ?? 'viewer',
+        method: session.method as any,
+      });
+    } catch {
+      // Enterprise upgrade is non-fatal; fall back to bank session only.
+    }
+    c.set('enterpriseSession', enterpriseSession);
     await next();
   });
 
@@ -133,6 +154,7 @@ export function createBankRouter(
         paymentId: payload.paymentId,
         settlementMode: payload.settlementMode,
         onChainTxHash: payload.txHash,
+        authSession: c.get('enterpriseSession'),
       });
 
       if (!result.settled) {
@@ -221,6 +243,7 @@ export function createBankRouter(
         settlementMode: body.settlementMode,
         onChainTxHash: body.txHash,
         sessionKeyId: body.sessionKeyId,
+        authSession: c.get('enterpriseSession'),
       });
       if (!result.created) {
         return c.json({ error: result.reason, transaction: result.transaction }, 403);
@@ -279,7 +302,7 @@ export function createBankRouter(
   app.post('/api/bank/payroll/run', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.runPayrollCycle(body.entityId, body.settlementMode, body.sessionKeyId);
+      const result = await bank.runPayrollCycle(body.entityId, body.settlementMode, body.sessionKeyId, c.get('enterpriseSession'));
       return c.json(result, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -293,7 +316,7 @@ export function createBankRouter(
       if (!body.legalName?.trim() || !body.sponsoringMember?.trim() || !body.managerAgentName?.trim()) {
         return c.json({ error: 'Legal name, sponsoring member, and manager agent name are required' }, 400);
       }
-      const result = bank.incorporateEntity({
+      const result = await bank.incorporateEntity({
         legalName: body.legalName,
         sponsoringMember: body.sponsoringMember,
         windDownBeneficiary: body.windDownBeneficiary || '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
@@ -301,6 +324,7 @@ export function createBankRouter(
         initialCapitalTusd8: Number(body.initialCapitalTusd8 || 10000),
         perTxLimitTusd8: Number(body.perTxLimitTusd8 || 1000),
         dailySpendLimitTusd8: Number(body.dailySpendLimitTusd8 || 3000),
+        authSession: c.get('enterpriseSession'),
       });
       return c.json(result, 201);
     } catch (err) {
@@ -312,7 +336,7 @@ export function createBankRouter(
     try {
       const id = c.req.param('id');
       const body = await c.req.json();
-      const entity = bank.updateEntityPolicy(id, body);
+      const entity = await bank.updateEntityPolicy(id, body, c.get('enterpriseSession'));
       return c.json({ entity }, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);

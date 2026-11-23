@@ -1,0 +1,47 @@
+{
+  "launchPath": "/",
+  "packageName": "bank.abundance.android",
+  "packageClass": "android.support.customtabs.trusted.LauncherActivity",
+  "name": "Abundance Bank",
+  "shortName": "Abundance",
+  "description": "Zero-Human Treasury & x402 Payments on QDay Aevum",
+  "themeColor": "#1F40FF",
+  "backgroundColor": "#FAFAFB",
+  "display": "standalone",
+  "orientation": "portrait",
+  "startUrl": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "url": "https://abundance.bank",
+  "protocolHosts": [
+    "abundance.bank",
+    "www.abundance.bank"
+  ],
+  "signingKey": {
+    "path": "android/app/key.jks",
+    "alias": "abundance-key"
+  },
+  "verification": {
+    "method": "default",
+    "filter": null
+  }
+}

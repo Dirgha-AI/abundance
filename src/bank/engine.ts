@@ -4,6 +4,9 @@ import { onchainVerifier } from '../payments/onchain-verifier.js';
 import type { OnchainVerificationResult } from '../payments/onchain-verifier.js';
 import { SessionKeyStore } from '../account-abstraction/session-key-store.js';
 import type { SessionKey, SessionKeyInput, SessionKeyValidationResult } from '../account-abstraction/types.js';
+import { EnterpriseIdentityService } from '../identity/service.js';
+import type { EnterpriseAuthSession, Permission } from '../identity/types.js';
+import { hasPermission } from '../identity/types.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import {
@@ -89,9 +92,13 @@ export class AbundanceBankEngine {
   /** Session key store for ERC-4337 scoped robot / agent keys (shares the dbLedger). */
   private readonly sessionKeyStore = new SessionKeyStore(this.dbLedger);
 
+  /** Enterprise identity service (OIDC + WebAuthn + RBAC). */
+  private readonly identity: EnterpriseIdentityService;
+
   constructor(
     private readonly taskManager?: TaskManager,
-    private readonly consensus?: ConsensusEngine
+    private readonly consensus?: ConsensusEngine,
+    identity?: EnterpriseIdentityService
   ) {
     this.seedDemoState();
     // Initialize the durable PostgreSQL ledger (non-blocking; no-op when DATABASE_URL is unset).
@@ -102,6 +109,11 @@ export class AbundanceBankEngine {
     this.sessionKeyStore.init().catch(() => {
       // Fall back to in-memory state if PostgreSQL is unavailable.
     });
+    // Identity service: wrap bank auth for enterprise sessions.
+    this.identity = identity ?? new EnterpriseIdentityService(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (null as any) as unknown as import('../bank/auth.js').BankAuthService
+    );
   }
 
   private seedDemoState(): void {
@@ -560,6 +572,24 @@ export class AbundanceBankEngine {
     }
   }
 
+  /**
+   * Require a permission from an enterprise auth session.
+   * Returns the session if allowed; throws if missing or insufficient.
+   * When no session is provided (backward compat), allows the operation.
+   */
+  private requirePermission(
+    authSession: EnterpriseAuthSession | null | undefined,
+    permission: Permission
+  ): EnterpriseAuthSession {
+    if (!authSession) return (null as unknown) as EnterpriseAuthSession;
+    if (!hasPermission(authSession, permission)) {
+      throw new Error(
+        `Insufficient permissions: ${permission} required for role ${authSession.role}`
+      );
+    }
+    return authSession;
+  }
+
   /** Evaluate Delaware AIC Act treasury guardrails before allowing any outbound payment */
   evaluateOutboundPolicy(
     entity: AutonomousEntity,
@@ -662,6 +692,8 @@ export class AbundanceBankEngine {
     onChainTxHash?: string;
     /** Optional session key ID for ERC-4337 scoped robot / agent payments */
     sessionKeyId?: string;
+    /** Optional enterprise auth session for RBAC enforcement */
+    authSession?: EnterpriseAuthSession | null;
   }): Promise<{
     settled: boolean;
     reason?: string;
@@ -673,6 +705,9 @@ export class AbundanceBankEngine {
     const agent = this.getAgent(input.agentId);
     const listing = this.listings.get(input.resourceId);
     if (!listing) throw new Error(`Resource ${input.resourceId} not found`);
+
+    // RBAC: x402 settlement requires execute or approve permission
+    this.requirePermission(input.authSession, 'x402:execute');
 
     const challenge =
       (input.paymentId && this.pendingChallenges.get(input.paymentId)) ||
@@ -1098,11 +1133,16 @@ export class AbundanceBankEngine {
     onChainTxHash?: string;
     /** Optional session key ID for ERC-4337 scoped robot / agent payments */
     sessionKeyId?: string;
+    /** Optional enterprise auth session for RBAC enforcement */
+    authSession?: EnterpriseAuthSession | null;
   }): Promise<{ created: boolean; reason?: string; escrow?: EscrowJob; transaction: LedgerTransaction }> {
     const entity = this.getEntity(input.entityId);
     const payerAgent = this.getAgent(input.payerAgentId);
     const amountMicro = toMicroTusd8(input.amountTusd8);
     const mode: SettlementMode = input.settlementMode ?? 'sandbox';
+
+    // RBAC: escrow creation requires escrow:create permission
+    this.requirePermission(input.authSession, 'escrow:create');
 
     const policy = this.evaluateOutboundPolicy(entity, amountMicro, input.workerAddress, 95);
     if (!policy.allowed) {
@@ -1464,11 +1504,20 @@ export class AbundanceBankEngine {
     return schedule;
   }
 
-  async runPayrollCycle(entityId: string, settlementMode: SettlementMode = 'sandbox', sessionKeyId?: string): Promise<{
+  async runPayrollCycle(
+    entityId: string,
+    settlementMode: SettlementMode = 'sandbox',
+    sessionKeyId?: string,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<{
     executed: LedgerTransaction[];
     blocked: LedgerTransaction[];
   }> {
     const entity = this.getEntity(entityId);
+
+    // RBAC: payroll execution requires payroll:run permission
+    this.requirePermission(authSession, 'payroll:run');
+
     const activeSchedules = Array.from(this.schedules.values()).filter(
       (s) => s.entityId === entityId && s.active
     );
@@ -1628,7 +1677,7 @@ export class AbundanceBankEngine {
   }
 
   /** Delaware AIC Act Zero-Human Incorporation & Treasury Rules */
-  incorporateEntity(input: {
+  async incorporateEntity(input: {
     legalName: string;
     sponsoringMember: string;
     windDownBeneficiary: string;
@@ -1636,7 +1685,12 @@ export class AbundanceBankEngine {
     initialCapitalTusd8: number;
     perTxLimitTusd8: number;
     dailySpendLimitTusd8: number;
-  }): { entity: AutonomousEntity; managerAgent: AgentPassport } {
+    /** Optional enterprise auth session for RBAC enforcement */
+    authSession?: EnterpriseAuthSession | null;
+  }): Promise<{ entity: AutonomousEntity; managerAgent: AgentPassport }> {
+    // RBAC: entity incorporation requires entity:incorporate permission
+    this.requirePermission(input.authSession, 'entity:incorporate');
+
     const id = `ent-${randomUUID().slice(0, 8)}`;
     const agentId = `agt-${randomUUID().slice(0, 8)}`;
     const suffix = Math.floor(1000 + Math.random() * 9000);
@@ -1726,7 +1780,7 @@ export class AbundanceBankEngine {
     return { entity, managerAgent };
   }
 
-  updateEntityPolicy(
+  async updateEntityPolicy(
     entityId: string,
     patch: {
       killSwitchActive?: boolean;
@@ -1735,9 +1789,17 @@ export class AbundanceBankEngine {
       enforceAllowlist?: boolean;
       addAllowlistPayee?: string;
       depositTusd8?: number;
-    }
-  ): AutonomousEntity {
+    },
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<AutonomousEntity> {
     const entity = this.getEntity(entityId);
+
+    // RBAC: policy update requires entity:update_policy; kill switch requires kill_switch:toggle
+    if (typeof patch.killSwitchActive === 'boolean') {
+      this.requirePermission(authSession, 'kill_switch:toggle');
+    } else {
+      this.requirePermission(authSession, 'entity:update_policy');
+    }
 
     if (typeof patch.killSwitchActive === 'boolean') {
       entity.killSwitchActive = patch.killSwitchActive;
