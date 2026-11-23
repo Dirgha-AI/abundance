@@ -7,6 +7,9 @@ import type { SessionKey, SessionKeyInput, SessionKeyValidationResult } from '..
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession, Permission } from '../identity/types.js';
 import { hasPermission } from '../identity/types.js';
+import { TwoOfThreeCustody, defaultSigners } from '../custody/two-of-three.js';
+import { LitMPCClient } from '../mpc/lit-client.js';
+import type { MultisigPolicy, MultisigProposal } from '../custody/two-of-three.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import {
@@ -95,10 +98,17 @@ export class AbundanceBankEngine {
   /** Enterprise identity service (OIDC + WebAuthn + RBAC). */
   private readonly identity: EnterpriseIdentityService;
 
+  /** MPC threshold signing client (Lit Protocol) for 2-of-3 custody. */
+  private readonly mpcClient: LitMPCClient;
+
+  /** 2-of-3 multisig custody for kill switch and wind-down beneficiary. */
+  private readonly custody: TwoOfThreeCustody;
+
   constructor(
     private readonly taskManager?: TaskManager,
     private readonly consensus?: ConsensusEngine,
-    identity?: EnterpriseIdentityService
+    identity?: EnterpriseIdentityService,
+    mpcClient?: LitMPCClient
   ) {
     this.seedDemoState();
     // Initialize the durable PostgreSQL ledger (non-blocking; no-op when DATABASE_URL is unset).
@@ -114,6 +124,13 @@ export class AbundanceBankEngine {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (null as any) as unknown as import('../bank/auth.js').BankAuthService
     );
+    // MPC custody: Lit Protocol threshold signing + 2-of-3 multisig.
+    this.mpcClient = mpcClient ?? new LitMPCClient(
+      process.env.LIT_API_KEY,
+      process.env.LIT_HUB_URL,
+      44005
+    );
+    this.custody = new TwoOfThreeCustody(this.mpcClient);
   }
 
   private seedDemoState(): void {
@@ -1797,6 +1814,14 @@ export class AbundanceBankEngine {
     // RBAC: policy update requires entity:update_policy; kill switch requires kill_switch:toggle
     if (typeof patch.killSwitchActive === 'boolean') {
       this.requirePermission(authSession, 'kill_switch:toggle');
+
+      // Kill switch changes require 2-of-3 MPC custody approval (not direct execution)
+      const custody = this.getCustodyPolicy(entityId);
+      if (custody.policy) {
+        throw new Error(
+          'Kill Switch changes require 2-of-3 MPC custody approval. Use proposeKillSwitchToggle + signCustodyProposal + executeCustodyProposal instead of direct updateEntityPolicy.'
+        );
+      }
     } else {
       this.requirePermission(authSession, 'entity:update_policy');
     }
@@ -1896,5 +1921,142 @@ export class AbundanceBankEngine {
   /** Reset daily spending limits across all session keys (call via cron worker). */
   async resetDailySpending(): Promise<number> {
     return this.sessionKeyStore.resetDailySpending();
+  }
+
+  // ===================================================================
+  // MPC Custody: 2-of-3 Threshold Signing (Kill Switch + Wind-Down Beneficiary)
+  // ===================================================================
+
+  /** Create a 2-of-3 multisig custody policy for an entity. */
+  async createCustodyPolicy(input: {
+    entityId: string;
+    signers: Array<{
+      id: string;
+      name: string;
+      role: 'sponsoring_member' | 'trusted_third_party' | 'backup_guardian';
+      walletAddress: `0x${string}`;
+      publicKey: string;
+    }>;
+    protectedActions?: string[];
+  }): Promise<{
+    policyId: string;
+    policy: import('../custody/two-of-three.js').MultisigPolicy;
+  }> {
+    const policy = this.custody.createPolicy({
+      entityId: input.entityId,
+      signers: input.signers,
+      protectedActions: input.protectedActions,
+    });
+    return { policyId: policy.id, policy };
+  }
+
+  /** Get the custody policy for an entity. */
+  getCustodyPolicy(entityId: string): {
+    policyId: string | null;
+    policy: import('../custody/two-of-three.js').MultisigPolicy | null;
+  } {
+    const policy = this.custody.getPolicyByEntity(entityId);
+    return {
+      policyId: policy?.id ?? null,
+      policy,
+    };
+  }
+
+  /**
+   * Propose a Kill Switch toggle via 2-of-3 multisig custody.
+   * Requires 2 of 3 signers to approve before the kill switch can be toggled.
+   */
+  async proposeKillSwitchToggle(input: {
+    entityId: string;
+    killSwitchActive: boolean;
+    proposedBy: string;
+    ttlMs?: number;
+  }): Promise<{
+    proposalId: string;
+    proposal: import('../custody/two-of-three.js').MultisigProposal;
+  }> {
+    const proposal = await this.custody.proposeAction({
+      entityId: input.entityId,
+      action: 'kill_switch_toggle',
+      payload: { killSwitchActive: input.killSwitchActive },
+      proposedBy: input.proposedBy,
+      ttlMs: input.ttlMs,
+    });
+    return { proposalId: proposal.id, proposal };
+  }
+
+  /**
+   * Propose a Wind-Down Beneficiary change via 2-of-3 multisig custody.
+   */
+  async proposeWindDownBeneficiaryChange(input: {
+    entityId: string;
+    newBeneficiary: `0x${string}`;
+    proposedBy: string;
+    ttlMs?: number;
+  }): Promise<{
+    proposalId: string;
+    proposal: import('../custody/two-of-three.js').MultisigProposal;
+  }> {
+    const proposal = await this.custody.proposeAction({
+      entityId: input.entityId,
+      action: 'wind_down_beneficiary_change',
+      payload: { newBeneficiary: input.newBeneficiary },
+      proposedBy: input.proposedBy,
+      ttlMs: input.ttlMs,
+    });
+    return { proposalId: proposal.id, proposal };
+  }
+
+  /**
+   * Sign a custody proposal as one of the 3 signers.
+   */
+  async signCustodyProposal(input: {
+    proposalId: string;
+    signerId: string;
+    signerWalletAddress: `0x${string}`;
+    signature: string;
+  }): Promise<{
+    accepted: boolean;
+    signatureCount: number;
+    thresholdReached: boolean;
+  }> {
+    return this.custody.signProposal(input);
+  }
+
+  /** Execute an approved custody proposal (submits threshold signature on-chain). */
+  async executeCustodyProposal(proposalId: string): Promise<{
+    executed: boolean;
+    reason?: string;
+    txHash?: string;
+  }> {
+    return this.custody.executeProposal(proposalId);
+  }
+
+  /** Reject a pending custody proposal. */
+  rejectCustodyProposal(proposalId: string, rejectedBy: string): boolean {
+    return this.custody.rejectProposal(proposalId, rejectedBy);
+  }
+
+  /** List pending custody proposals for an entity. */
+  listPendingCustodyProposals(entityId: string): import('../custody/two-of-three.js').MultisigProposal[] {
+    return this.custody.listPendingProposals(entityId);
+  }
+
+  /** Expire old custody proposals (call via cron worker). */
+  expireCustodyProposals(): number {
+    return this.custody.expireOldProposals();
+  }
+
+  /** Default 2-of-3 signers for a new entity. */
+  defaultCustodySigners(input: {
+    sponsoringMemberAddress: `0x${string}`;
+    trustedThirdPartyAddress: `0x${string}`;
+    backupGuardianAddress: `0x${string}`;
+  }) {
+    return defaultSigners(
+      input.sponsoringMemberAddress,
+      input.trustedThirdPartyAddress,
+      input.backupGuardianAddress
+    );
   }
 }
