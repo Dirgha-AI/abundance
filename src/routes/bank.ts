@@ -3,6 +3,7 @@ import { AbundanceBankEngine } from '../bank/engine.js';
 import { BankAuthService, type AuthSession } from '../bank/auth.js';
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession } from '../identity/types.js';
+import { hasPermission } from '../identity/types.js';
 import {
   ComplianceService,
   complianceMiddleware,
@@ -11,11 +12,27 @@ import {
 } from '../compliance/index.js';
 import { corsMiddleware, csrfMiddleware, issueCSRFCookie, clearCSRFCookie } from '../security/index.js';
 
+/**
+ * x402 route security configuration.
+ *
+ * SECURE BY DEFAULT:
+ *  - requireAuth: true  → settlement requires Bearer token or API key
+ *  - allowClientSandbox: false → client cannot force sandbox mode to bypass on-chain verification
+ *
+ * Tests may opt into `requireAuth: false` / `allowClientSandbox: true` to exercise
+ * the sandbox flow without real on-chain receipts. Production MUST use defaults.
+ */
+export interface X402RouteConfig {
+  requireAuth?: boolean;
+  allowClientSandbox?: boolean;
+}
+
 export function createBankRouter(
   bank: AbundanceBankEngine,
   auth: BankAuthService = new BankAuthService(),
   identity?: EnterpriseIdentityService,
-  compliance?: ComplianceService
+  compliance?: ComplianceService,
+  x402Config?: X402RouteConfig
 ): Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }> {
   const app = new Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }>();
   const entIdentity = identity ?? new EnterpriseIdentityService(auth);
@@ -23,6 +40,11 @@ export function createBankRouter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (null as any) as unknown as import('../db/ledger.js').LedgerService
   );
+  // Resolve x402 security config with secure defaults
+  const x402 = {
+    requireAuth: x402Config?.requireAuth ?? true,
+    allowClientSandbox: x402Config?.allowClientSandbox ?? false,
+  };
 
   // --- Global Middleware ---
   // WAF protection on all routes
@@ -344,11 +366,16 @@ export function createBankRouter(
   app.get('/api/bank/state', (c) => c.json(bank.getSnapshot()));
 
   // Genuine HTTP 402 Payment Required machine-to-machine endpoint
-  // Publicly discoverable per x402 spec: returns 402 challenge without X-PAYMENT, enforces entity policy on settlement
+  // Challenge phase (no X-PAYMENT) is public per x402 spec — it moves no funds.
+  // Settlement phase (X-PAYMENT present) is SECURED:
+  //   - requires Bearer token or API key (x402.requireAuth, default true)
+  //   - settlement mode is SERVER-CONTROLLED (sandbox only when explicitly allowed)
+  //   - API key entity scope must match payload.entityId
   app.get('/api/x402/resource/:id', async (c) => {
     const resourceId = c.req.param('id');
     const paymentHeader = c.req.header('X-PAYMENT');
 
+    // --- Challenge phase: public, no funds moved ---
     if (!paymentHeader) {
       try {
         const challenge = bank.createX402Challenge(resourceId);
@@ -367,6 +394,65 @@ export function createBankRouter(
       }
     }
 
+    // --- Settlement phase: authentication required ---
+    let authorizedEntity: string | null = null;
+    let authenticatedEnterpriseSession: EnterpriseAuthSession | null = null;
+
+    if (x402.requireAuth) {
+      const apiKeyHeader = c.req.header('x-api-key');
+      const authHeader = c.req.header('authorization');
+      const bearerSession = auth.verifyBearerToken(authHeader);
+
+      if (apiKeyHeader) {
+        const apiKey = comp.validateAPIKey(apiKeyHeader);
+        if (!apiKey) {
+          comp.recordEvent({
+            eventType: 'auth_failure', outcome: 'blocked', actorType: 'api_key',
+            detail: 'x402 settlement with invalid or revoked API key',
+            ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+            resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+            riskScore: 80, requiresReview: true,
+          });
+          return c.json({ error: 'Invalid API key' }, 401);
+        }
+        if (!comp.checkAPIKeyScope(apiKey, 'x402:execute')) {
+          return c.json({ error: 'API key lacks x402:execute scope' }, 403);
+        }
+        authorizedEntity = apiKey.entityId;
+      } else if (bearerSession) {
+        // Map role to enterprise session (no entity binding for bearer — owner-level authority)
+        const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
+          sponsoring_admin: 'sponsoring_member', wallet_operator: 'fleet_operator', sandbox_operator: 'viewer',
+        };
+        authenticatedEnterpriseSession = entIdentity.upgradeBankSession(bearerSession, {
+          role: roleMap[bearerSession.role] ?? 'viewer',
+          method: bearerSession.method as any,
+        });
+        // Viewers cannot settle payments
+        if (!hasPermission(authenticatedEnterpriseSession!, 'x402:execute')) {
+          return c.json({ error: 'Insufficient role for x402 settlement' }, 403);
+        }
+      } else {
+        comp.recordEvent({
+          eventType: 'auth_failure', outcome: 'blocked', actorType: 'system',
+          detail: 'Unauthenticated x402 settlement attempt BLOCKED',
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 90, requiresReview: true,
+        });
+        return c.json({ error: 'Authentication required for x402 settlement' }, 401);
+      }
+
+      // Rate limit authenticated settlement
+      const rateResult = comp.checkRateLimit({
+        identifier: `x402_settle:${authorizedEntity ?? bearerSession?.sub ?? 'unknown'}`,
+      });
+      if (!rateResult.allowed) {
+        c.header('Retry-After', Math.ceil((rateResult.retryAfterMs ?? 0) / 1000).toString());
+        return c.json({ error: 'Rate limit exceeded', retryAfterMs: rateResult.retryAfterMs }, 429);
+      }
+    }
+
     try {
       const payload = JSON.parse(paymentHeader) as {
         paymentId?: string;
@@ -375,14 +461,33 @@ export function createBankRouter(
         settlementMode?: 'sandbox' | 'aevum_live';
         txHash?: string;
       };
+
+      // SECURITY: entity authorization — API key may only spend from its own entity
+      if (x402.requireAuth && authorizedEntity && authorizedEntity !== payload.entityId) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'api_key',
+          entityId: payload.entityId, detail: `API key entity ${authorizedEntity} tried to settle for ${payload.entityId}`,
+          riskScore: 90, requiresReview: true,
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+        });
+        return c.json({ error: 'API key not authorized for this entity' }, 403);
+      }
+
+      // SECURITY: settlement mode is SERVER-CONTROLLED, never trusted from client.
+      // Client sandbox mode is only honored when explicitly enabled (tests only).
+      const settlementMode: 'sandbox' | 'aevum_live' =
+        x402.allowClientSandbox && payload.settlementMode === 'sandbox'
+          ? 'sandbox'
+          : 'aevum_live';
+
       const result = await bank.settleX402Payment({
         resourceId,
         entityId: payload.entityId,
         agentId: payload.agentId,
         paymentId: payload.paymentId,
-        settlementMode: payload.settlementMode,
+        settlementMode,
         onChainTxHash: payload.txHash,
-        authSession: c.get('enterpriseSession'),
+        authSession: authenticatedEnterpriseSession ?? c.get('enterpriseSession'),
       });
 
       if (!result.settled) {
