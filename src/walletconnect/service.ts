@@ -1,218 +1,135 @@
 /**
- * WalletConnect v2 Integration for Abundance Protocol 2.0
+ * WalletConnect v2 (dApp-side) integration for Abundance Protocol 2.0.
  *
- * Uses @walletconnect/web3wallet (v2) for Android deep-linking into
- * MetaMask Mobile, Rainbow, or Rabby for QDay Aevum (chain 44005)
- * EIP-191 signatures.
+ * Abundance Bank is a dApp that connects to user wallets (MetaMask Mobile,
+ * Rainbow, Rabby) for QDay Aevum (chain 44005) EIP-191 signatures. The correct
+ * SDK for this is the dApp-side @walletconnect/sign-client (NOT web3wallet,
+ * which is the wallet-side SDK).
  *
- * Replaces injected window.ethereum with WalletConnect v2.
+ * ACTIVATION REQUIREMENTS (cannot be verified without these):
+ *   - A WalletConnect Cloud project ID (WALLETCONNECT_PROJECT_ID)
+ *   - On-device testing with a real mobile wallet
+ * Until a project ID is configured, `isConfigured()` returns false and callers
+ * should fall back to the injected window.ethereum path.
  */
 
-import { createWeb3Wallet, type IWeb3Wallet } from '@walletconnect/web3wallet';
+import SignClient from '@walletconnect/sign-client';
 import { AEVUM_NETWORK } from '../bank/types.js';
 
 export interface WalletConnectSession {
-  namespace: string;
+  topic: string;
   accounts: string[];
   chainId: number;
 }
 
-/**
- * WalletConnectService manages the WC v2 client lifecycle:
- *   - Connect/disconnect sessions
- *   - Request EIP-191 signatures (SIWE login)
- *   - Send transactions (tUSD8 transfers)
- */
+/** Minimal structural shape of a WalletConnect session (avoids @walletconnect/types resolution issues). */
+interface WCSession {
+  topic: string;
+  namespaces: Record<string, { accounts?: string[] }>;
+}
+
+const AEVUM_CHAIN = `eip155:${AEVUM_NETWORK.chainId}`;
+
 export class WalletConnectService {
-  private readonly client: IWeb3Wallet | null = null;
-  private session: any | null = null;
-  private onConnectCallback: ((session: WalletConnectSession) => void) | null = null;
-  private onDisconnectCallback: (() => void) | null = null;
+  private client: InstanceType<typeof SignClient> | null = null;
+  private session: WCSession | null = null;
 
-  constructor() {
-    this.client = null;
+  /** Whether a WalletConnect project ID is configured (required to activate). */
+  isConfigured(): boolean {
+    return Boolean(process.env.WALLETCONNECT_PROJECT_ID);
   }
 
-  /** Initialize WalletConnect v2 client. */
-  async init(options: {
-    onConnect: (session: WalletConnectSession) => void;
-    onDisconnect: () => void;
-  }): Promise<void> {
-    this.onConnectCallback = options.onConnect;
-    this.onDisconnectCallback = options.onDisconnect;
-
-    try {
-      this.client = await createWeb3Wallet({
-        projectId: process.env.WALLETCONNECT_PROJECT_ID || 'demo',
-        metadata: {
-          name: 'Abundance Bank',
-          description: 'Zero-Human Treasury & x402 Payments on QDay Aevum',
-          url: 'https://abundance.bank',
-          icons: ['https://abundance.bank/icon.svg'],
-        },
-      });
-
-      this.client.on('connect', (error: any, payload: any) => {
-        if (error) {
-          this.onDisconnectCallback?.();
-          return;
-        }
-        const accounts = payload.params?.[0]?.accounts || [];
-        const chainId = parseChainId(payload.params?.[0]?.chainId);
-        this.session = payload;
-        this.onConnectCallback?.({
-          namespace: 'eip155',
-          accounts,
-          chainId,
-        });
-      });
-
-      this.client.on('disconnect', () => {
-        this.session = null;
-        this.onDisconnectCallback?.();
-      });
-    } catch {
-      this.client = null;
-    }
-  }
-
-  /** Connect to a wallet via WalletConnect modal. */
-  async connect(): Promise<WalletConnectSession> {
-    if (!this.client) {
-      throw new Error('WalletConnect client not initialized');
-    }
-
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error('WalletConnect connection timed out'));
-      }, 60000);
-
-      const handleConnect = (session: WalletConnectSession) => {
-        clearTimeout(timeout);
-        resolve(session);
-      };
-
-      const handleDisconnect = () => {
-        clearTimeout(timeout);
-        reject(new Error('WalletConnect connection cancelled'));
-      };
-
-      this.onConnectCallback = handleConnect;
-      this.onDisconnectCallback = handleDisconnect;
-
-      try {
-        void this.client.connect({
-          optionalChains: [`eip155:${AEVUM_NETWORK.chainId}`],
-        });
-      } catch (err) {
-        clearTimeout(timeout);
-        reject(err);
-      }
+  /** Initialize the dApp-side SignClient. No-op if no project ID is configured. */
+  async init(): Promise<void> {
+    const projectId = process.env.WALLETCONNECT_PROJECT_ID;
+    if (!projectId) return; // fall back to injected wallet
+    this.client = await SignClient.init({
+      projectId,
+      metadata: {
+        name: 'Abundance Bank',
+        description: 'Zero-Human Treasury & x402 Payments on QDay Aevum',
+        url: 'https://abundance.bank',
+        icons: ['https://abundance.bank/pwa-512x512.png'],
+      },
     });
+    // Restore the most recent active session if present.
+    const sessions = this.client.session.getAll();
+    if (sessions.length > 0) this.session = sessions[sessions.length - 1];
   }
 
-  /** Disconnect the WalletConnect session. */
+  /**
+   * Initiate a pairing. Returns the wc: URI (render as QR / deep-link) and an
+   * approval promise that resolves to the established session.
+   */
+  async connect(): Promise<{ uri: string | undefined; approval: () => Promise<WalletConnectSession> }> {
+    if (!this.client) throw new Error('WalletConnect not configured (set WALLETCONNECT_PROJECT_ID).');
+    const { uri, approval } = await this.client.connect({
+      requiredNamespaces: {
+        eip155: {
+          methods: ['personal_sign', 'eth_sendTransaction', 'wallet_switchEthereumChain'],
+          chains: [AEVUM_CHAIN],
+          events: ['accountsChanged', 'chainChanged'],
+        },
+      },
+    });
+    return {
+      uri,
+      approval: async () => {
+        this.session = await approval();
+        return this.toSession(this.session);
+      },
+    };
+  }
+
   async disconnect(): Promise<void> {
-    if (this.client) {
-      await this.client.disconnect();
+    if (this.client && this.session) {
+      await this.client.disconnect({
+        topic: this.session.topic,
+        reason: { code: 6000, message: 'User disconnected' },
+      });
     }
     this.session = null;
   }
 
-  /** Get current session. */
   getSession(): WalletConnectSession | null {
-    if (!this.session) return null;
-    const accounts = this.session.params?.[0]?.accounts || [];
-    const chainId = parseChainId(this.session.params?.[0]?.chainId);
-    return {
-      namespace: 'eip155',
-      accounts,
-      chainId,
-    };
+    return this.session ? this.toSession(this.session) : null;
   }
 
-  /** Check if connected. */
   isConnected(): boolean {
     return this.session !== null;
   }
 
-  /** Request EIP-191 personal_sign for SIWE login. */
-  async signMessage(params: {
-    message: string;
-    address: string;
-  }): Promise<string> {
-    if (!this.client || !this.session) {
-      throw new Error('WalletConnect not connected.');
-    }
-
-    const accounts = this.session.params?.[0]?.accounts || [];
-    const account = accounts.find((a: string) => a.toLowerCase() === params.address.toLowerCase());
-    if (!account) {
-      throw new Error('Address not found in WalletConnect session.');
-    }
-
+  /** EIP-191 personal_sign for SIWE login. */
+  async signMessage(params: { message: string; address: string }): Promise<string> {
+    if (!this.client || !this.session) throw new Error('WalletConnect not connected.');
     const result = await this.client.request({
-      chainId: `eip155:${AEVUM_NETWORK.chainId}`,
-      request: {
-        method: 'personal_sign',
-        params: [params.message, account],
-      },
+      topic: this.session.topic,
+      chainId: AEVUM_CHAIN,
+      request: { method: 'personal_sign', params: [params.message, params.address] },
     });
-
     return result as string;
   }
 
-  /** Request eth_sendTransaction (tUSD8 transfer). */
-  async sendTransaction(params: {
-    to: string;
-    value: string;
-    data?: string;
-    from: string;
-  }): Promise<string> {
-    if (!this.client || !this.session) {
-      throw new Error('WalletConnect not connected.');
-    }
-
-    const txParams: any = {
-      to: params.to,
-      value: params.value,
-      ...(params.data ? { data: params.data } : {}),
-      from: params.from,
-    };
-
+  /** eth_sendTransaction (tUSD8 transfer). */
+  async sendTransaction(params: { to: string; value: string; data?: string; from: string }): Promise<string> {
+    if (!this.client || !this.session) throw new Error('WalletConnect not connected.');
     const result = await this.client.request({
-      chainId: `eip155:${AEVUM_NETWORK.chainId}`,
+      topic: this.session.topic,
+      chainId: AEVUM_CHAIN,
       request: {
         method: 'eth_sendTransaction',
-        params: [txParams],
+        params: [{ to: params.to, value: params.value, from: params.from, ...(params.data ? { data: params.data } : {}) }],
       },
     });
-
     return result as string;
   }
 
-  /** Switch to QDay Aevum chain (44005). */
-  async switchChain(): Promise<void> {
-    if (!this.client || !this.session) {
-      throw new Error('WalletConnect not connected.');
-    }
-
-    await this.client.request({
-      chainId: `eip155:${AEVUM_NETWORK.chainId}`,
-      request: {
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: `0x${AEVUM_NETWORK.chainId.toString(16)}` }],
-      },
-    });
+  private toSession(s: WCSession): WalletConnectSession {
+    const accounts: string[] = s.namespaces.eip155?.accounts ?? [];
+    // accounts are "eip155:44005:0xabc"; extract the address portion
+    const addresses = accounts.map((a: string) => a.split(':')[2]).filter(Boolean);
+    return { topic: s.topic, accounts: addresses, chainId: AEVUM_NETWORK.chainId };
   }
 }
 
-/** Parse chainId from WalletConnect chain string (e.g., "eip155:44005"). */
-function parseChainId(chain?: string): number {
-  if (!chain) return 1;
-  const match = chain.match(/eip155:(\d+)/);
-  return match ? parseInt(match[1], 10) : 1;
-}
-
-/** Singleton WalletConnect client instance. */
 export const walletConnectService = new WalletConnectService();
