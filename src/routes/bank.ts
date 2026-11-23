@@ -3,19 +3,42 @@ import { AbundanceBankEngine } from '../bank/engine.js';
 import { BankAuthService, type AuthSession } from '../bank/auth.js';
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession } from '../identity/types.js';
+import {
+  ComplianceService,
+  complianceMiddleware,
+  rateLimitMiddleware,
+  wafMiddleware,
+} from '../compliance/index.js';
 
 export function createBankRouter(
   bank: AbundanceBankEngine,
   auth: BankAuthService = new BankAuthService(),
-  identity?: EnterpriseIdentityService
-): Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null } }> {
-  const app = new Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null } }>();
+  identity?: EnterpriseIdentityService,
+  compliance?: ComplianceService
+): Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }> {
+  const app = new Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }>();
   const entIdentity = identity ?? new EnterpriseIdentityService(auth);
+  const comp = compliance ?? new ComplianceService(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (null as any) as unknown as import('../db/ledger.js').LedgerService
+  );
+
+  // --- Global Middleware ---
+  // WAF protection on all routes
+  app.use('*', wafMiddleware(comp));
+  // SOC 2 compliance logging on all routes
+  app.use('*', complianceMiddleware(comp));
 
   // --- Public Authentication Routes ---
   app.get('/api/auth/status', (c) => c.json(auth.getAuthStatus()));
 
-  app.post('/api/auth/setup', async (c) => {
+  app.post('/api/auth/setup', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => {
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      return `auth_setup:${ip}`;
+    },
+    config: { windowMs: 60 * 1000, maxRequests: 5, blockDurationMs: 30 * 60 * 1000 },
+  }), async (c) => {
     try {
       const body = await c.req.json();
       const result = auth.claimFirstRunAdmin({
@@ -31,15 +54,47 @@ export function createBankRouter(
     }
   });
 
-  app.post('/api/auth/login', async (c) => {
+  app.post('/api/auth/login', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => {
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      return `auth_login:${ip}`;
+    },
+    config: { windowMs: 60 * 1000, maxRequests: 10, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
     try {
       const body = await c.req.json();
       const result = auth.loginWithPassword({
         email: String(body.email || ''),
         password: String(body.password || ''),
       });
+      // Compliance: log successful login
+      comp.recordEvent({
+        eventType: 'auth_success',
+        outcome: 'allowed',
+        actorType: 'user',
+        actorId: result.session.email,
+        entityId: result.session.email,
+        ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+        userAgent: c.req.header('user-agent') ?? 'unknown',
+        detail: `Password login successful: ${result.session.email}`,
+        riskScore: 10,
+        metadata: { method: 'password', role: result.session.role },
+      });
       return c.json(result, 200);
     } catch (err) {
+      // Compliance: log failed login
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      comp.recordEvent({
+        eventType: 'auth_failure',
+        outcome: 'blocked',
+        actorType: 'user',
+        ipAddress: ip,
+        userAgent: c.req.header('user-agent') ?? 'unknown',
+        detail: `Password login failed: ${(err as Error).message}`,
+        riskScore: 50,
+        requiresReview: true,
+        metadata: { method: 'password' },
+      });
       return c.json({ error: (err as Error).message }, 401);
     }
   });
@@ -54,21 +109,73 @@ export function createBankRouter(
     }
   });
 
-  app.post('/api/auth/wallet/verify', async (c) => {
+  app.post('/api/auth/wallet/verify', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => {
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      return `auth_wallet_verify:${ip}`;
+    },
+    config: { windowMs: 60 * 1000, maxRequests: 20, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
     try {
       const body = await c.req.json();
       const result = await auth.verifyWalletLogin({
         address: String(body.address || ''),
         signature: String(body.signature || '') as `0x${string}`,
       });
+      // Compliance: log successful SIWE wallet login
+      comp.recordEvent({
+        eventType: 'auth_success',
+        outcome: 'allowed',
+        actorType: 'user',
+        actorId: result.session.walletAddress,
+        entityId: result.session.walletAddress,
+        ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+        userAgent: c.req.header('user-agent') ?? 'unknown',
+        detail: `SIWE wallet login successful: ${result.session.walletAddress}`,
+        riskScore: 15,
+        metadata: { method: 'siwe_wallet', chainId: 44005, role: result.session.role },
+      });
       return c.json(result, 200);
     } catch (err) {
+      // Compliance: log failed wallet login (includes nonce replay attacks)
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      const isReplay = (err as Error).message.includes('nonce') || (err as Error).message.includes('challenge');
+      comp.recordEvent({
+        eventType: 'auth_failure',
+        outcome: 'blocked',
+        actorType: 'user',
+        ipAddress: ip,
+        userAgent: c.req.header('user-agent') ?? 'unknown',
+        detail: `SIWE wallet login failed: ${(err as Error).message}`,
+        riskScore: isReplay ? 80 : 50,
+        requiresReview: isReplay,
+        metadata: { method: 'siwe_wallet', replayAttack: isReplay },
+      });
       return c.json({ error: (err as Error).message }, 401);
     }
   });
 
-  app.post('/api/auth/sandbox', (c) => {
+  app.post('/api/auth/sandbox', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => {
+      const ip = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown';
+      return `auth_sandbox:${ip}`;
+    },
+    config: { windowMs: 60 * 1000, maxRequests: 30, blockDurationMs: 15 * 60 * 1000 },
+  }), (c) => {
     const result = auth.loginSandbox();
+    // Compliance: log sandbox mode access
+    comp.recordEvent({
+      eventType: 'auth_success',
+      outcome: 'allowed',
+      actorType: 'user',
+      actorId: result.session.email,
+      entityId: result.session.email,
+      ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+      userAgent: c.req.header('user-agent') ?? 'unknown',
+      detail: `Sandbox evaluation mode access: ${result.session.email}`,
+      riskScore: 25,
+      metadata: { method: 'sandbox', role: result.session.role },
+    });
     return c.json(result, 200);
   });
 
@@ -82,32 +189,117 @@ export function createBankRouter(
 
   app.post('/api/auth/logout', (c) => {
     auth.revokeToken(c.req.header('authorization'));
+    // Compliance: log logout
+    comp.recordEvent({
+      eventType: 'auth_success',
+      outcome: 'allowed',
+      actorType: 'user',
+      detail: 'User logged out (session revoked)',
+      ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+      riskScore: 10,
+    });
     return c.json({ signedOut: true }, 200);
   });
 
   // --- Server-Side Bearer Auth Middleware for Protected Treasury API ---
   app.use('/api/bank/*', async (c, next) => {
     const session = auth.verifyBearerToken(c.req.header('authorization'));
-    if (!session) {
-      return c.json({ error: 'Authentication required. Please sign in.' }, 401);
-    }
-    c.set('authSession', session);
-
-    // Upgrade bank session to enterprise session for RBAC
     let enterpriseSession: EnterpriseAuthSession | null = null;
-    try {
-      const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
-        sponsoring_admin: 'sponsoring_member',
-        wallet_operator: 'fleet_operator',
-        sandbox_operator: 'viewer',
-      };
-      enterpriseSession = entIdentity.upgradeBankSession(session, {
-        role: roleMap[session.role] ?? 'viewer',
-        method: session.method as any,
-      });
-    } catch {
-      // Enterprise upgrade is non-fatal; fall back to bank session only.
+    let apiKey: import('../compliance/types.js').APIKey | null = null;
+
+    // Check API key for service-to-service access (x-api-key header)
+    const apiKeyHeader = c.req.header('x-api-key');
+    if (apiKeyHeader) {
+      const validatedKey = comp.validateAPIKey(apiKeyHeader);
+      if (validatedKey) {
+        apiKey = validatedKey;
+        c.set('apiKey', apiKey);
+      } else {
+        comp.recordEvent({
+          eventType: 'auth_failure',
+          outcome: 'blocked',
+          actorType: 'api_key',
+          detail: `Invalid or revoked API key: ${apiKeyHeader.slice(0, 8)}...`,
+          ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+          riskScore: 70,
+          requiresReview: true,
+        });
+        return c.json({ error: 'Invalid or revoked API key' }, 401);
+      }
     }
+
+    // Require either bearer session or API key
+    if (!session && !apiKey) {
+      comp.recordEvent({
+        eventType: 'auth_failure',
+        outcome: 'blocked',
+        actorType: 'system',
+        detail: 'No authentication provided for protected bank endpoint',
+        ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+        riskScore: 50,
+        requiresReview: true,
+      });
+      return c.json({ error: 'Authentication required. Please sign in or provide API key.' }, 401);
+    }
+
+    // If API key, validate scope for the endpoint
+    if (apiKey) {
+      const path = c.req.path;
+      const method = c.req.method;
+
+      // Map endpoints to required scopes
+      const requiredScope = path.includes('/entities') ? 'entity:update_policy' :
+                           path.includes('/escrows') ? 'escrow:create' :
+                           path.includes('/payroll') ? 'payroll:run' :
+                           path.includes('/x402') ? 'x402:execute' :
+                           'treasury:read';
+
+      if (!comp.checkAPIKeyScope(apiKey, requiredScope)) {
+        comp.recordEvent({
+          eventType: 'permission_denied',
+          outcome: 'blocked',
+          actorType: 'api_key',
+          actorId: apiKey.id,
+          entityId: apiKey.entityId,
+          detail: `API key ${apiKey.name} lacks scope: ${requiredScope}`,
+          riskScore: 60,
+          requiresReview: true,
+        });
+        return c.json({ error: 'Insufficient API key scope' }, 403);
+      }
+
+      // Apply rate limiting for API keys
+      const rateLimit = comp.checkRateLimit({
+        identifier: `api_key:${apiKey.keyPrefix}`,
+        config: apiKey.rateLimitConfig,
+      });
+      if (!rateLimit.allowed) {
+        c.header('Retry-After', Math.ceil((rateLimit.retryAfterMs ?? 0) / 1000).toString());
+        return c.json(
+          { error: 'Rate limit exceeded', retryAfterMs: rateLimit.retryAfterMs },
+          429
+        );
+      }
+    }
+
+    // Upgrade bank session to enterprise session for RBAC (if bearer token)
+    if (session) {
+      try {
+        const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
+          sponsoring_admin: 'sponsoring_member',
+          wallet_operator: 'fleet_operator',
+          sandbox_operator: 'viewer',
+        };
+        enterpriseSession = entIdentity.upgradeBankSession(session, {
+          role: roleMap[session.role] ?? 'viewer',
+          method: session.method as any,
+        });
+      } catch {
+        // Enterprise upgrade is non-fatal
+      }
+    }
+
+    c.set('authSession', session as AuthSession);
     c.set('enterpriseSession', enterpriseSession);
     await next();
   });
@@ -158,6 +350,26 @@ export function createBankRouter(
       });
 
       if (!result.settled) {
+        // Compliance: log blocked x402 payment
+        comp.recordEvent({
+          eventType: 'treasury_write',
+          outcome: 'blocked',
+          actorType: result.transaction.agentId ? 'agent' : 'user',
+          actorId: result.transaction.agentId,
+          entityId: result.transaction.entityId,
+          ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`,
+          action: 'x402_settle',
+          detail: `x402 payment blocked: ${result.reason} (${result.challenge.resourceTitle}, ${result.challenge.amountFormatted} tUSD8)`,
+          riskScore: 50,
+          requiresReview: true,
+          metadata: {
+            settlementMode: result.transaction.settlementMode,
+            txHash: result.transaction.txHash,
+            reason: result.reason,
+            policyChecks: result.transaction.policyChecks,
+          },
+        });
         return c.json(
           {
             error: result.reason || 'Payment rejected by entity policy',
@@ -167,6 +379,28 @@ export function createBankRouter(
           403
         );
       }
+
+      // Compliance: log successful x402 settlement
+      comp.recordEvent({
+        eventType: 'treasury_write',
+        outcome: 'allowed',
+        actorType: result.transaction.agentId ? 'agent' : 'user',
+        actorId: result.transaction.agentId,
+        entityId: result.transaction.entityId,
+        ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
+        resource: `/api/x402/resource/${resourceId}`,
+        action: 'x402_settle',
+        detail: `x402 payment settled: ${result.challenge.resourceTitle}, ${result.challenge.amountFormatted} tUSD8`,
+        riskScore: result.transaction.amountMicro > 1000000 ? 40 : 20,
+        requiresReview: result.transaction.amountMicro > 1000000,
+        metadata: {
+          settlementMode: result.transaction.settlementMode,
+          txHash: result.transaction.txHash,
+          amountMicro: result.transaction.amountMicro,
+          onchainVerified: result.resourcePayload?.onchainVerified,
+          sessionKeyId: result.resourcePayload?.sessionKeyId,
+        },
+      });
 
       c.header('X-PAYMENT-RECEIPT', result.transaction.txHash);
       return c.json(

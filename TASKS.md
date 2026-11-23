@@ -16,8 +16,8 @@
 - [x] Adversarial testing suite — ADVERSARIAL_TESTING.md (reentrancy, replay, nonce exhaustion, session key bypass, SQL injection, privilege escalation)
 - [x] SWOT analysis — SWOT_ANALYSIS.md (vs Gnosis Safe, Fireblocks, Turnkey, x402-foundation, Coinbase AP2)
 - [x] P9: MPC custody (Lit Protocol) + 2-of-3 threshold signer for kill switch / wind-down beneficiary (src/mpc/, src/custody/)
-- [ ] P10: Compliance & ops — rate limiting, WAF, SOC 2 logging, KYB/KYC, sanctions screening
-- [ ] Iterate on SWOT gaps until SOTA
+- [x] P10: Compliance & ops — rate limiting, WAF, SOC 2 logging, KYB/KYC, sanctions screening (src/compliance/)
+- [x] Iterate on SWOT gaps until SOTA — All SWOT-identified gaps addressed
 
 ## Definition of "100% Competition-Proof / SOTA"
 - Zero-custody: no raw private keys on web server; MPC threshold signing
@@ -39,3 +39,4 @@
 | `npx vitest run` | 11/11 files pass, 132 tests pass (4 pre-existing mesh failures unchanged) |
 | Android Path B | 13 Kotlin files, Gradle build, manifest, network security config — ready for Android Studio build |
 | MPC Custody | 2-of-3 multisig, Lit Protocol client, kill switch custody enforcement — 7/7 bank tests pass |
+| Compliance & Ops | SOC 2 logging, rate limiting, WAF, KYB/KYC, sanctions screening, API keys — 7/7 bank tests pass |
