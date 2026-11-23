@@ -99,7 +99,12 @@ test('HTTP x402 gateway returns genuine 402 Payment Required then 200 OK with X-
   const bank = new AbundanceBankEngine();
   const app = createBankRouter(bank);
 
-  // Step 1: Unpaid request returns HTTP 402 + challenge header
+  // Obtain a scoped sandbox_operator token (sandbox settlement requires auth now).
+  const sandboxLogin = await app.request('/api/auth/sandbox', { method: 'POST' });
+  assert.equal(sandboxLogin.status, 200);
+  const { token: sandboxToken } = (await sandboxLogin.json()) as { token: string };
+
+  // Step 1: Unpaid request returns HTTP 402 + challenge header (public, no funds moved)
   const unpaid = await app.request('/api/x402/resource/mkt-charge-bay-12');
   assert.equal(unpaid.status, 402);
   const headerChallenge = unpaid.headers.get('X-PAYMENT-REQUIRED');
@@ -108,9 +113,10 @@ test('HTTP x402 gateway returns genuine 402 Payment Required then 200 OK with X-
   assert.equal(challenge.chainId, 44005);
   assert.equal(challenge.tokenSymbol, 'tUSD8');
 
-  // Step 2: Paid retry returns HTTP 200 + receipt
+  // Step 2: Paid retry with sandbox_operator token returns HTTP 200 + receipt
   const paid = await app.request('/api/x402/resource/mkt-charge-bay-12', {
     headers: {
+      Authorization: `Bearer ${sandboxToken}`,
       'X-PAYMENT': JSON.stringify({
         paymentId: challenge.paymentId,
         entityId: 'ent-helios-aic',
@@ -123,4 +129,25 @@ test('HTTP x402 gateway returns genuine 402 Payment Required then 200 OK with X-
   const body = (await paid.json()) as { settled: boolean; receipt: { txHash: string } };
   assert.equal(body.settled, true);
   assert.ok(body.receipt.txHash.startsWith('0x'));
+});
+
+test('x402 settlement without authentication is rejected (drain fix)', async () => {
+  const bank = new AbundanceBankEngine();
+  const app = createBankRouter(bank);
+  const unpaid = await app.request('/api/x402/resource/mkt-charge-bay-12');
+  const challenge = JSON.parse(unpaid.headers.get('X-PAYMENT-REQUIRED')!);
+
+  const before = bank.getEntity('ent-helios-aic').tusd8BalanceMicro;
+  const unauth = await app.request('/api/x402/resource/mkt-charge-bay-12', {
+    headers: {
+      'X-PAYMENT': JSON.stringify({
+        paymentId: challenge.paymentId,
+        entityId: 'ent-helios-aic',
+        agentId: 'agt-amr-07',
+        settlementMode: 'sandbox',
+      }),
+    },
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(bank.getEntity('ent-helios-aic').tusd8BalanceMicro, before);
 });

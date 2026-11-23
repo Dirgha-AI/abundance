@@ -158,10 +158,17 @@ export function csrfMiddleware(options?: {
     // Get user identity from session or API key
     const authSession = c.get('authSession');
     const apiKey = c.get('apiKey');
-    const userId =
-      authSession?.sub ??
-      apiKey?.entityId ??
-      apiKey?.id;
+
+    // API-key (service-to-service) requests are not browser cookie-based, so CSRF
+    // double-submit does not apply to them. Skip CSRF for API-key auth.
+    if (apiKey) {
+      await next();
+      return;
+    }
+
+    // Bearer (browser) sessions: derive userId from the canonical session subject.
+    // Must match the userId used when the CSRF token was issued (session.sub).
+    const userId = authSession?.sub;
 
     if (!userId) {
       // No authenticated user — CSRF not applicable (auth middleware will reject)

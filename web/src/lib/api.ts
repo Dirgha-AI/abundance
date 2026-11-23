@@ -14,6 +14,8 @@ import type {
 
 /** Bearer token kept strictly in JS memory (never localStorage or sessionStorage) */
 let inMemoryAuthToken: string | null = null;
+/** CSRF token kept strictly in JS memory; captured from auth responses, echoed on state-changing calls */
+let inMemoryCsrfToken: string | null = null;
 let onUnauthorizedHandler: (() => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
@@ -24,10 +26,22 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorizedHandler = handler;
 }
 
+/** Capture the CSRF token issued by the server on successful authentication. */
+function captureCsrfToken(res: Response): void {
+  const csrf = res.headers.get('X-CSRF-Token');
+  if (csrf) {
+    inMemoryCsrfToken = csrf;
+  }
+}
+
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra || {}) };
   if (inMemoryAuthToken) {
     headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+  }
+  // Double-submit CSRF: echo the token in a header on every authenticated call.
+  if (inMemoryCsrfToken) {
+    headers['X-CSRF-Token'] = inMemoryCsrfToken;
   }
   return headers;
 }
@@ -36,6 +50,7 @@ async function parseJson<T>(res: Response): Promise<T> {
   const data = await res.json();
   if (res.status === 401 && inMemoryAuthToken) {
     inMemoryAuthToken = null;
+    inMemoryCsrfToken = null;
     onUnauthorizedHandler?.();
   }
   if (!res.ok) {
@@ -61,6 +76,7 @@ export async function setupFirstRunAdmin(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+  captureCsrfToken(res);
   return parseJson(res);
 }
 
@@ -73,6 +89,7 @@ export async function loginWithPassword(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+  captureCsrfToken(res);
   return parseJson(res);
 }
 
@@ -96,11 +113,13 @@ export async function verifyWalletSignature(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+  captureCsrfToken(res);
   return parseJson(res);
 }
 
 export async function loginSandbox(): Promise<{ token: string; session: AuthSession }> {
   const res = await fetch('/api/auth/sandbox', { method: 'POST' });
+  captureCsrfToken(res);
   return parseJson(res);
 }
 
@@ -112,6 +131,7 @@ export async function logoutSession(): Promise<void> {
     });
   } finally {
     inMemoryAuthToken = null;
+    inMemoryCsrfToken = null;
   }
 }
 

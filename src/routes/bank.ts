@@ -53,8 +53,11 @@ export function createBankRouter(
   app.use('*', complianceMiddleware(comp));
   // CORS security — strict origin allowlisting, no wildcard with credentials
   app.use('*', corsMiddleware());
-  // CSRF protection on state-changing endpoints (double-submit cookie pattern)
-  app.use('*', csrfMiddleware());
+  // NOTE: CSRF is registered AFTER the /api/bank/* auth middleware (see below) so that
+  // c.get('authSession') is populated when CSRF derives the user identity. Registering it
+  // globally here made it run before auth, leaving userId undefined and silently skipping
+  // all validation (verified bug). CSRF is only relevant on authenticated state-changing
+  // routes, so scoping it to /api/bank/* is correct.
 
   // --- Public Authentication Routes ---
   app.get('/api/auth/status', (c) => c.json(auth.getAuthStatus()));
@@ -73,6 +76,10 @@ export function createBankRouter(
         password: String(body.password || ''),
         displayName: body.displayName ? String(body.displayName) : undefined,
       });
+      // Issue CSRF token on first-run setup (canonical subject).
+      const { token: csrfToken, setCookie } = issueCSRFCookie(c, result.session.sub);
+      c.header('Set-Cookie', setCookie);
+      c.header('X-CSRF-Token', csrfToken);
       return c.json(result, 201);
     } catch (err) {
       const msg = (err as Error).message;
@@ -108,11 +115,9 @@ export function createBankRouter(
         metadata: { method: 'password', role: result.session.role },
       });
 
-      // Issue CSRF token cookie for state-changing request protection
-      const { token: csrfToken, setCookie } = issueCSRFCookie(
-        c,
-        result.session.email ?? result.session.sub
-      );
+      // Issue CSRF token cookie for state-changing request protection.
+      // Use session.sub (canonical subject) so it matches CSRF middleware derivation.
+      const { token: csrfToken, setCookie } = issueCSRFCookie(c, result.session.sub);
       c.header('Set-Cookie', setCookie);
       c.header('X-CSRF-Token', csrfToken);
 
@@ -172,11 +177,8 @@ export function createBankRouter(
         metadata: { method: 'siwe_wallet', chainId: 44005, role: result.session.role },
       });
 
-      // Issue CSRF token cookie for state-changing request protection
-      const { token: csrfToken, setCookie } = issueCSRFCookie(
-        c,
-        result.session.walletAddress ?? result.session.sub
-      );
+      // Issue CSRF token cookie for state-changing request protection (canonical subject).
+      const { token: csrfToken, setCookie } = issueCSRFCookie(c, result.session.sub);
       c.header('Set-Cookie', setCookie);
       c.header('X-CSRF-Token', csrfToken);
 
@@ -223,10 +225,7 @@ export function createBankRouter(
     });
 
     // Issue CSRF token cookie for state-changing request protection
-    const { token: csrfToken, setCookie } = issueCSRFCookie(
-      c,
-      result.session.email ?? result.session.sub
-    );
+    const { token: csrfToken, setCookie } = issueCSRFCookie(c, result.session.sub);
     c.header('Set-Cookie', setCookie);
     c.header('X-CSRF-Token', csrfToken);
 
@@ -362,6 +361,10 @@ export function createBankRouter(
     await next();
   });
 
+  // CSRF protection — registered AFTER auth so c.get('authSession') is populated.
+  // Double-submit cookie token is issued on login; required on POST/PUT/PATCH/DELETE.
+  app.use('/api/bank/*', csrfMiddleware());
+
   // Full banking state snapshot (authenticated)
   app.get('/api/bank/state', (c) => c.json(bank.getSnapshot()));
 
@@ -397,6 +400,9 @@ export function createBankRouter(
     // --- Settlement phase: authentication required ---
     let authorizedEntity: string | null = null;
     let authenticatedEnterpriseSession: EnterpriseAuthSession | null = null;
+    // Sandbox settlement is only permitted for a scoped sandbox_operator token (per vision),
+    // or when explicitly enabled by test configuration. Never for API keys or live roles.
+    let isSandboxSession = false;
 
     if (x402.requireAuth) {
       const apiKeyHeader = c.req.header('x-api-key');
@@ -420,6 +426,8 @@ export function createBankRouter(
         }
         authorizedEntity = apiKey.entityId;
       } else if (bearerSession) {
+        // Sandbox operator tokens are the ONLY bearer sessions allowed to use sandbox settlement.
+        isSandboxSession = bearerSession.role === 'sandbox_operator';
         // Map role to enterprise session (no entity binding for bearer — owner-level authority)
         const roleMap: Record<string, 'viewer' | 'fleet_operator' | 'treasury_approver' | 'sponsoring_member'> = {
           sponsoring_admin: 'sponsoring_member', wallet_operator: 'fleet_operator', sandbox_operator: 'viewer',
@@ -474,9 +482,10 @@ export function createBankRouter(
       }
 
       // SECURITY: settlement mode is SERVER-CONTROLLED, never trusted from client.
-      // Client sandbox mode is only honored when explicitly enabled (tests only).
+      // Sandbox is honored ONLY for a scoped sandbox_operator token (or explicit test config).
+      // Live roles and API keys are forced onto aevum_live with real on-chain verification.
       const settlementMode: 'sandbox' | 'aevum_live' =
-        x402.allowClientSandbox && payload.settlementMode === 'sandbox'
+        (isSandboxSession || x402.allowClientSandbox) && payload.settlementMode === 'sandbox'
           ? 'sandbox'
           : 'aevum_live';
 

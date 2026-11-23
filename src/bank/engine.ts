@@ -493,15 +493,17 @@ export class AbundanceBankEngine {
   }
 
   getSnapshot(): BankSnapshot {
+    // Deep-copy so callers cannot mutate internal state via returned references.
+    // (Previously Array.from(map.values()) returned live object references — verified bug.)
     return {
       network: AEVUM_NETWORK,
-      entities: Array.from(this.entities.values()),
-      agents: Array.from(this.agents.values()),
-      listings: Array.from(this.listings.values()),
-      escrows: Array.from(this.escrows.values()),
-      schedules: Array.from(this.schedules.values()),
-      ledger: [...this.ledger],
-      auditLog: [...this.auditLog],
+      entities: structuredClone(Array.from(this.entities.values())),
+      agents: structuredClone(Array.from(this.agents.values())),
+      listings: structuredClone(Array.from(this.listings.values())),
+      escrows: structuredClone(Array.from(this.escrows.values())),
+      schedules: structuredClone(Array.from(this.schedules.values())),
+      ledger: structuredClone(this.ledger),
+      auditLog: structuredClone(this.auditLog),
     };
   }
 
@@ -524,6 +526,7 @@ export class AbundanceBankEngine {
     outcome: AuditEvent['outcome'],
     detail: string
   ): void {
+    const timestamp = new Date().toISOString();
     this.auditLog.unshift({
       id: `aud-${randomUUID().slice(0, 8)}`,
       entityId,
@@ -531,8 +534,15 @@ export class AbundanceBankEngine {
       action,
       outcome,
       detail,
-      timestamp: new Date().toISOString(),
+      timestamp,
     });
+    // Persist to the durable hash-chained audit table when PostgreSQL is configured.
+    // Fire-and-forget; failures must not break the in-memory fast path, but are logged.
+    if (process.env.DATABASE_URL || process.env.NEON_DATABASE_URL) {
+      void this.dbLedger.recordAudit({ entityId, actor, action, outcome, detail, timestamp }).catch((err) => {
+        console.error('[AbundanceBank] audit persistence failed:', err instanceof Error ? err.message : err);
+      });
+    }
   }
 
   /**
