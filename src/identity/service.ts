@@ -6,6 +6,18 @@
  *   - OIDC SSO (Okta, Google Workspace, Azure AD)
  *   - Four-role RBAC with granular permissions
  *   - Session upgrade: password/SIWE session can be upgraded to passkey
+ *
+ * ⚠️ SECURITY WARNING — NOT PRODUCTION-READY:
+ * The WebAuthn passkey verification below is a PLACEHOLDER. It compares a SHA-256
+ * hash instead of performing real COSE public-key signature verification, so it is
+ * trivially forgeable and MUST NOT be exposed as a production authentication route.
+ * The OIDC flow also skips ID-token signature (JWKS) verification.
+ *
+ * Before enabling passkeys/OIDC in production, replace these with audited libraries:
+ *   - WebAuthn: @simplewebauthn/server (verifyRegistrationResponse / verifyAuthenticationResponse)
+ *   - OIDC:     openid-client (authorization code + PKCE + JWKS ID-token verification)
+ * The RBAC helpers (permissionsForRole / hasPermission) ARE production-safe and are
+ * already used by the bank routes. Only the passkey/OIDC crypto is a placeholder.
  */
 
 import { randomBytes, createHash, timingSafeEqual } from 'crypto';
