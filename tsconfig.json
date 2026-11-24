@@ -22,6 +22,7 @@
     "src/training/coordinator.ts",
     "src/cli/commands.ts",
     "src/daemon.ts",
-    "src/code/parser.ts"
+    "src/code/parser.ts",
+    "src/mcp/server.ts"
   ]
 }

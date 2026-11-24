@@ -141,6 +141,14 @@ export function corsMiddleware(options?: {
       return;
     }
 
+    // CORS is a browser response policy, not an API authentication mechanism.
+    // Allow origin-less requests (e.g. CLI and server-to-server clients) without
+    // emitting any Access-Control-Allow-* headers.
+    if (!origin) {
+      await next();
+      return;
+    }
+
     // Handle preflight requests
     if (method === 'OPTIONS') {
       const allowOrigin = security.getAllowOriginHeader(origin);
@@ -150,6 +158,7 @@ export function corsMiddleware(options?: {
       }
 
       c.header('Access-Control-Allow-Origin', allowOrigin);
+      c.header('Vary', 'Origin');
       c.header('Access-Control-Allow-Methods', cors.allowedMethods.join(', '));
       c.header(
         'Access-Control-Allow-Headers',
@@ -168,6 +177,7 @@ export function corsMiddleware(options?: {
     }
 
     c.header('Access-Control-Allow-Origin', allowOrigin);
+    c.header('Vary', 'Origin');
     c.header('Access-Control-Allow-Credentials', String(cors.allowCredentials));
     c.header(
       'Access-Control-Expose-Headers',

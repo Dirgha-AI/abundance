@@ -113,7 +113,7 @@ export function rateLimitMiddleware(
     }
 
     // Add rate limit headers
-    c.header('X-RateLimit-Limit', '100');
+    c.header('X-RateLimit-Limit', String(options?.config?.maxRequests ?? 100));
     c.header('X-RateLimit-Remaining', String(result.remaining));
     c.header('X-RateLimit-Reset', String(Math.floor(result.resetAt / 1000)));
 

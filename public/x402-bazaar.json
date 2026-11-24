@@ -1,0 +1,30 @@
+{
+  "$schema": "https://x402.org/bazaar/manifest-v1.json",
+  "name": "Abundance Bank x402 Resources",
+  "version": "2.0.0",
+  "description": "Machine-payable compute and data resources settled via x402 with on-chain finality. The treasury that AI agents can't rob.",
+  "network": "qday-aevum",
+  "chainId": 44005,
+  "token": {
+    "symbol": "tUSD8",
+    "contract": "0x456569838f1d43009A91ebA4263147Afd7233483",
+    "decimals": 6
+  },
+  "facilitator": {
+    "mode": "local-onchain",
+    "verifyEndpoint": "/api/x402/resource/:id",
+    "note": "Set X402_FACILITATOR_URL to delegate to a remote x402 facilitator (e.g. Coinbase CDP)."
+  },
+  "resources": [
+    {
+      "id": "mkt-charge-bay-12",
+      "title": "Autonomous Charge Bay Time",
+      "description": "Book time on an autonomous robotics charge bay.",
+      "category": "robotics",
+      "priceMicro": 500000,
+      "unit": "per session",
+      "endpointPath": "/api/x402/resource/mkt-charge-bay-12"
+    }
+  ],
+  "listing": "Publish more resources via POST /api/bank/market/listings (treasury:write)."
+}

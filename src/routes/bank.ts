@@ -3,7 +3,7 @@ import { AbundanceBankEngine } from '../bank/engine.js';
 import { BankAuthService, type AuthSession } from '../bank/auth.js';
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession } from '../identity/types.js';
-import { hasPermission } from '../identity/types.js';
+import { hasPermission, type Permission } from '../identity/types.js';
 import {
   ComplianceService,
   complianceMiddleware,
@@ -11,6 +11,7 @@ import {
   wafMiddleware,
 } from '../compliance/index.js';
 import { corsMiddleware, csrfMiddleware, issueCSRFCookie, clearCSRFCookie } from '../security/index.js';
+import { x402Facilitator } from '../payments/x402-facilitator.js';
 
 /**
  * x402 route security configuration.
@@ -102,6 +103,16 @@ export function createBankRouter(
         password: String(body.password || ''),
         entityId: body.entityId ? String(body.entityId) : undefined,
       });
+      if (result.mfaRequired) {
+        comp.recordEvent({
+          eventType: 'auth_success', outcome: 'allowed', actorType: 'user',
+          actorId: result.session.email, ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          userAgent: c.req.header('user-agent') ?? 'unknown',
+          detail: `Password accepted; MFA challenge issued for ${result.session.email}`,
+          riskScore: 20, metadata: { method: 'password', mfaRequired: true },
+        });
+        return c.json({ mfaRequired: true, challengeId: result.mfaChallengeId }, 200);
+      }
       // Compliance: log successful login
       comp.recordEvent({
         eventType: 'auth_success',
@@ -138,6 +149,55 @@ export function createBankRouter(
         metadata: { method: 'password' },
       });
       return c.json({ error: (err as Error).message }, 401);
+    }
+  });
+
+  app.post('/api/auth/mfa/enroll', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => `auth_mfa_enroll:${c.req.header('x-forwarded-for') ?? 'unknown'}`,
+    config: { windowMs: 60 * 1000, maxRequests: 5, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
+    try {
+      const body = await c.req.json();
+      const email = String(body.email ?? '').trim().toLowerCase();
+      const userId = `operator:${email}`;
+      if (!auth.verifyPasswordForMFAEnrollment(email, String(body.password ?? ''))) {
+        return c.json({ error: 'Invalid credentials or account locked.' }, 401);
+      }
+      return c.json(auth.beginMFAEnrollment(userId), 201);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+  app.post('/api/auth/mfa/enroll/confirm', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => `auth_mfa_enroll_confirm:${c.req.header('x-forwarded-for') ?? 'unknown'}`,
+    config: { windowMs: 60 * 1000, maxRequests: 10, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const email = String(body.email ?? '').trim().toLowerCase();
+    if (!auth.verifyPasswordForMFAEnrollment(email, String(body.password ?? ''))) {
+      return c.json({ error: 'Invalid credentials or account locked.' }, 401);
+    }
+    const enrolled = auth.confirmMFAEnrollment(`operator:${email}`, String(body.mfaCode ?? ''));
+    return enrolled
+      ? c.json({ enrolled: true }, 200)
+      : c.json({ error: 'Invalid or expired MFA enrollment code.' }, 400);
+  });
+  app.post('/api/auth/mfa/verify', rateLimitMiddleware(comp, {
+    identifierExtractor: (c) => `auth_mfa:${c.req.header('x-forwarded-for') ?? 'unknown'}`,
+    config: { windowMs: 60 * 1000, maxRequests: 10, blockDurationMs: 15 * 60 * 1000 },
+  }), async (c) => {
+    try {
+      const body = await c.req.json();
+      const result = auth.completeMFALogin({
+        challengeId: String(body.challengeId ?? ''),
+        mfaCode: String(body.mfaCode ?? ''),
+      });
+      const { token: csrfToken, setCookie } = issueCSRFCookie(c, result.session.sub);
+      c.header('Set-Cookie', setCookie);
+      c.header('X-CSRF-Token', csrfToken);
+      return c.json(result, 200);
+    } catch {
+      return c.json({ error: 'Invalid or expired MFA challenge.' }, 401);
     }
   });
 
@@ -332,30 +392,68 @@ export function createBankRouter(
       return c.json({ error: 'Authentication required. Please sign in or provide API key.' }, 401);
     }
 
-    // If API key, validate scope for the endpoint
+    // Resolve permissions per operation. Unknown writes fail closed.
+    const path = c.req.path;
+    const method = c.req.method;
+    const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+      ? await c.req.raw.clone().json().catch(() => ({})) as Record<string, unknown>
+      : {};
+    const requiredPermissions: Permission[] = (() => {
+      if (method === 'GET' && path === '/api/bank/state') return ['treasury:read'];
+      if (path === '/api/bank/market/listings' && method === 'POST') return ['treasury:write'];
+      if (path === '/api/bank/market/earn' && method === 'POST') return ['x402:execute'];
+      if (path === '/api/bank/escrows' && method === 'POST') return ['escrow:create'];
+      if (path.endsWith('/advance') && path.includes('/escrows/')) {
+        const action = body.action;
+        return [action === 'dispute' ? 'escrow:dispute' : action === 'refund' ? 'escrow:refund' : 'escrow:settle'];
+      }
+      if (path === '/api/bank/schedules' && method === 'POST') return ['payroll:run'];
+      if (path.includes('/schedules/') && method === 'PATCH') return ['payroll:run'];
+      if (path === '/api/bank/payroll/run' && method === 'POST') return ['payroll:run'];
+      if (path === '/api/bank/entities' && method === 'POST') return ['entity:incorporate'];
+      if (path.endsWith('/policy') && path.includes('/entities/')) {
+        return typeof body.killSwitchActive === 'boolean'
+          ? ['kill_switch:toggle']
+          : ['entity:update_policy'];
+      }
+      if (path.startsWith('/api/bank/session-keys')) return ['session_key:manage'];
+      if (path === '/api/bank/custody/policy' && method === 'GET') return ['kill_switch:toggle'];
+      if (path === '/api/bank/custody/proposals' && method === 'GET') return ['kill_switch:toggle'];
+      if (path === '/api/bank/custody/policy' && method === 'POST') return ['admin:all'];
+      if (path.startsWith('/api/bank/custody/')) return ['kill_switch:toggle'];
+      if (path === '/api/bank/kyb' && method === 'POST') return ['entity:update_policy'];
+      if (path === '/api/bank/kyb' && method === 'GET') return ['audit:read'];
+      if (path.endsWith('/review') && path.includes('/kyb/')) return ['admin:all'];
+      if (path === '/api/bank/compliance/summary' && method === 'GET') return ['audit:read'];
+      return method === 'GET' ? ['treasury:read'] : ['admin:all'];
+    })();
+
+    // Bind any entity-scoped credential to the entity referenced by this request.
+    const requestEntityId = typeof body.entityId === 'string' ? body.entityId
+      : c.req.query('entityId') ?? (path.match(/^\/api\/bank\/entities\/([^/]+)/)?.[1]);
+    const credentialEntityId = session?.entityId ?? apiKey?.entityId;
+    if (credentialEntityId && requestEntityId && credentialEntityId !== requestEntityId) {
+      return c.json({ error: 'Credential is not authorized for this entity' }, 403);
+    }
+    if ((session?.entityId || apiKey) && !requestEntityId && path !== '/api/bank/state') {
+      return c.json({ error: 'Entity-scoped credential requires an entityId' }, 400);
+    }
+
+    // If API key, validate exact permission scopes for this operation.
     if (apiKey) {
-      const path = c.req.path;
-      const method = c.req.method;
-
-      // Map endpoints to required scopes
-      const requiredScope = path.includes('/entities') ? 'entity:update_policy' :
-                           path.includes('/escrows') ? 'escrow:create' :
-                           path.includes('/payroll') ? 'payroll:run' :
-                           path.includes('/x402') ? 'x402:execute' :
-                           'treasury:read';
-
-      if (!comp.checkAPIKeyScope(apiKey, requiredScope)) {
+      const missing = requiredPermissions.find((permission) => !comp.checkAPIKeyScope(apiKey!, permission));
+      if (missing) {
         comp.recordEvent({
           eventType: 'permission_denied',
           outcome: 'blocked',
           actorType: 'api_key',
           actorId: apiKey.id,
           entityId: apiKey.entityId,
-          detail: `API key ${apiKey.name} lacks scope: ${requiredScope}`,
+          detail: `API key ${apiKey.name} lacks scope: ${missing}`,
           riskScore: 60,
           requiresReview: true,
         });
-        return c.json({ error: 'Insufficient API key scope' }, 403);
+        return c.json({ error: 'Insufficient API key scope', requiredScope: missing }, 403);
       }
 
       // Apply rate limiting for API keys
@@ -389,6 +487,18 @@ export function createBankRouter(
       }
     }
 
+    if (session && enterpriseSession) {
+      const missing = requiredPermissions.find((permission) => !hasPermission(enterpriseSession!, permission));
+      if (missing) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'user',
+          actorId: session.sub, entityId: requestEntityId,
+          detail: `User lacks permission: ${missing}`, riskScore: 70, requiresReview: true,
+        });
+        return c.json({ error: 'Insufficient role permission', requiredPermission: missing }, 403);
+      }
+    }
+
     c.set('authSession', session as AuthSession);
     c.set('enterpriseSession', enterpriseSession);
     await next();
@@ -399,7 +509,20 @@ export function createBankRouter(
   app.use('/api/bank/*', csrfMiddleware());
 
   // Full banking state snapshot (authenticated)
-  app.get('/api/bank/state', (c) => c.json(bank.getSnapshot()));
+  app.get('/api/bank/state', (c) => {
+    const snapshot = bank.getSnapshot();
+    const entityId = c.get('authSession')?.entityId ?? c.get('apiKey')?.entityId;
+    if (!entityId) return c.json(snapshot);
+    return c.json({
+      ...snapshot,
+      entities: snapshot.entities.filter((entity) => entity.id === entityId),
+      agents: snapshot.agents.filter((agent) => agent.entityId === entityId),
+      escrows: snapshot.escrows.filter((escrow) => escrow.entityId === entityId),
+      schedules: snapshot.schedules.filter((schedule) => schedule.entityId === entityId),
+      ledger: snapshot.ledger.filter((transaction) => transaction.entityId === entityId),
+      auditLog: snapshot.auditLog.filter((event) => event.entityId === entityId),
+    });
+  });
 
   // Genuine HTTP 402 Payment Required machine-to-machine endpoint
   // Challenge phase (no X-PAYMENT) is public per x402 spec — it moves no funds.
@@ -472,8 +595,14 @@ export function createBankRouter(
           role: roleMap[bearerSession.role] ?? 'viewer',
           method: bearerSession.method as any,
         });
+        if (isSandboxSession) {
+          authenticatedEnterpriseSession = {
+            ...authenticatedEnterpriseSession,
+            permissions: ['x402:execute'],
+          };
+        }
         // Viewers cannot settle payments
-        if (!hasPermission(authenticatedEnterpriseSession!, 'x402:execute')) {
+        if (!isSandboxSession && !hasPermission(authenticatedEnterpriseSession!, 'x402:execute')) {
           return c.json({ error: 'Insufficient role for x402 settlement' }, 403);
         }
       } else {
@@ -577,6 +706,26 @@ export function createBankRouter(
         );
       }
 
+      // x402 facilitator settlement (canonical Coinbase x402 interface).
+      // In local mode this confirms the already-verified on-chain txHash; in
+      // remote mode it delegates to the configured facilitator's /settle.
+      const facilitatorSettle = await x402Facilitator.settle(
+        {
+          scheme: 'exact',
+          network: result.challenge.network,
+          payload: { transaction: payload.txHash },
+        },
+        {
+          scheme: 'exact',
+          network: result.challenge.network,
+          maxAmountRequired: String(result.challenge.amountMicro),
+          resource: `/api/x402/resource/${resourceId}`,
+          payTo: result.challenge.payeeAddress,
+          asset: result.challenge.tokenSymbol,
+        },
+        payload.txHash as `0x${string}` | undefined
+      );
+
       // Compliance: log successful x402 settlement
       comp.recordEvent({
         eventType: 'treasury_write',
@@ -587,7 +736,7 @@ export function createBankRouter(
         ipAddress: c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown',
         resource: `/api/x402/resource/${resourceId}`,
         action: 'x402_settle',
-        detail: `x402 payment settled: ${result.challenge.resourceTitle}, ${result.challenge.amountFormatted} tUSD8`,
+        detail: `x402 payment settled: ${result.challenge.resourceTitle}, ${result.challenge.amountFormatted} tUSD8 (facilitator: ${facilitatorSettle.success ? 'confirmed' : 'local'})`,
         riskScore: result.transaction.amountMicro > 1000000 ? 40 : 20,
         requiresReview: result.transaction.amountMicro > 1000000,
         metadata: {
@@ -689,7 +838,7 @@ export function createBankRouter(
     try {
       const id = c.req.param('id');
       const body = await c.req.json();
-      const escrow = bank.advanceEscrow(id, body.action, body.txHash);
+      const escrow = bank.advanceEscrow(id, body.action, body.txHash, c.get('enterpriseSession'));
       return c.json({ escrow }, 200);
     } catch (err) {
       const msg = (err as Error).message;
@@ -705,14 +854,17 @@ export function createBankRouter(
       if (!body.payeeName?.trim() || !body.amountTusd8 || Number(body.amountTusd8) <= 0) {
         return c.json({ error: 'Payee name and positive tUSD8 amount are required' }, 400);
       }
-      const schedule = bank.createSchedule({
-        entityId: body.entityId,
-        payeeName: body.payeeName,
-        payeeAddress: body.payeeAddress || '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
-        category: body.category === 'payroll' ? 'payroll' : 'vendor_sub',
-        amountTusd8: Number(body.amountTusd8),
-        cadence: body.cadence || 'weekly',
-      });
+      const schedule = bank.createSchedule(
+        {
+          entityId: body.entityId,
+          payeeName: body.payeeName,
+          payeeAddress: body.payeeAddress || '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+          category: body.category === 'payroll' ? 'payroll' : 'vendor_sub',
+          amountTusd8: Number(body.amountTusd8),
+          cadence: body.cadence || 'weekly',
+        },
+        c.get('enterpriseSession')
+      );
       return c.json({ schedule }, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -723,7 +875,7 @@ export function createBankRouter(
     try {
       const id = c.req.param('id');
       const body = await c.req.json();
-      const schedule = bank.toggleSchedule(id, Boolean(body.active));
+      const schedule = bank.toggleSchedule(id, Boolean(body.active), c.get('enterpriseSession'));
       return c.json({ schedule }, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -778,17 +930,20 @@ export function createBankRouter(
   app.post('/api/bank/session-keys', async (c) => {
     try {
       const body = await c.req.json();
-      const key = await bank.createSessionKey({
-        entityId: body.entityId,
-        agentId: body.agentId,
-        sessionSigner: body.sessionSigner,
-        smartAccountAddress: body.smartAccountAddress,
-        role: body.role || 'robot_amr',
-        maxPerTxMicro: Number(body.maxPerTxMicro || 0),
-        dailyLimitMicro: Number(body.dailyLimitMicro || 0),
-        expiresAt: Number(body.expiresAt || Date.now() + 86400000),
-        approvedTargets: body.approvedTargets || [],
-      });
+      const key = await bank.createSessionKey(
+        {
+          entityId: body.entityId,
+          agentId: body.agentId,
+          sessionSigner: body.sessionSigner,
+          smartAccountAddress: body.smartAccountAddress,
+          role: body.role || 'robot_amr',
+          maxPerTxMicro: Number(body.maxPerTxMicro || 0),
+          dailyLimitMicro: Number(body.dailyLimitMicro || 0),
+          expiresAt: Number(body.expiresAt || Date.now() + 86400000),
+          approvedTargets: body.approvedTargets || [],
+        },
+        c.get('enterpriseSession')
+      );
       return c.json({ key }, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -798,12 +953,12 @@ export function createBankRouter(
   app.get('/api/bank/session-keys', async (c) => {
     const entityId = c.req.query('entityId');
     if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
-    const keys = await bank.listSessionKeys(entityId);
+    const keys = await bank.listSessionKeys(entityId, c.get('enterpriseSession'));
     return c.json({ keys }, 200);
   });
 
   app.delete('/api/bank/session-keys/:id', async (c) => {
-    const ok = await bank.revokeSessionKey(c.req.param('id'));
+    const ok = await bank.revokeSessionKey(c.req.param('id'), c.get('enterpriseSession'));
     return c.json({ revoked: ok }, ok ? 200 : 404);
   });
 
@@ -811,11 +966,14 @@ export function createBankRouter(
   app.post('/api/bank/custody/policy', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.createCustodyPolicy({
-        entityId: body.entityId,
-        signers: body.signers,
-        protectedActions: body.protectedActions,
-      });
+      const result = await bank.createCustodyPolicy(
+        {
+          entityId: body.entityId,
+          signers: body.signers,
+          protectedActions: body.protectedActions,
+        },
+        c.get('enterpriseSession')
+      );
       return c.json(result, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -831,12 +989,15 @@ export function createBankRouter(
   app.post('/api/bank/custody/propose/kill-switch', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.proposeKillSwitchToggle({
-        entityId: body.entityId,
-        killSwitchActive: Boolean(body.killSwitchActive),
-        proposedBy: body.proposedBy,
-        ttlMs: body.ttlMs,
-      });
+      const result = await bank.proposeKillSwitchToggle(
+        {
+          entityId: body.entityId,
+          killSwitchActive: Boolean(body.killSwitchActive),
+          proposedBy: body.proposedBy,
+          ttlMs: body.ttlMs,
+        },
+        c.get('enterpriseSession')
+      );
       return c.json(result, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -846,12 +1007,15 @@ export function createBankRouter(
   app.post('/api/bank/custody/propose/beneficiary', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.proposeWindDownBeneficiaryChange({
-        entityId: body.entityId,
-        newBeneficiary: body.newBeneficiary,
-        proposedBy: body.proposedBy,
-        ttlMs: body.ttlMs,
-      });
+      const result = await bank.proposeWindDownBeneficiaryChange(
+        {
+          entityId: body.entityId,
+          newBeneficiary: body.newBeneficiary,
+          proposedBy: body.proposedBy,
+          ttlMs: body.ttlMs,
+        },
+        c.get('enterpriseSession')
+      );
       return c.json(result, 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -861,12 +1025,15 @@ export function createBankRouter(
   app.post('/api/bank/custody/sign', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.signCustodyProposal({
-        proposalId: body.proposalId,
-        signerId: body.signerId,
-        signerWalletAddress: body.signerWalletAddress,
-        signature: body.signature,
-      });
+      const result = await bank.signCustodyProposal(
+        {
+          proposalId: body.proposalId,
+          signerId: body.signerId,
+          signerWalletAddress: body.signerWalletAddress,
+          signature: body.signature,
+        },
+        c.get('enterpriseSession')
+      );
       return c.json(result, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -876,17 +1043,20 @@ export function createBankRouter(
   app.post('/api/bank/custody/execute', async (c) => {
     try {
       const body = await c.req.json();
-      const result = await bank.executeCustodyProposal(body.proposalId);
+      const result = await bank.executeCustodyProposal(body.proposalId, c.get('enterpriseSession'));
       return c.json(result, result.executed ? 200 : 403);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }
   });
 
-  app.get('/api/bank/custody/proposals', (c) => {
+  app.get('/api/bank/custody/proposals', async (c) => {
     const entityId = c.req.query('entityId');
     if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
-    return c.json({ proposals: bank.listPendingCustodyProposals(entityId) }, 200);
+    return c.json(
+      { proposals: bank.listPendingCustodyProposals(entityId, c.get('enterpriseSession')) },
+      200
+    );
   });
 
   // --- KYB / KYC onboarding + sanctions screening ---

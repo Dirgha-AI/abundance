@@ -549,6 +549,7 @@ export class EnterpriseIdentityService {
   private issueEnterpriseSession(input: {
     userId: string;
     email?: string;
+    entityId?: string;
     displayName: string;
     role: EnterpriseRole;
     method: IdentityMethod;
@@ -564,6 +565,7 @@ export class EnterpriseIdentityService {
       jti,
       sub: input.userId,
       email: input.email,
+      entityId: input.entityId,
       displayName: input.displayName,
       role: input.role,
       method: input.method,
@@ -610,6 +612,7 @@ export class EnterpriseIdentityService {
     return this.issueEnterpriseSession({
       userId: bankSession.sub,
       email: bankSession.email,
+      entityId: bankSession.entityId,
       displayName: bankSession.displayName,
       role: input.role,
       method: input.method,

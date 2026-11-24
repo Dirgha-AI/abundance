@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import { AbundanceBankEngine } from './engine.js';
 import { BankAuthService } from './auth.js';
@@ -116,19 +117,21 @@ test('BankAuthService MFA enrollment and verification', () => {
   const userId = 'operator:test@helios.aic';
 
   // Enroll MFA
-  const enrollment = auth.enrollMFA(userId);
+  const enrollment = auth.beginMFAEnrollment(userId);
   assert.ok(enrollment.secret, 'MFA secret should be returned');
   assert.ok(enrollment.otpAuthUrl, 'OTP auth URL should be returned');
   assert.ok(enrollment.recoveryCodes, 'Recovery codes should be returned');
   assert.equal(enrollment.recoveryCodes.length, 8, 'Should have 8 recovery codes');
 
-  // MFA should be enrolled
+  // The authenticator secret must not become active until a valid code confirms setup.
+  assert.equal(auth.isMFAEnrolled(userId), false);
+  assert.equal(auth.confirmMFAEnrollment(userId, '000000'), false);
+  const code = generateTotp(enrollment.secret, Math.floor(Date.now() / 30000));
+  assert.equal(auth.confirmMFAEnrollment(userId, code), true);
   assert.equal(auth.isMFAEnrolled(userId), true);
 
   // Generate a valid TOTP code for current window
-  const window = Math.floor(Date.now() / 30000);
-  // We can't easily generate a valid TOTP without the secret, but we can verify
-  // that an invalid code is rejected
+  assert.equal(auth.verifyMFA(userId, code), false, 'A TOTP step must not be reusable');
   assert.equal(auth.verifyMFA(userId, '000000'), false, 'Invalid TOTP code should be rejected');
 
   // Recovery codes are single-use
@@ -136,6 +139,28 @@ test('BankAuthService MFA enrollment and verification', () => {
   assert.equal(auth.verifyMFA(userId, recoveryCode), true, 'First recovery code use should succeed');
   assert.equal(auth.verifyMFA(userId, recoveryCode), false, 'Second recovery code use should fail');
 });
+
+function generateTotp(base32Secret: string, step: number): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of base32Secret) {
+    value = (value << 5) | alphabet.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const hmac = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
 
 // --- Account Lockout Tests ---
 
@@ -146,6 +171,17 @@ test('BankAuthService locks account after failed login attempts', () => {
   // Account should not be locked initially
   const initialStatus = auth.isAccountLocked(email);
   assert.equal(initialStatus.locked, false);
+
+  const firstFailedLogin = new BankAuthService('test-integrated-lockout-secret');
+  firstFailedLogin.claimFirstRunAdmin({ email, password: 'strong-password' });
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    assert.throws(() => firstFailedLogin.loginWithPassword({ email, password: 'wrong-password' }));
+  }
+  assert.throws(
+    () => firstFailedLogin.loginWithPassword({ email, password: 'strong-password' }),
+    /locked/i,
+    'Correct credentials must not bypass an active lockout'
+  );
 
   // Record failed attempts up to the limit
   for (let i = 0; i < 4; i++) {
@@ -199,4 +235,39 @@ test('BankAuthService session fixation protection', () => {
   // Invalidate non-existent user should return 0
   const count = auth.invalidatePriorSessions('nonexistent@helios.aic');
   assert.equal(count, 0, 'Invalidating non-existent user should return 0');
+});
+
+test('password login with MFA issues only an opaque one-time challenge until MFA succeeds', () => {
+  const auth = new BankAuthService('test-mfa-login-secret');
+  auth.claimFirstRunAdmin({ email: 'mfa@helios.aic', password: 'strong-password' });
+  const enrollment = auth.beginMFAEnrollment('operator:mfa@helios.aic');
+  const enrollmentStep = Math.floor(Date.now() / 30000);
+  const enrollmentCode = generateTotp(enrollment.secret, enrollmentStep);
+  assert.equal(auth.confirmMFAEnrollment('operator:mfa@helios.aic', enrollmentCode), true);
+
+  const pending = auth.loginWithPassword({ email: 'mfa@helios.aic', password: 'strong-password' });
+  assert.equal(pending.mfaRequired, true);
+  assert.equal(pending.token, '');
+  assert.ok(pending.mfaChallengeId);
+  assert.equal(auth.verifyBearerToken(`Bearer ${pending.token}`), null);
+
+  assert.throws(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: '000000' }));
+  const loginCode = generateTotp(enrollment.secret, enrollmentStep + 1);
+  const completed = auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode });
+  assert.ok(auth.verifyBearerToken(`Bearer ${completed.token}`));
+  assert.throws(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode }));
+});
+
+test('BankAuthService requires a strong persistent signing secret in production', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousSecret = process.env.ABUNDANCE_SESSION_SECRET;
+  process.env.NODE_ENV = 'production';
+  delete process.env.ABUNDANCE_SESSION_SECRET;
+  assert.throws(() => new BankAuthService(), /ABUNDANCE_SESSION_SECRET/);
+  process.env.ABUNDANCE_SESSION_SECRET = 'x'.repeat(32);
+  assert.doesNotThrow(() => new BankAuthService());
+  if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = previousNodeEnv;
+  if (previousSecret === undefined) delete process.env.ABUNDANCE_SESSION_SECRET;
+  else process.env.ABUNDANCE_SESSION_SECRET = previousSecret;
 });

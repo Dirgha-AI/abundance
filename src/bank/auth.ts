@@ -71,9 +71,17 @@ const NONCE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 /** MFA enrollment record per user */
 interface MFAEnrollment {
   userId: string;
-  secret: string; // base32-encoded TOTP secret
+  secret: string; // RFC 4648 base32-encoded TOTP secret
   enrolledAt: string;
   recoveryCodes: string[]; // 8 single-use recovery codes
+  lastAcceptedTimeStep?: number;
+}
+
+interface PendingMFAChallenge {
+  userId: string;
+  entityId?: string;
+  expiresAt: number;
+  attempts: number;
 }
 
 /** Failed login attempt tracking per email */
@@ -97,6 +105,8 @@ export class BankAuthService {
 
   // MFA enrollments: userId -> MFAEnrollment
   private mfaEnrollments = new Map<string, MFAEnrollment>();
+  private pendingMfaEnrollments = new Map<string, MFAEnrollment & { expiresAt: number }>();
+  private pendingMfaChallenges = new Map<string, PendingMFAChallenge>();
 
   // Failed login attempts: email -> FailedLoginAttempt
   private failedLoginAttempts = new Map<string, FailedLoginAttempt>();
@@ -110,6 +120,9 @@ export class BankAuthService {
 
   constructor(secretOverride?: string) {
     const rawSecret = secretOverride || process.env.ABUNDANCE_SESSION_SECRET;
+    if (process.env.NODE_ENV === 'production' && (!rawSecret || Buffer.byteLength(rawSecret, 'utf8') < 32)) {
+      throw new Error('ABUNDANCE_SESSION_SECRET must be configured with at least 32 bytes in production.');
+    }
     this.signingSecret = rawSecret ? Buffer.from(rawSecret, 'utf8') : randomBytes(32);
   }
 
@@ -168,7 +181,7 @@ export class BankAuthService {
     if (this.getEnvAdminPassword().length > 0 || this.claimedAdmin !== null) {
       throw new Error('Operator account is already configured. Please sign in.');
     }
-    const email = input.email.trim().toLowerCase();
+    const email = String(input.email ?? '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new Error('Enter a valid operator email address.');
     }
@@ -205,13 +218,19 @@ export class BankAuthService {
    * Enroll MFA (TOTP) for a user. Returns the secret URI for QR code scanning
    * and recovery codes. Call this once per user during setup.
    */
-  enrollMFA(userId: string): {
+  beginMFAEnrollment(userId: string): {
     secret: string;
     otpAuthUrl: string;
     recoveryCodes: string[];
   } {
-    const secret = randomBytes(20).toString('base64'); // base32-compatible
-    const recoveryCodes = Array.from({ length: 8 }, () => randomBytes(4).toString('hex'));
+    if (!userId.trim()) throw new Error('User ID is required for MFA enrollment.');
+    const pending = this.pendingMfaEnrollments.get(userId);
+    if (pending && Date.now() >= pending.expiresAt) this.pendingMfaEnrollments.delete(userId);
+    if (this.mfaEnrollments.has(userId) || this.pendingMfaEnrollments.has(userId)) {
+      throw new Error('MFA is already enrolled for this user.');
+    }
+    const secret = this.encodeBase32(randomBytes(20));
+    const recoveryCodes = Array.from({ length: 8 }, () => randomBytes(16).toString('hex'));
 
     const enrollment: MFAEnrollment = {
       userId,
@@ -220,11 +239,32 @@ export class BankAuthService {
       recoveryCodes,
     };
 
-    this.mfaEnrollments.set(userId, enrollment);
+    this.pendingMfaEnrollments.set(userId, { ...enrollment, expiresAt: Date.now() + 10 * 60 * 1000 });
 
-    const otpAuthUrl = `otpauth://totp/Abundance:${encodeURIComponent(userId)}?secret=${secret}&issuer=AbundanceBank`;
+    const label = encodeURIComponent(`AbundanceBank:${userId}`);
+    const otpAuthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=AbundanceBank&algorithm=SHA1&digits=6&period=30`;
 
     return { secret, otpAuthUrl, recoveryCodes };
+  }
+
+  confirmMFAEnrollment(userId: string, code: string): boolean {
+    const pending = this.pendingMfaEnrollments.get(userId);
+    if (!pending || Date.now() >= pending.expiresAt) {
+      this.pendingMfaEnrollments.delete(userId);
+      return false;
+    }
+    const normalizedCode = typeof code === 'string' ? code.replace(/\s/g, '') : '';
+    if (!/^\d{6}$/.test(normalizedCode)) return false;
+    const step = Math.floor(Date.now() / 30000);
+    const matchedStep = [step, step - 1, step + 1].find((candidate) =>
+      this.constantTimeEquals(normalizedCode, this.generateTOTP(pending.secret, candidate))
+    );
+    if (matchedStep === undefined) return false;
+    const { expiresAt, ...enrollment } = pending;
+    enrollment.lastAcceptedTimeStep = matchedStep;
+    this.pendingMfaEnrollments.delete(userId);
+    this.mfaEnrollments.set(userId, enrollment);
+    return true;
   }
 
   /**
@@ -234,7 +274,7 @@ export class BankAuthService {
    */
   verifyMFA(userId: string, code: string): boolean {
     const enrollment = this.mfaEnrollments.get(userId);
-    if (!enrollment) return false;
+    if (!enrollment || typeof code !== 'string') return false;
 
     // Normalize code: remove spaces
     const normalizedCode = code.replace(/\s/g, '');
@@ -248,11 +288,12 @@ export class BankAuthService {
 
     // Check TOTP code (6-digit, 30-second windows)
     if (/^\d{6}$/.test(normalizedCode)) {
-      const window = Math.floor(Date.now() / 30000);
+      const timeStep = Math.floor(Date.now() / 30000);
       // Check current and previous window (clock skew tolerance)
-      for (const w of [window, window - 1, window + 1]) {
+      for (const w of [timeStep, timeStep - 1, timeStep + 1]) {
         const expected = this.generateTOTP(enrollment.secret, w);
-        if (this.constantTimeEquals(normalizedCode, expected)) {
+        if (w > (enrollment.lastAcceptedTimeStep ?? -1) && this.constantTimeEquals(normalizedCode, expected)) {
+          enrollment.lastAcceptedTimeStep = w;
           return true;
         }
       }
@@ -268,16 +309,34 @@ export class BankAuthService {
     return this.mfaEnrollments.has(userId);
   }
 
+  verifyPasswordForMFAEnrollment(emailInput: string, password: string): boolean {
+    const email = emailInput.trim().toLowerCase();
+    if (this.isAccountLocked(email)) return false;
+    const envPassword = this.getEnvAdminPassword();
+    if (envPassword) {
+      const valid = this.constantTimeEquals(email, this.getEnvAdminEmail()) && this.constantTimeEquals(password, envPassword);
+      if (!valid) this.recordFailedLogin(email);
+      else this.clearFailedLogins(email);
+      return valid;
+    }
+    if (!this.claimedAdmin) return false;
+    const valid = this.constantTimeEquals(email, this.claimedAdmin.email) &&
+      this.constantTimeEquals(this.hashPassword(password || '', this.claimedAdmin.saltHex), this.claimedAdmin.hashHex);
+    if (!valid) this.recordFailedLogin(email);
+    else this.clearFailedLogins(email);
+    return valid;
+  }
+
   /**
    * Generate a TOTP code for a given secret and time window.
    * Simplified implementation using HMAC-SHA256.
    */
   private generateTOTP(secret: string, timeWindow: number): string {
-    const key = Buffer.from(secret, 'base64');
+    const key = this.decodeBase32(secret);
     const counter = Buffer.alloc(8);
-    counter.writeBigInt64BE(BigInt(timeWindow));
+    counter.writeBigUInt64BE(BigInt(timeWindow));
 
-    const hmac = createHmac('sha256', key).update(counter).digest();
+    const hmac = createHmac('sha1', key).update(counter).digest();
     const offset = hmac[hmac.length - 1] & 0x0f;
     const binary =
       ((hmac[offset] & 0x7f) << 24) |
@@ -287,6 +346,41 @@ export class BankAuthService {
 
     const code = (binary % 1000000).toString().padStart(6, '0');
     return code;
+  }
+
+  private encodeBase32(bytes: Buffer): string {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0;
+    let value = 0;
+    let output = '';
+    for (const byte of bytes) {
+      value = (value << 8) | byte;
+      bits += 8;
+      while (bits >= 5) {
+        output += alphabet[(value >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
+    }
+    if (bits > 0) output += alphabet[(value << (5 - bits)) & 31];
+    return output;
+  }
+
+  private decodeBase32(secret: string): Buffer {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0;
+    let value = 0;
+    const output: number[] = [];
+    for (const character of secret.toUpperCase().replace(/=+$/, '')) {
+      const digit = alphabet.indexOf(character);
+      if (digit < 0) throw new Error('Invalid Base32 TOTP secret.');
+      value = (value << 5) | digit;
+      bits += 5;
+      if (bits >= 8) {
+        output.push((value >>> (bits - 8)) & 255);
+        bits -= 8;
+      }
+    }
+    return Buffer.from(output);
   }
 
   // ========================================================================
@@ -323,12 +417,14 @@ export class BankAuthService {
     const entry = this.failedLoginAttempts.get(email);
     if (!entry) return { locked: false };
     const now = Date.now();
-    if (now >= entry.lockedUntil) {
-      // Lockout expired, reset
+    if (entry.lockedUntil > 0 && now >= entry.lockedUntil) {
+      // Lockout expired; clear the expired lock and its accumulated attempts.
       this.failedLoginAttempts.delete(email);
       return { locked: false };
     }
-    return { locked: true, lockedUntil: entry.lockedUntil };
+    return entry.lockedUntil > now
+      ? { locked: true, lockedUntil: entry.lockedUntil }
+      : { locked: false };
   }
 
   /** Clear failed login attempts on successful login. */
@@ -378,10 +474,10 @@ export class BankAuthService {
     token: string;
     session: AuthSession;
     mfaRequired?: boolean;
-    mfaUserId?: string;
+    mfaChallengeId?: string;
   } {
     const email = input.email.trim().toLowerCase();
-    const password = input.password || '';
+    const password = typeof input.password === 'string' ? input.password : '';
 
     // Check account lockout before validating credentials
     const lockout = this.isAccountLocked(email);
@@ -407,9 +503,6 @@ export class BankAuthService {
       this.clearFailedLogins(email);
 
       const userId = `operator:${expectedEmail}`;
-      // Session fixation: invalidate prior sessions
-      this.invalidatePriorSessions(userId);
-
       // Check MFA enrollment
       if (this.isMFAEnrolled(userId)) {
         return {
@@ -426,10 +519,12 @@ export class BankAuthService {
             entityId: input.entityId,
           },
           mfaRequired: true,
-          mfaUserId: userId,
+          mfaChallengeId: this.createPendingMFAChallenge(userId, input.entityId),
         };
       }
 
+      // Invalidate existing sessions only after all required factors are complete.
+      this.invalidatePriorSessions(userId);
       const result = this.issueToken({
         sub: userId,
         displayName: 'Sponsoring Member',
@@ -460,9 +555,6 @@ export class BankAuthService {
     this.clearFailedLogins(email);
 
     const userId = `operator:${this.claimedAdmin.email}`;
-    // Session fixation: invalidate prior sessions
-    this.invalidatePriorSessions(userId);
-
     // Check MFA enrollment
     if (this.isMFAEnrolled(userId)) {
       return {
@@ -479,10 +571,12 @@ export class BankAuthService {
           entityId: input.entityId,
         },
         mfaRequired: true,
-        mfaUserId: userId,
+        mfaChallengeId: this.createPendingMFAChallenge(userId, input.entityId),
       };
     }
 
+    // Invalidate existing sessions only after all required factors are complete.
+    this.invalidatePriorSessions(userId);
     const result = this.issueToken({
       sub: userId,
       displayName: this.claimedAdmin.displayName,
@@ -495,20 +589,49 @@ export class BankAuthService {
     return result;
   }
 
-  /** Complete MFA-verified login. Call after loginWithPassword returns mfaRequired=true. */
+  private createPendingMFAChallenge(userId: string, entityId?: string): string {
+    const now = Date.now();
+    for (const [id, pending] of this.pendingMfaChallenges) {
+      if (now >= pending.expiresAt) this.pendingMfaChallenges.delete(id);
+    }
+    if (this.pendingMfaChallenges.size >= 10_000) {
+      throw new Error('MFA login service is busy. Please try again shortly.');
+    }
+    for (const [id, pending] of this.pendingMfaChallenges) {
+      if (pending.userId === userId) this.pendingMfaChallenges.delete(id);
+    }
+    const id = randomBytes(24).toString('base64url');
+    this.pendingMfaChallenges.set(id, {
+      userId,
+      entityId,
+      expiresAt: now + 5 * 60 * 1000,
+      attempts: 0,
+    });
+    return id;
+  }
+
+  /** Complete a one-time MFA challenge created by a successful password login. */
   completeMFALogin(input: {
-    userId: string;
+    challengeId: string;
     mfaCode: string;
-    entityId?: string;
   }): { token: string; session: AuthSession } {
-    const enrollment = this.mfaEnrollments.get(input.userId);
+    const pending = this.pendingMfaChallenges.get(input.challengeId);
+    if (!pending || Date.now() >= pending.expiresAt) {
+      this.pendingMfaChallenges.delete(input.challengeId);
+      throw new Error('MFA login challenge is invalid or expired.');
+    }
+    const enrollment = this.mfaEnrollments.get(pending.userId);
     if (!enrollment) {
+      this.pendingMfaChallenges.delete(input.challengeId);
       throw new Error('MFA not enrolled for this user.');
     }
 
-    if (!this.verifyMFA(input.userId, input.mfaCode)) {
+    if (!this.verifyMFA(pending.userId, input.mfaCode)) {
+      pending.attempts += 1;
+      if (pending.attempts >= 5) this.pendingMfaChallenges.delete(input.challengeId);
       throw new Error('Invalid MFA code.');
     }
+    this.pendingMfaChallenges.delete(input.challengeId);
 
     // Determine user info from enrollment
     const isEnvAdmin = this.getEnvAdminPassword().length > 0;
@@ -520,14 +643,15 @@ export class BankAuthService {
     }
 
     const result = this.issueToken({
-      sub: input.userId,
+      sub: pending.userId,
       displayName: displayName ?? 'Sponsoring Member',
       email: email!,
       role: 'sponsoring_admin',
       method: 'password',
-      entityId: input.entityId,
+      entityId: pending.entityId,
     });
-    this.registerSession(input.userId, result.session.jti);
+    this.invalidatePriorSessions(pending.userId);
+    this.registerSession(pending.userId, result.session.jti);
     return result;
   }
 
@@ -641,7 +765,8 @@ export class BankAuthService {
 
     try {
       const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AuthSession;
-      if (!decoded.jti || !decoded.expiresAt || decoded.expiresAt < Date.now()) {
+      if (!decoded.jti || !decoded.sub || !decoded.role || !decoded.method ||
+          !Number.isFinite(decoded.expiresAt) || decoded.expiresAt <= Date.now()) {
         return null;
       }
       if (this.revokedJtis.has(decoded.jti)) {
@@ -705,6 +830,7 @@ export class BankAuthService {
 
   /** Verify and decode a JWT */
   private verifyJWT<T extends JWTPayload>(token: string): T | null {
+    if (typeof token !== 'string' || token.length > 16_384) return null;
     const parts = token.split('.');
     if (parts.length !== 3) return null;
 
@@ -714,8 +840,11 @@ export class BankAuthService {
     if (!this.constantTimeEquals(sig, expectedSig)) return null;
 
     try {
+      const header = JSON.parse(this.base64UrlDecode(encodedHeader)) as Record<string, unknown>;
+      if (header.alg !== 'HS256' || header.typ !== 'JWT') return null;
       const payload = JSON.parse(this.base64UrlDecode(encodedPayload)) as T;
-      if (!payload.jti || !payload.exp || payload.exp * 1000 < Date.now()) return null;
+      if (!payload.jti || !payload.sub || !payload.role || !payload.method ||
+          !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) return null;
       if (payload.iss !== this.JWT_ISSUER || payload.aud !== this.JWT_AUDIENCE) return null;
       return payload;
     } catch {
@@ -734,6 +863,7 @@ export class BankAuthService {
     method: AuthMethod;
     walletAddress?: `0x${string}`;
   }): { token: string; jti: string; expiresAt: number } {
+    this.assertValidRoleAndMethod(claims.role, claims.method);
     const jti = randomBytes(16).toString('hex');
     const now = Math.floor(Date.now() / 1000);
     const exp = now + Math.floor(this.ACCESS_TOKEN_TTL_MS / 1000);
@@ -772,6 +902,7 @@ export class BankAuthService {
     walletAddress?: `0x${string}`;
     familyId?: string;
   }): { token: string; refreshToken: string; jti: string; familyId: string; expiresAt: number } {
+    this.assertValidRoleAndMethod(claims.role, claims.method);
     const jti = randomBytes(16).toString('hex');
     const familyId = claims.familyId ?? randomBytes(16).toString('hex');
     const now = Math.floor(Date.now() / 1000);
@@ -816,6 +947,15 @@ export class BankAuthService {
     }
 
     return { token, refreshToken: token, jti, familyId, expiresAt: exp * 1000 };
+  }
+
+  private assertValidRoleAndMethod(role: OperatorRole, method: AuthMethod): void {
+    if (!['sponsoring_admin', 'wallet_operator', 'sandbox_operator'].includes(role)) {
+      throw new Error('Invalid authentication role.');
+    }
+    if (!['password', 'siwe_wallet', 'sandbox'].includes(method)) {
+      throw new Error('Invalid authentication method.');
+    }
   }
 
   /**

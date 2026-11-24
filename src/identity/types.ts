@@ -25,6 +25,8 @@ export interface EnterpriseAuthSession {
   jti: string;
   sub: string; // userId
   email?: string;
+  /** When present, this session is restricted to a single entity. */
+  entityId?: string;
   displayName: string;
   role: EnterpriseRole;
   method: IdentityMethod;
@@ -59,8 +61,6 @@ export type Permission =
 export const ROLE_PERMISSIONS: Record<EnterpriseRole, Permission[]> = {
   viewer: [
     'treasury:read',
-    'x402:execute', // read-only execution view
-    'escrow:create', // view
     'payroll:view',
     'audit:read',
   ],

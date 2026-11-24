@@ -241,6 +241,16 @@ export class ComplianceService {
 
     let entry = this.rateLimitEntries.get(input.identifier);
 
+    // Temporary blocks must survive a request-window rollover.
+    if (entry && now < entry.blockedUntil) {
+      return {
+        allowed: false,
+        remaining: 0,
+        resetAt: entry.blockedUntil,
+        retryAfterMs: entry.blockedUntil - now,
+      };
+    }
+
     // Reset window if expired
     if (!entry || now >= entry.windowStart + config.windowMs) {
       entry = {
@@ -250,16 +260,6 @@ export class ComplianceService {
         blockedUntil: 0,
       };
       this.rateLimitEntries.set(input.identifier, entry);
-    }
-
-    // Check if currently blocked
-    if (now < entry.blockedUntil) {
-      return {
-        allowed: false,
-        remaining: 0,
-        resetAt: entry.blockedUntil,
-        retryAfterMs: entry.blockedUntil - now,
-      };
     }
 
     // Increment counter

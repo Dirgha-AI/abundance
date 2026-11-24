@@ -17,6 +17,7 @@
 
 import { LitMPCClient, MPCOperationType } from '../mpc/lit-client.js';
 import { createHash } from 'crypto';
+import { isAddress, verifyMessage, type Hex } from 'viem';
 
 export type MultisigSigner = {
   id: string;
@@ -47,9 +48,44 @@ export type MultisigProposal = {
   proposedAt: number;
   expiresAt: number;
   signatures: Map<string, { signerId: string; signature: string; signedAt: number }>;
+  /** Canonical EIP-191 message every signer must sign. */
+  signingMessage: string;
+  /** Underlying MPC operation collecting threshold signature shares. */
+  mpcOperationId: string;
   status: 'pending' | 'approved' | 'rejected' | 'executed' | 'expired';
   executionResult?: { success: boolean; txHash?: string; reason?: string };
 };
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Canonical message bound to the proposal's immutable fields. */
+export function proposalSigningMessage(input: {
+  id: string;
+  entityId: string;
+  action: MultisigProposal['action'];
+  payload: Record<string, unknown>;
+  expiresAt: number;
+}): string {
+  return [
+    'Abundance Bank 2-of-3 Custody Approval',
+    `Proposal: ${input.id}`,
+    `Entity: ${input.entityId}`,
+    `Action: ${input.action}`,
+    `Payload: ${canonicalJson(input.payload)}`,
+    `Expires At: ${new Date(input.expiresAt).toISOString()}`,
+  ].join('\n');
+}
 
 /**
  * TwoOfThreeCustody manages 2-of-3 multisig policies for high-value
@@ -88,6 +124,25 @@ export class TwoOfThreeCustody {
     const hasBackup = roles.includes('backup_guardian');
     if (!hasSponsor || !hasThirdParty || !hasBackup) {
       throw new Error('Signers must include: sponsoring_member, trusted_third_party, backup_guardian');
+    }
+
+    const signerIds = new Set<string>();
+    const walletAddresses = new Set<string>();
+    for (const signer of input.signers) {
+      if (!signer.id?.trim()) {
+        throw new Error('Every signer must have an id');
+      }
+      if (!isAddress(signer.walletAddress)) {
+        throw new Error(`Invalid signer wallet address: ${signer.walletAddress}`);
+      }
+      if (signerIds.has(signer.id)) {
+        throw new Error(`Duplicate signer id: ${signer.id}`);
+      }
+      if (walletAddresses.has(signer.walletAddress.toLowerCase())) {
+        throw new Error(`Duplicate signer wallet address: ${signer.walletAddress}`);
+      }
+      signerIds.add(signer.id);
+      walletAddresses.add(signer.walletAddress.toLowerCase());
     }
 
     const id = `policy-${this.entityIdHash(input.entityId)}-${Date.now()}`;
@@ -165,6 +220,7 @@ export class TwoOfThreeCustody {
       ttlMs: input.ttlMs,
     });
 
+    const expiresAt = now + (input.ttlMs ?? 1000 * 60 * 60 * 24);
     const proposal: MultisigProposal = {
       id,
       policyId: policy.id,
@@ -173,7 +229,15 @@ export class TwoOfThreeCustody {
       payload: input.payload,
       proposedBy: input.proposedBy,
       proposedAt: now,
-      expiresAt: now + (input.ttlMs ?? 1000 * 60 * 60 * 24),
+      expiresAt,
+      signingMessage: proposalSigningMessage({
+        id,
+        entityId: input.entityId,
+        action: input.action,
+        payload: input.payload,
+        expiresAt,
+      }),
+      mpcOperationId: mpcOp.id,
       signatures: new Map(),
       status: 'pending',
     };
@@ -221,6 +285,24 @@ export class TwoOfThreeCustody {
       throw new Error('Signer wallet address mismatch');
     }
 
+    if (typeof input.signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(input.signature)) {
+      throw new Error('A valid 65-byte ECDSA signature is required');
+    }
+
+    let signatureValid = false;
+    try {
+      signatureValid = await verifyMessage({
+        address: signer.walletAddress,
+        message: proposal.signingMessage,
+        signature: input.signature as Hex,
+      });
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      throw new Error('Invalid signer signature');
+    }
+
     // Prevent double-signing
     if (proposal.signatures.has(input.signerId)) {
       throw new Error(`Signer ${input.signerId} has already signed this proposal`);
@@ -236,7 +318,7 @@ export class TwoOfThreeCustody {
     // Also submit to MPC client for Lit network threshold tracking
     try {
       await this.mpcClient.submitSignatureShare({
-        operationId: `mpc-${this.entityIdHash(proposal.entityId)}-${Date.now()}`,
+        operationId: proposal.mpcOperationId,
         signerId: input.signerId,
         signatureShare: input.signature,
       });

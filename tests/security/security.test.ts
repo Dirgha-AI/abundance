@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { generatePrivateKey, privateKeyToAccount, signMessage, type Hex } from 'viem/accounts';
 
 // ============================================================================
 // TEST 1: BankAuthService — Authentication & Session Security
@@ -713,29 +714,50 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
     LitMPCClient = mpcMod.LitMPCClient;
   });
 
+  // Deterministic test accounts whose private keys let us produce real ECDSA
+  // signatures for custody proposal signing (now cryptographically verified).
+  const sponsorPrivateKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80' as Hex;
+  const thirdPartyPrivateKey = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as Hex;
+  const backupPrivateKey = '0x5de4111afa1a4b94908f83103eb1f1706767c6168e20a0d4e9a8e7d7e2b8a2f2' as Hex;
+  const nonSignerPrivateKey = generatePrivateKey();
+
+  const sponsorAccount = privateKeyToAccount(sponsorPrivateKey);
+  const thirdPartyAccount = privateKeyToAccount(thirdPartyPrivateKey);
+  const backupAccount = privateKeyToAccount(backupPrivateKey);
+  const nonSignerAccount = privateKeyToAccount(nonSignerPrivateKey);
+
   const makeSigners = () => [
     {
       id: 's1',
       name: 'Sponsor',
       role: 'sponsoring_member' as const,
-      walletAddress: '0x1111111111111111111111111111111111111111',
+      walletAddress: sponsorAccount.address,
       publicKey: '',
     },
     {
       id: 's2',
       name: 'Third Party',
       role: 'trusted_third_party' as const,
-      walletAddress: '0x2222222222222222222222222222222222222222',
+      walletAddress: thirdPartyAccount.address,
       publicKey: '',
     },
     {
       id: 's3',
       name: 'Backup',
       role: 'backup_guardian' as const,
-      walletAddress: '0x3333333333333333333333333333333333333333',
+      walletAddress: backupAccount.address,
       publicKey: '',
     },
   ];
+
+  /** Sign a proposal's canonical message as a given signer private key. */
+  async function signAs(privateKey: Hex, proposal: any): Promise<string> {
+    const sig = await signMessage({
+      message: proposal.signingMessage,
+      privateKey,
+    });
+    return sig as string;
+  }
 
   describe('policy creation', () => {
     it('requires exactly 3 signers', () => {
@@ -819,7 +841,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         entityId: 'ent-1',
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
-        proposedBy: '0x1111111111111111111111111111111111111111',
+        proposedBy: sponsorAccount.address,
       });
       expect(proposal.status).toBe('pending');
       expect(proposal.signatures.size).toBe(0);
@@ -827,9 +849,8 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
       const r1 = await custody.signProposal({
         proposalId: proposal.id,
         signerId: 's1',
-        signerWalletAddress:
-          '0x1111111111111111111111111111111111111111',
-        signature: '0xaaa',
+        signerWalletAddress: sponsorAccount.address,
+        signature: await signAs(sponsorPrivateKey, proposal),
       });
       expect(r1.thresholdReached).toBe(false);
       expect(r1.signatureCount).toBe(1);
@@ -840,9 +861,8 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
       const r2 = await custody.signProposal({
         proposalId: proposal.id,
         signerId: 's2',
-        signerWalletAddress:
-          '0x2222222222222222222222222222222222222222',
-        signature: '0xbbb',
+        signerWalletAddress: thirdPartyAccount.address,
+        signature: await signAs(thirdPartyPrivateKey, proposal),
       });
       expect(r2.thresholdReached).toBe(true);
       expect(r2.signatureCount).toBe(2);
@@ -862,24 +882,22 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         entityId: 'ent-1',
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
-        proposedBy: '0x1111111111111111111111111111111111111111',
+        proposedBy: sponsorAccount.address,
       });
 
       await custody.signProposal({
         proposalId: proposal.id,
         signerId: 's1',
-        signerWalletAddress:
-          '0x1111111111111111111111111111111111111111',
-        signature: '0xaaa',
+        signerWalletAddress: sponsorAccount.address,
+        signature: await signAs(sponsorPrivateKey, proposal),
       });
 
       await expect(
         custody.signProposal({
           proposalId: proposal.id,
           signerId: 's1',
-          signerWalletAddress:
-            '0x1111111111111111111111111111111111111111',
-          signature: '0xaaa2',
+          signerWalletAddress: sponsorAccount.address,
+          signature: await signAs(sponsorPrivateKey, proposal),
         })
       ).rejects.toThrow(/already signed/);
     });
@@ -895,16 +913,15 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         entityId: 'ent-1',
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
-        proposedBy: '0x1111111111111111111111111111111111111111',
+        proposedBy: sponsorAccount.address,
       });
 
       await expect(
         custody.signProposal({
           proposalId: proposal.id,
           signerId: 's4',
-          signerWalletAddress:
-            '0x9999999999999999999999999999999999999999',
-          signature: '0xccc',
+          signerWalletAddress: nonSignerAccount.address,
+          signature: await signAs(nonSignerPrivateKey, proposal),
         })
       ).rejects.toThrow(/not part of this policy/);
     });
@@ -920,7 +937,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         entityId: 'ent-1',
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
-        proposedBy: '0x1111111111111111111111111111111111111111',
+        proposedBy: sponsorAccount.address,
       });
 
       const result = custody.rejectProposal(proposal.id, 's2');
@@ -941,7 +958,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         entityId: 'ent-1',
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
-        proposedBy: '0x1111111111111111111111111111111111111111',
+        proposedBy: sponsorAccount.address,
       });
 
       custody.rejectProposal(proposal.id, 's2');
@@ -997,22 +1014,48 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       expect(blocked.retryAfterMs).toBeGreaterThan(0);
     });
 
-    it('resets rate limit after window expires', async () => {
+    it('keeps the temporary block until its block duration expires', () => {
+      vi.useFakeTimers();
+      try {
+        const compliance = new ComplianceService({} as any);
+        const config = { windowMs: 50, maxRequests: 1, blockDurationMs: 100 };
+        expect(
+          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+            .allowed
+        ).toBe(true);
+        expect(
+          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+            .allowed
+        ).toBe(false);
+
+        // The request window expiring must not clear the longer temporary block.
+        vi.advanceTimersByTime(60);
+        expect(
+          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+            .allowed
+        ).toBe(false);
+
+        vi.advanceTimersByTime(60);
+        expect(
+          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+            .allowed
+        ).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps a block active after the rate window rolls over', () => {
+      vi.useFakeTimers();
       const compliance = new ComplianceService({} as any);
-      const config = { windowMs: 50, maxRequests: 1, blockDurationMs: 900000 };
-      expect(
-        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
-          .allowed
-      ).toBe(true);
-      expect(
-        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
-          .allowed
-      ).toBe(false);
-      await new Promise((r) => setTimeout(r, 60));
-      expect(
-        compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
-          .allowed
-      ).toBe(true);
+      const config = { windowMs: 1000, maxRequests: 1, blockDurationMs: 5000 };
+      expect(compliance.checkRateLimit({ identifier: 'ip:block-rollover', config }).allowed).toBe(true);
+      expect(compliance.checkRateLimit({ identifier: 'ip:block-rollover', config }).allowed).toBe(false);
+      vi.advanceTimersByTime(1100);
+      const stillBlocked = compliance.checkRateLimit({ identifier: 'ip:block-rollover', config });
+      expect(stillBlocked.allowed).toBe(false);
+      expect(stillBlocked.retryAfterMs).toBeGreaterThan(0);
+      vi.useRealTimers();
     });
   });
 

@@ -1,24 +1,35 @@
+# Private fundraising working files — never commit or push
+fundraising/
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-web/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
 # Foundry
-lib/
 out/
 cache/
-
-# Environment
-.env
-
-# Node
-node_modules/
+lib/
 
 # Coverage
 coverage/
 
-# Foundry lock file (optional - commit if you want pinned deps)
-# foundry.lock
-
-# OS
-.DS_Store
-Thumbs.db
-
-# IDE
-.vscode/
-.idea/
+# TypeScript
+*.tsbuildinfo

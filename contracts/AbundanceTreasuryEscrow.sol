@@ -47,6 +47,14 @@ contract AbundanceTreasuryEscrow {
         EscrowStatus status;
     }
 
+    struct KillSwitchApproval {
+        bool pending;
+        bool targetActive;
+        uint64 expiresAt;
+        bool sponsorApproved;
+        bool managerApproved;
+    }
+
     IERC20 public immutable tusd8;
     address public immutable protocolFeeRecipient;
     address public immutable treasuryFeeRecipient;
@@ -61,6 +69,7 @@ contract AbundanceTreasuryEscrow {
     mapping(bytes32 => EntityPolicy) public entities;
     mapping(bytes32 => EscrowJob) public escrows;
     mapping(bytes32 => mapping(address => bool)) public allowlistedPayees;
+    mapping(bytes32 => KillSwitchApproval) public killSwitchApprovals;
 
     event EntityIncorporated(
         bytes32 indexed entityId,
@@ -70,6 +79,7 @@ contract AbundanceTreasuryEscrow {
         uint256 dailyCap
     );
     event KillSwitchUpdated(bytes32 indexed entityId, bool active);
+    event KillSwitchApprovalRecorded(bytes32 indexed entityId, address indexed approver, bool active, uint64 expiresAt);
     event EscrowLocked(
         bytes32 indexed jobId,
         bytes32 indexed entityId,
@@ -111,18 +121,6 @@ contract AbundanceTreasuryEscrow {
         _;
     }
 
-    /**
-     * @notice Requires BOTH sponsoringMember AND managerAgent to sign.
-     * Used for critical operations: kill switch, wind-down beneficiary changes.
-     */
-    modifier onlySponsorAndManager(bytes32 entityId) {
-        EntityPolicy storage policy = entities[entityId];
-        require(policy.exists, "ENTITY_NOT_FOUND");
-        require(msg.sender == policy.sponsoringMember, "NOT_SPONSOR");
-        require(msg.sender == policy.managerAgent, "NOT_MANAGER");
-        _;
-    }
-
     constructor(
         address _tusd8,
         address _protocolFeeRecipient,
@@ -145,6 +143,7 @@ contract AbundanceTreasuryEscrow {
     ) external nonReentrant {
         require(!entities[entityId].exists, "ENTITY_EXISTS");
         require(managerAgent != address(0) && windDownBeneficiary != address(0), "ZERO_ADDRESS");
+        require(managerAgent != msg.sender, "DISTINCT_APPROVERS_REQUIRED");
 
         entities[entityId] = EntityPolicy({
             sponsoringMember: msg.sender,
@@ -161,9 +160,34 @@ contract AbundanceTreasuryEscrow {
         emit EntityIncorporated(entityId, msg.sender, managerAgent, perTxCap, dailyCap);
     }
 
-    function setKillSwitch(bytes32 entityId, bool active) external nonReentrant onlySponsorAndManager(entityId) {
-        entities[entityId].killSwitchActive = active;
-        emit KillSwitchUpdated(entityId, active);
+    function setKillSwitch(bytes32 entityId, bool active) external nonReentrant onlySponsorOrManager(entityId) {
+        EntityPolicy storage policy = entities[entityId];
+        KillSwitchApproval storage approval = killSwitchApprovals[entityId];
+
+        if (approval.pending && block.timestamp > approval.expiresAt) {
+            delete killSwitchApprovals[entityId];
+        }
+
+        if (!approval.pending) {
+            approval.pending = true;
+            approval.targetActive = active;
+            approval.expiresAt = uint64(block.timestamp + 1 days);
+        } else {
+            require(approval.targetActive == active, "PENDING_ACTION_MISMATCH");
+        }
+
+        if (msg.sender == policy.sponsoringMember) {
+            approval.sponsorApproved = true;
+        } else {
+            approval.managerApproved = true;
+        }
+
+        emit KillSwitchApprovalRecorded(entityId, msg.sender, active, approval.expiresAt);
+        if (approval.sponsorApproved && approval.managerApproved) {
+            policy.killSwitchActive = active;
+            delete killSwitchApprovals[entityId];
+            emit KillSwitchUpdated(entityId, active);
+        }
     }
 
     function setPayeeAllowlist(bytes32 entityId, address payee, bool allowed)
@@ -171,6 +195,7 @@ contract AbundanceTreasuryEscrow {
         nonReentrant
         onlySponsorOrManager(entityId)
     {
+        require(payee != address(0), "ZERO_PAYEE");
         allowlistedPayees[entityId][payee] = allowed;
     }
 
@@ -196,6 +221,7 @@ contract AbundanceTreasuryEscrow {
         uint256 amount
     ) external nonReentrant onlySponsorOrManager(entityId) {
         require(payee != address(0), "ZERO_PAYEE");
+        require(allowlistedPayees[entityId][payee], "PAYEE_NOT_ALLOWLISTED");
         _enforcePolicyAndTrackSpend(entityId, amount);
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402Settled(entityId, paymentId, payee, amount);
@@ -210,6 +236,7 @@ contract AbundanceTreasuryEscrow {
     ) external nonReentrant onlySponsorOrManager(entityId) {
         require(escrows[jobId].status == EscrowStatus.NONE, "JOB_EXISTS");
         require(worker != address(0), "ZERO_WORKER");
+        require(allowlistedPayees[entityId][worker], "PAYEE_NOT_ALLOWLISTED");
         require(deadline > block.timestamp, "INVALID_DEADLINE");
 
         _enforcePolicyAndTrackSpend(entityId, amount);

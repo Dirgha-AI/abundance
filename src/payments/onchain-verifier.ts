@@ -36,6 +36,28 @@ export interface OnchainVerificationResult {
   reason?: string;
 }
 
+/** Supported settlement tokens. */
+export interface SettlementToken {
+  symbol: string;
+  contract: Hex;
+  decimals: number;
+}
+
+/** Built-in token registry (tUSD8 on QDay Aevum + USDC). */
+export const SETTLEMENT_TOKENS: Record<string, SettlementToken> = {
+  tUSD8: {
+    symbol: 'tUSD8',
+    contract: AEVUM_NETWORK.tusd8Contract as Hex,
+    decimals: 6,
+  },
+  USDC: {
+    symbol: 'USDC',
+    contract: (process.env.USDC_CONTRACT_ADDRESS as Hex) ||
+      ('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex), // Base USDC
+    decimals: 6,
+  },
+};
+
 /**
  * Verifies tUSD8 stablecoin transfers on QDay Aevum (chain 44005).
  *
@@ -76,9 +98,12 @@ export class OnchainPaymentVerifier {
     expectedTo: Hex;
     expectedValueMicro: number;
     paymentId: string;
+    /** ERC-20 token contract to match against (defaults to tUSD8). */
+    tokenContract?: Hex;
   }): Promise<OnchainVerificationResult> {
     const { txHash, expectedFrom, expectedTo, expectedValueMicro, paymentId } =
       input;
+    const tokenContract = (input.tokenContract || this.tusd8Contract).toLowerCase();
 
     // --- Non-reuse check ---
     if (this.confirmedPaymentIds.has(paymentId)) {
@@ -121,7 +146,7 @@ export class OnchainPaymentVerifier {
     // --- ERC-20 Transfer event matching ---
     const transferLogs = receipt.logs.filter(
       (log) =>
-        log.address.toLowerCase() === this.tusd8Contract.toLowerCase() &&
+        log.address.toLowerCase() === tokenContract &&
         log.topics[0] === ERC20_TRANSFER_TOPIC
     );
 
@@ -145,7 +170,7 @@ export class OnchainPaymentVerifier {
       return {
         verified: false,
         reason:
-          'No matching tUSD8 Transfer event (from/to/value mismatch)',
+          'No matching ERC-20 Transfer event (from/to/value mismatch)',
         receipt,
       };
     }

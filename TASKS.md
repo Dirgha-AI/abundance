@@ -19,8 +19,13 @@
 - [x] P10: Compliance & ops — rate limiting, WAF, SOC 2 logging, KYB/KYC, sanctions screening (src/compliance/)
 - [x] Critical red analysis — CRITICAL_RED_ANALYSIS.md (fake claims vs reality, real vulnerabilities)
 - [x] Security checks & signals framework — SECURITY_CHECKS_SIGNALS.md (dev practices, runtime signals, verification checks, emergency signals)
-- [x] Professional security unit tests — tests/security/security.test.ts (56 tests: auth, ledger, on-chain verifier, session keys, custody, compliance)
+- [x] Professional security unit tests — tests/security/security.test.ts (82 tests: auth, ledger, on-chain verifier, session keys, custody, compliance)
+- [x] HTTP route integration tests — tests/routes/bank.integration.test.ts (12 tests: middleware → engine → contract)
+- [x] Enterprise roadmap — ENTERPRISE_ROADMAP.md (open-source integration plan for enterprise-grade inspection)
+- [x] Developer docs — docs/ tree (DocuStar-compatible: intro, architecture, guides, api, contracts, security)
+- [x] Grant integrations — x402 facilitator, MCP server, USDC path, IPFS WORM, CI, Certora spec (fundraising/BUILD_TASKS.md)
 - [ ] Iterate on SWOT gaps until SOTA
+- [ ] Execute ENTERPRISE_ROADMAP.md Phases 1–4 (deploy, observe, document, real MPC)
 
 ## Definition of "100% Competition-Proof / SOTA"
 - Zero-custody: no raw private keys on web server; MPC threshold signing
@@ -45,15 +50,15 @@
 | MPC Custody | 2-of-3 multisig, Lit Protocol client, kill switch custody enforcement — 7/7 bank tests pass |
 | Compliance & Ops | SOC 2 logging, rate limiting, WAF, KYB/KYC, sanctions screening, API keys — 7/7 bank tests pass |
 
-## Critical Gaps Remaining (from CRITICAL_RED_ANALYSIS.md)
-- No CSRF protection on state-changing endpoints
-- No CORS configuration
-- No JWT refresh token rotation
-- No MFA enforcement for high-value ops
-- PostgreSQL ledger not tested against real DB (no local DB)
-- Lit Protocol MPC in simulation mode only (no real network connection)
-- WalletConnect v1 installed (deprecated), v2 not on npm registry
-- Android native build not compiled/tested (no Android SDK)
-- Foundry fuzz tests not executed (Foundry not installed)
-- No penetration test, no SOC 2 certification
-- Certificate pinning uses placeholder SPKI pins
+## Critical Gaps Remaining (from CRITICAL_RED_ANALYSIS.md — status updated)
+- [x] CSRF protection on state-changing endpoints (fixed: double-submit cookie middleware)
+- [x] CORS configuration (fixed: strict origin allowlist, no wildcard with credentials)
+- [x] JWT refresh token rotation (fixed: family-based theft detection)
+- [x] MFA enforcement for high-value ops (fixed: TOTP enrollment + one-time challenge login)
+- [ ] PostgreSQL ledger tested against real DB (needs local/prod DB — see ENTERPRISE_ROADMAP.md Phase 1)
+- [ ] Lit Protocol MPC in simulation mode only (needs real MPC — see ENTERPRISE_ROADMAP.md Phase 4)
+- [ ] WalletConnect v1 installed (deprecated), v2 not on npm registry
+- [ ] Android native build not compiled/tested (no Android SDK)
+- [x] Foundry fuzz tests executed (9/9 pass, 1000-run fuzz on split conservation)
+- [ ] Penetration test, SOC 2 certification (see ENTERPRISE_ROADMAP.md Phase 2–3)
+- [ ] Certificate pinning uses placeholder SPKI pins

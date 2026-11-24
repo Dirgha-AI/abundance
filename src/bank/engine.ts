@@ -608,13 +608,33 @@ export class AbundanceBankEngine {
     authSession: EnterpriseAuthSession | null | undefined,
     permission: Permission
   ): EnterpriseAuthSession {
-    if (!authSession) return (null as unknown) as EnterpriseAuthSession;
+    if (!authSession) {
+      // Preserve the legacy in-process demo API, but never allow this bypass in
+      // the HTTP authorization path (which always supplies a session).
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error(`Authentication required: ${permission}`);
+      }
+      return (null as unknown) as EnterpriseAuthSession;
+    }
     if (!hasPermission(authSession, permission)) {
       throw new Error(
         `Insufficient permissions: ${permission} required for role ${authSession.role}`
       );
     }
     return authSession;
+  }
+
+  /**
+   * Reject a credential that is bound to a different entity than the resource.
+   * Entity-wide credentials (no entityId) retain cross-entity authority.
+   */
+  private enforceEntityScope(
+    authSession: EnterpriseAuthSession | null | undefined,
+    entityId: string
+  ): void {
+    if (authSession?.entityId && authSession.entityId !== entityId) {
+      throw new Error(`Session is not authorized for entity ${entityId}`);
+    }
   }
 
   /** Evaluate Delaware AIC Act treasury guardrails before allowing any outbound payment */
@@ -733,8 +753,9 @@ export class AbundanceBankEngine {
     const listing = this.listings.get(input.resourceId);
     if (!listing) throw new Error(`Resource ${input.resourceId} not found`);
 
-    // RBAC: x402 settlement requires execute or approve permission
+    // RBAC: x402 settlement requires execute or approve permission, scoped to this entity.
     this.requirePermission(input.authSession, 'x402:execute');
+    this.enforceEntityScope(input.authSession, entity.id);
 
     const challenge =
       (input.paymentId && this.pendingChallenges.get(input.paymentId)) ||
@@ -1056,7 +1077,9 @@ export class AbundanceBankEngine {
     category: MarketCategory;
     priceTusd8: number;
     unit: string;
-  }): MarketListing {
+  }, authSession?: EnterpriseAuthSession | null): MarketListing {
+    this.requirePermission(authSession, 'treasury:write');
+    this.enforceEntityScope(authSession, input.entityId);
     const agent = this.getAgent(input.agentId);
     const id = `mkt-${randomUUID().slice(0, 8)}`;
     const listing: MarketListing = {
@@ -1090,8 +1113,10 @@ export class AbundanceBankEngine {
     entityId: string;
     agentId: string;
     settlementMode?: SettlementMode;
-  }): LedgerTransaction {
+  }, authSession?: EnterpriseAuthSession | null): LedgerTransaction {
     const entity = this.getEntity(input.entityId);
+    this.requirePermission(authSession, 'x402:execute');
+    this.enforceEntityScope(authSession, entity.id);
     const agent = this.getAgent(input.agentId);
     const listing = this.listings.get(input.listingId);
     if (!listing) throw new Error(`Listing ${input.listingId} not found`);
@@ -1168,8 +1193,9 @@ export class AbundanceBankEngine {
     const amountMicro = toMicroTusd8(input.amountTusd8);
     const mode: SettlementMode = input.settlementMode ?? 'sandbox';
 
-    // RBAC: escrow creation requires escrow:create permission
+    // RBAC: escrow creation requires escrow:create permission, scoped to this entity.
     this.requirePermission(input.authSession, 'escrow:create');
+    this.enforceEntityScope(input.authSession, entity.id);
 
     const policy = this.evaluateOutboundPolicy(entity, amountMicro, input.workerAddress, 95);
     if (!policy.allowed) {
@@ -1361,11 +1387,20 @@ export class AbundanceBankEngine {
   advanceEscrow(
     escrowId: string,
     action: 'execute' | 'verify' | 'settle' | 'dispute' | 'refund',
-    onChainTxHash?: string
+    onChainTxHash?: string,
+    authSession?: EnterpriseAuthSession | null
   ): EscrowJob {
     const escrow = this.escrows.get(escrowId);
     if (!escrow) throw new Error(`Escrow ${escrowId} not found`);
     const entity = this.getEntity(escrow.entityId);
+
+    const permission: Permission = action === 'dispute'
+      ? 'escrow:dispute'
+      : action === 'refund'
+        ? 'escrow:refund'
+        : 'escrow:settle';
+    this.requirePermission(authSession, permission);
+    this.enforceEntityScope(authSession, entity.id);
 
     if (action === 'execute') {
       if (escrow.status !== 'locked') throw new Error(`Cannot execute escrow in state ${escrow.status}`);
@@ -1490,8 +1525,10 @@ export class AbundanceBankEngine {
     category: 'payroll' | 'vendor_sub';
     amountTusd8: number;
     cadence: 'daily' | 'weekly' | 'monthly';
-  }): RecurringSchedule {
+  }, authSession?: EnterpriseAuthSession | null): RecurringSchedule {
     this.getEntity(input.entityId);
+    this.requirePermission(authSession, 'payroll:run');
+    this.enforceEntityScope(authSession, input.entityId);
     const schedule: RecurringSchedule = {
       id: `sch-${randomUUID().slice(0, 8)}`,
       entityId: input.entityId,
@@ -1517,9 +1554,15 @@ export class AbundanceBankEngine {
     return schedule;
   }
 
-  toggleSchedule(scheduleId: string, active: boolean): RecurringSchedule {
+  toggleSchedule(
+    scheduleId: string,
+    active: boolean,
+    authSession?: EnterpriseAuthSession | null
+  ): RecurringSchedule {
     const schedule = this.schedules.get(scheduleId);
     if (!schedule) throw new Error(`Schedule ${scheduleId} not found`);
+    this.requirePermission(authSession, 'payroll:run');
+    this.enforceEntityScope(authSession, schedule.entityId);
     schedule.active = active;
     this.recordAudit(
       schedule.entityId,
@@ -1542,8 +1585,9 @@ export class AbundanceBankEngine {
   }> {
     const entity = this.getEntity(entityId);
 
-    // RBAC: payroll execution requires payroll:run permission
+    // RBAC: payroll execution requires payroll:run permission, scoped to this entity.
     this.requirePermission(authSession, 'payroll:run');
+    this.enforceEntityScope(authSession, entity.id);
 
     const activeSchedules = Array.from(this.schedules.values()).filter(
       (s) => s.entityId === entityId && s.active
@@ -1715,8 +1759,12 @@ export class AbundanceBankEngine {
     /** Optional enterprise auth session for RBAC enforcement */
     authSession?: EnterpriseAuthSession | null;
   }): Promise<{ entity: AutonomousEntity; managerAgent: AgentPassport }> {
-    // RBAC: entity incorporation requires entity:incorporate permission
+    // RBAC: entity incorporation requires entity:incorporate permission.
+    // A credential already bound to one entity cannot mint another entity.
     this.requirePermission(input.authSession, 'entity:incorporate');
+    if (input.authSession?.entityId) {
+      throw new Error('Entity-scoped credentials cannot incorporate new entities');
+    }
 
     const id = `ent-${randomUUID().slice(0, 8)}`;
     const agentId = `agt-${randomUUID().slice(0, 8)}`;
@@ -1821,7 +1869,8 @@ export class AbundanceBankEngine {
   ): Promise<AutonomousEntity> {
     const entity = this.getEntity(entityId);
 
-    // RBAC: policy update requires entity:update_policy; kill switch requires kill_switch:toggle
+    // RBAC: policy update requires entity:update_policy; kill switch requires kill_switch:toggle.
+    this.enforceEntityScope(authSession, entity.id);
     if (typeof patch.killSwitchActive === 'boolean') {
       this.requirePermission(authSession, 'kill_switch:toggle');
 
@@ -1909,17 +1958,34 @@ export class AbundanceBankEngine {
   // ===================================================================
 
   /** Create a new scoped session key for an agent (ERC-4337). */
-  async createSessionKey(input: SessionKeyInput): Promise<SessionKey> {
+  async createSessionKey(
+    input: SessionKeyInput,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<SessionKey> {
+    this.requirePermission(authSession, 'session_key:manage');
+    this.enforceEntityScope(authSession, input.entityId);
     return this.sessionKeyStore.createSessionKey(input);
   }
 
   /** List active session keys for an entity. */
-  async listSessionKeys(entityId: string): Promise<SessionKey[]> {
+  async listSessionKeys(
+    entityId: string,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<SessionKey[]> {
+    this.requirePermission(authSession, 'session_key:manage');
+    this.enforceEntityScope(authSession, entityId);
     return this.sessionKeyStore.listSessionKeys(entityId);
   }
 
   /** Revoke a session key by ID. */
-  async revokeSessionKey(sessionKeyId: string): Promise<boolean> {
+  async revokeSessionKey(
+    sessionKeyId: string,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<boolean> {
+    const key = await this.sessionKeyStore.getSessionKey(sessionKeyId);
+    if (!key) return false;
+    this.requirePermission(authSession, 'session_key:manage');
+    this.enforceEntityScope(authSession, key.entityId);
     return this.sessionKeyStore.revokeSessionKey(sessionKeyId);
   }
 
@@ -1948,10 +2014,13 @@ export class AbundanceBankEngine {
       publicKey: string;
     }>;
     protectedActions?: string[];
-  }): Promise<{
+  }, authSession?: EnterpriseAuthSession | null): Promise<{
     policyId: string;
     policy: import('../custody/two-of-three.js').MultisigPolicy;
   }> {
+    this.getEntity(input.entityId);
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, input.entityId);
     const policy = this.custody.createPolicy({
       entityId: input.entityId,
       signers: input.signers,
@@ -1981,10 +2050,12 @@ export class AbundanceBankEngine {
     killSwitchActive: boolean;
     proposedBy: string;
     ttlMs?: number;
-  }): Promise<{
+  }, authSession?: EnterpriseAuthSession | null): Promise<{
     proposalId: string;
     proposal: import('../custody/two-of-three.js').MultisigProposal;
   }> {
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, input.entityId);
     const proposal = await this.custody.proposeAction({
       entityId: input.entityId,
       action: 'kill_switch_toggle',
@@ -2003,10 +2074,12 @@ export class AbundanceBankEngine {
     newBeneficiary: `0x${string}`;
     proposedBy: string;
     ttlMs?: number;
-  }): Promise<{
+  }, authSession?: EnterpriseAuthSession | null): Promise<{
     proposalId: string;
     proposal: import('../custody/two-of-three.js').MultisigProposal;
   }> {
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, input.entityId);
     const proposal = await this.custody.proposeAction({
       entityId: input.entityId,
       action: 'wind_down_beneficiary_change',
@@ -2025,23 +2098,33 @@ export class AbundanceBankEngine {
     signerId: string;
     signerWalletAddress: `0x${string}`;
     signature: string;
-  }): Promise<{
+  }, authSession?: EnterpriseAuthSession | null): Promise<{
     accepted: boolean;
     signatureCount: number;
     thresholdReached: boolean;
   }> {
+    const proposal = this.custody.getProposal(input.proposalId);
+    if (!proposal) throw new Error(`Proposal ${input.proposalId} not found`);
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, proposal.entityId);
     return this.custody.signProposal(input);
   }
 
   /** Execute an approved custody proposal (submits threshold signature on-chain). */
-  async executeCustodyProposal(proposalId: string): Promise<{
+  async executeCustodyProposal(
+    proposalId: string,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<{
     executed: boolean;
     reason?: string;
     txHash?: string;
   }> {
     const proposal = this.custody.getProposal(proposalId);
+    if (!proposal) throw new Error(`Proposal ${proposalId} not found`);
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, proposal.entityId);
     const result = await this.custody.executeProposal(proposalId);
-    if (!result.executed || !proposal) return result;
+    if (!result.executed) return result;
 
     // Apply the approved 2-of-3 decision to the entity (the whole point of custody).
     const entity = this.getEntity(proposal.entityId);
@@ -2068,12 +2151,25 @@ export class AbundanceBankEngine {
   }
 
   /** Reject a pending custody proposal. */
-  rejectCustodyProposal(proposalId: string, rejectedBy: string): boolean {
+  rejectCustodyProposal(
+    proposalId: string,
+    rejectedBy: string,
+    authSession?: EnterpriseAuthSession | null
+  ): boolean {
+    const proposal = this.custody.getProposal(proposalId);
+    if (!proposal) return false;
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, proposal.entityId);
     return this.custody.rejectProposal(proposalId, rejectedBy);
   }
 
   /** List pending custody proposals for an entity. */
-  listPendingCustodyProposals(entityId: string): import('../custody/two-of-three.js').MultisigProposal[] {
+  listPendingCustodyProposals(
+    entityId: string,
+    authSession?: EnterpriseAuthSession | null
+  ): import('../custody/two-of-three.js').MultisigProposal[] {
+    this.requirePermission(authSession, 'kill_switch:toggle');
+    this.enforceEntityScope(authSession, entityId);
     return this.custody.listPendingProposals(entityId);
   }
 
