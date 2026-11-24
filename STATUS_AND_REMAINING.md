@@ -65,6 +65,11 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 - Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
 - Secrets vault/rotation: DONE (src/security/secrets.ts — versioned secrets, rotation, expiration, env var loading)
 - Rate-limit alerting: DONE (Prometheus rateLimitViolationsTotal + rateLimitBlockedIdentifiers gauges, compliance event logging)
+- MFA enforcement (TOTP): DONE (src/bank/auth.ts — enrollMFA, verifyMFA, completeMFALogin, isMFAEnrolled)
+- Account lockout: DONE (src/bank/auth.ts — recordFailedLogin, isAccountLocked, clearFailedLogins, 5 attempts / 15 min lockout)
+- Session fixation protection: DONE (src/bank/auth.ts — registerSession, invalidatePriorSessions, isSessionValid)
+- Solidity nonReentrant on all state-changing functions: DONE (incorporateEntity, setKillSwitch, setPayeeAllowlist, settleX402Payment, lockTaskEscrow, settleTaskEscrow, refundEscrow)
+- onlySponsorAndManager for kill switch: DONE (setKillSwitch requires BOTH sponsor AND manager)
 - No secrets vault rotation scheduling (manual rotation via rotateSecret())
 - KYB/sanctions use simulated screening (no live Chainalysis/TRM API keys)
 

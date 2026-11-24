@@ -160,9 +160,15 @@ contract AbundanceTreasuryEscrowFuzzTest is Test {
     }
 
     function testOnlySponsorOrManagerCanSetKillSwitch(address caller) public {
-        if (caller != sponsoringMember && caller != managerAgent) {
-            vm.prank(caller);
-            vm.expectRevert("UNAUTHORIZED");
+        // setKillSwitch now requires BOTH sponsor AND manager (onlySponsorAndManager).
+        // In setUp, both are address(this), so only address(this) can call it.
+        vm.prank(caller);
+        if (caller == address(this)) {
+            // Both sponsor and manager are address(this), so this should succeed
+            escrow.setKillSwitch(ENTITY_ID, true);
+        } else {
+            // Anyone else cannot satisfy both NOT_SPONSOR and NOT_MANAGER checks
+            vm.expectRevert("NOT_SPONSOR");
             escrow.setKillSwitch(ENTITY_ID, true);
         }
     }

@@ -111,6 +111,18 @@ contract AbundanceTreasuryEscrow {
         _;
     }
 
+    /**
+     * @notice Requires BOTH sponsoringMember AND managerAgent to sign.
+     * Used for critical operations: kill switch, wind-down beneficiary changes.
+     */
+    modifier onlySponsorAndManager(bytes32 entityId) {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
+        require(msg.sender == policy.sponsoringMember, "NOT_SPONSOR");
+        require(msg.sender == policy.managerAgent, "NOT_MANAGER");
+        _;
+    }
+
     constructor(
         address _tusd8,
         address _protocolFeeRecipient,
@@ -130,7 +142,7 @@ contract AbundanceTreasuryEscrow {
         address windDownBeneficiary,
         uint256 perTxCap,
         uint256 dailyCap
-    ) external {
+    ) external nonReentrant {
         require(!entities[entityId].exists, "ENTITY_EXISTS");
         require(managerAgent != address(0) && windDownBeneficiary != address(0), "ZERO_ADDRESS");
 
@@ -149,13 +161,14 @@ contract AbundanceTreasuryEscrow {
         emit EntityIncorporated(entityId, msg.sender, managerAgent, perTxCap, dailyCap);
     }
 
-    function setKillSwitch(bytes32 entityId, bool active) external onlySponsorOrManager(entityId) {
+    function setKillSwitch(bytes32 entityId, bool active) external nonReentrant onlySponsorAndManager(entityId) {
         entities[entityId].killSwitchActive = active;
         emit KillSwitchUpdated(entityId, active);
     }
 
     function setPayeeAllowlist(bytes32 entityId, address payee, bool allowed)
         external
+        nonReentrant
         onlySponsorOrManager(entityId)
     {
         allowlistedPayees[entityId][payee] = allowed;

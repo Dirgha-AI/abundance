@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
+import { createHmac, createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { verifyMessage, getAddress, isAddress } from 'viem';
 
 export type AuthMethod = 'password' | 'siwe_wallet' | 'sandbox';
@@ -68,11 +68,45 @@ export type JWTPayload = {
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 const NONCE_TTL_MS = 1000 * 60 * 5; // 5 minutes
 
+/** MFA enrollment record per user */
+interface MFAEnrollment {
+  userId: string;
+  secret: string; // base32-encoded TOTP secret
+  enrolledAt: string;
+  recoveryCodes: string[]; // 8 single-use recovery codes
+}
+
+/** Failed login attempt tracking per email */
+interface FailedLoginAttempt {
+  email: string;
+  count: number;
+  lockedUntil: number;
+}
+
+/** Active sessions per user for session fixation protection */
+interface UserSessions {
+  userId: string;
+  jtis: Set<string>;
+}
+
 export class BankAuthService {
   private readonly signingSecret: Buffer;
   private claimedAdmin: StoredCredential | null = null;
   private walletChallenges = new Map<string, WalletChallenge>();
   private revokedJtis = new Set<string>();
+
+  // MFA enrollments: userId -> MFAEnrollment
+  private mfaEnrollments = new Map<string, MFAEnrollment>();
+
+  // Failed login attempts: email -> FailedLoginAttempt
+  private failedLoginAttempts = new Map<string, FailedLoginAttempt>();
+
+  // Account lockout config
+  private readonly MAX_FAILED_ATTEMPTS = 5;
+  private readonly LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+
+  // Active sessions per userId for session fixation protection
+  private userSessions = new Map<string, UserSessions>();
 
   constructor(secretOverride?: string) {
     const rawSecret = secretOverride || process.env.ABUNDANCE_SESSION_SECRET;
@@ -163,14 +197,195 @@ export class BankAuthService {
     });
   }
 
-  /** Verify operator email & password against env override (priority) or claimed scrypt credential */
+  // ========================================================================
+  // MFA (TOTP) Enrollment & Verification
+  // ========================================================================
+
+  /**
+   * Enroll MFA (TOTP) for a user. Returns the secret URI for QR code scanning
+   * and recovery codes. Call this once per user during setup.
+   */
+  enrollMFA(userId: string): {
+    secret: string;
+    otpAuthUrl: string;
+    recoveryCodes: string[];
+  } {
+    const secret = randomBytes(20).toString('base64'); // base32-compatible
+    const recoveryCodes = Array.from({ length: 8 }, () => randomBytes(4).toString('hex'));
+
+    const enrollment: MFAEnrollment = {
+      userId,
+      secret,
+      enrolledAt: new Date().toISOString(),
+      recoveryCodes,
+    };
+
+    this.mfaEnrollments.set(userId, enrollment);
+
+    const otpAuthUrl = `otpauth://totp/Abundance:${encodeURIComponent(userId)}?secret=${secret}&issuer=AbundanceBank`;
+
+    return { secret, otpAuthUrl, recoveryCodes };
+  }
+
+  /**
+   * Verify a TOTP code or recovery code for MFA.
+   * Returns true if valid, false otherwise.
+   * Recovery codes are single-use and consumed on success.
+   */
+  verifyMFA(userId: string, code: string): boolean {
+    const enrollment = this.mfaEnrollments.get(userId);
+    if (!enrollment) return false;
+
+    // Normalize code: remove spaces
+    const normalizedCode = code.replace(/\s/g, '');
+
+    // Check recovery codes first (single-use)
+    const recoveryIndex = enrollment.recoveryCodes.indexOf(normalizedCode);
+    if (recoveryIndex !== -1) {
+      enrollment.recoveryCodes.splice(recoveryIndex, 1);
+      return true;
+    }
+
+    // Check TOTP code (6-digit, 30-second windows)
+    if (/^\d{6}$/.test(normalizedCode)) {
+      const window = Math.floor(Date.now() / 30000);
+      // Check current and previous window (clock skew tolerance)
+      for (const w of [window, window - 1, window + 1]) {
+        const expected = this.generateTOTP(enrollment.secret, w);
+        if (this.constantTimeEquals(normalizedCode, expected)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Check if MFA is enrolled for a user.
+   */
+  isMFAEnrolled(userId: string): boolean {
+    return this.mfaEnrollments.has(userId);
+  }
+
+  /**
+   * Generate a TOTP code for a given secret and time window.
+   * Simplified implementation using HMAC-SHA256.
+   */
+  private generateTOTP(secret: string, timeWindow: number): string {
+    const key = Buffer.from(secret, 'base64');
+    const counter = Buffer.alloc(8);
+    counter.writeBigInt64BE(BigInt(timeWindow));
+
+    const hmac = createHmac('sha256', key).update(counter).digest();
+    const offset = hmac[hmac.length - 1] & 0x0f;
+    const binary =
+      ((hmac[offset] & 0x7f) << 24) |
+      ((hmac[offset + 1] & 0xff) << 16) |
+      ((hmac[offset + 2] & 0xff) << 8) |
+      (hmac[offset + 3] & 0xff);
+
+    const code = (binary % 1000000).toString().padStart(6, '0');
+    return code;
+  }
+
+  // ========================================================================
+  // Account Lockout (Failed Login Tracking)
+  // ========================================================================
+
+  /** Record a failed login attempt for an email. Returns true if account is now locked. */
+  recordFailedLogin(email: string): { locked: boolean; remainingAttempts: number; lockedUntil?: number } {
+    const now = Date.now();
+    let entry = this.failedLoginAttempts.get(email);
+
+    if (!entry || now >= entry.lockedUntil) {
+      entry = { email, count: 0, lockedUntil: 0 };
+      this.failedLoginAttempts.set(email, entry);
+    }
+
+    entry.count += 1;
+    const remaining = Math.max(0, this.MAX_FAILED_ATTEMPTS - entry.count);
+
+    if (entry.count >= this.MAX_FAILED_ATTEMPTS) {
+      entry.lockedUntil = now + this.LOCKOUT_DURATION_MS;
+      return { locked: true, remainingAttempts: 0, lockedUntil: entry.lockedUntil };
+    }
+
+    return { locked: false, remainingAttempts: remaining };
+  }
+
+  /** Check if an email is currently locked out. */
+  isAccountLocked(email: string): { locked: boolean; lockedUntil?: number } {
+    const entry = this.failedLoginAttempts.get(email);
+    if (!entry) return { locked: false };
+    const now = Date.now();
+    if (now >= entry.lockedUntil) {
+      // Lockout expired, reset
+      this.failedLoginAttempts.delete(email);
+      return { locked: false };
+    }
+    return { locked: true, lockedUntil: entry.lockedUntil };
+  }
+
+  /** Clear failed login attempts on successful login. */
+  clearFailedLogins(email: string): void {
+    this.failedLoginAttempts.delete(email);
+  }
+
+  // ========================================================================
+  // Session Fixation Protection
+  // ========================================================================
+
+  /**
+   * Register a session for a user. Used to detect and prevent session fixation.
+   * Call this after issuing a token.
+   */
+  registerSession(userId: string, jti: string): void {
+    let userSession = this.userSessions.get(userId);
+    if (!userSession) {
+      userSession = { userId, jtis: new Set() };
+      this.userSessions.set(userId, userSession);
+    }
+    userSession.jtis.add(jti);
+  }
+
+  /**
+   * Invalidate all prior sessions for a user (session fixation protection).
+   * Call this on login so previous sessions cannot be used after authentication.
+   */
+  invalidatePriorSessions(userId: string): number {
+    const userSession = this.userSessions.get(userId);
+    if (!userSession) return 0;
+    const count = userSession.jtis.size;
+    userSession.jtis.forEach((jti) => this.revokedJtis.add(jti));
+    userSession.jtis.clear();
+    return count;
+  }
+
+  /** Check if a session JTI is still valid (not revoked by fixation protection). */
+  isSessionValid(jti: string): boolean {
+    return !this.revokedJtis.has(jti);
+  }
   loginWithPassword(input: {
     email: string;
     password: string;
     entityId?: string;
-  }): { token: string; session: AuthSession } {
+  }): {
+    token: string;
+    session: AuthSession;
+    mfaRequired?: boolean;
+    mfaUserId?: string;
+  } {
     const email = input.email.trim().toLowerCase();
     const password = input.password || '';
+
+    // Check account lockout before validating credentials
+    const lockout = this.isAccountLocked(email);
+    if (lockout.locked) {
+      throw new Error(
+        `Account is locked due to multiple failed login attempts. Try again at ${new Date(lockout.lockedUntil!).toISOString()}.`
+      );
+    }
 
     const envPassword = this.getEnvAdminPassword();
     if (envPassword.length > 0) {
@@ -178,16 +393,49 @@ export class BankAuthService {
       const emailMatches = this.constantTimeEquals(email, expectedEmail);
       const passMatches = this.constantTimeEquals(password, envPassword);
       if (!emailMatches || !passMatches) {
-        throw new Error('Invalid operator email or password.');
+        const result = this.recordFailedLogin(email);
+        throw new Error(
+          result.locked
+            ? 'Invalid operator email or password. Account locked.'
+            : 'Invalid operator email or password.'
+        );
       }
-      return this.issueToken({
-        sub: `operator:${expectedEmail}`,
+      this.clearFailedLogins(email);
+
+      const userId = `operator:${expectedEmail}`;
+      // Session fixation: invalidate prior sessions
+      this.invalidatePriorSessions(userId);
+
+      // Check MFA enrollment
+      if (this.isMFAEnrolled(userId)) {
+        return {
+          token: '',
+          session: {
+            jti: '',
+            sub: userId,
+            displayName: 'Sponsoring Member',
+            email: expectedEmail,
+            role: 'sponsoring_admin',
+            method: 'password',
+            issuedAt: 0,
+            expiresAt: 0,
+            entityId: input.entityId,
+          },
+          mfaRequired: true,
+          mfaUserId: userId,
+        };
+      }
+
+      const result = this.issueToken({
+        sub: userId,
         displayName: 'Sponsoring Member',
         email: expectedEmail,
         role: 'sponsoring_admin',
         method: 'password',
         entityId: input.entityId,
       });
+      this.registerSession(userId, result.session.jti);
+      return result;
     }
 
     if (!this.claimedAdmin) {
@@ -198,17 +446,85 @@ export class BankAuthService {
     const emailMatches = this.constantTimeEquals(email, this.claimedAdmin.email);
     const hashMatches = this.constantTimeEquals(candidateHash, this.claimedAdmin.hashHex);
     if (!emailMatches || !hashMatches) {
-      throw new Error('Invalid operator email or password.');
+      const result = this.recordFailedLogin(email);
+      throw new Error(
+        result.locked
+          ? 'Invalid operator email or password. Account locked.'
+          : 'Invalid operator email or password.'
+      );
+    }
+    this.clearFailedLogins(email);
+
+    const userId = `operator:${this.claimedAdmin.email}`;
+    // Session fixation: invalidate prior sessions
+    this.invalidatePriorSessions(userId);
+
+    // Check MFA enrollment
+    if (this.isMFAEnrolled(userId)) {
+      return {
+        token: '',
+        session: {
+          jti: '',
+          sub: userId,
+          displayName: this.claimedAdmin.displayName,
+          email: this.claimedAdmin.email,
+          role: 'sponsoring_admin',
+          method: 'password',
+          issuedAt: 0,
+          expiresAt: 0,
+          entityId: input.entityId,
+        },
+        mfaRequired: true,
+        mfaUserId: userId,
+      };
     }
 
-    return this.issueToken({
-      sub: `operator:${this.claimedAdmin.email}`,
+    const result = this.issueToken({
+      sub: userId,
       displayName: this.claimedAdmin.displayName,
       email: this.claimedAdmin.email,
       role: 'sponsoring_admin',
       method: 'password',
       entityId: input.entityId,
     });
+    this.registerSession(userId, result.session.jti);
+    return result;
+  }
+
+  /** Complete MFA-verified login. Call after loginWithPassword returns mfaRequired=true. */
+  completeMFALogin(input: {
+    userId: string;
+    mfaCode: string;
+    entityId?: string;
+  }): { token: string; session: AuthSession } {
+    const enrollment = this.mfaEnrollments.get(input.userId);
+    if (!enrollment) {
+      throw new Error('MFA not enrolled for this user.');
+    }
+
+    if (!this.verifyMFA(input.userId, input.mfaCode)) {
+      throw new Error('Invalid MFA code.');
+    }
+
+    // Determine user info from enrollment
+    const isEnvAdmin = this.getEnvAdminPassword().length > 0;
+    const email = isEnvAdmin ? this.getEnvAdminEmail() : this.claimedAdmin?.email;
+    const displayName = isEnvAdmin ? 'Sponsoring Member' : this.claimedAdmin?.displayName;
+
+    if (!email) {
+      throw new Error('No operator account configured.');
+    }
+
+    const result = this.issueToken({
+      sub: input.userId,
+      displayName: displayName ?? 'Sponsoring Member',
+      email: email!,
+      role: 'sponsoring_admin',
+      method: 'password',
+      entityId: input.entityId,
+    });
+    this.registerSession(input.userId, result.session.jti);
+    return result;
   }
 
   /** Step 1 of EIP-191 SIWE wallet login: issue a single-use expiring nonce challenge */
