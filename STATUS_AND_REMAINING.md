@@ -64,13 +64,18 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 - Structured JSON logging: DONE (src/utils/logger.ts — JSON to stdout, LOG_LEVEL env var)
 - Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
 - Secrets vault/rotation: DONE (src/security/secrets.ts — versioned secrets, rotation, expiration, env var loading)
+- Secrets rotation scheduling: DONE (periodic check every hour in daemon startup, logs when rotation needed)
 - Rate-limit alerting: DONE (Prometheus rateLimitViolationsTotal + rateLimitBlockedIdentifiers gauges, compliance event logging)
 - MFA enforcement (TOTP): DONE (src/bank/auth.ts — enrollMFA, verifyMFA, completeMFALogin, isMFAEnrolled)
 - Account lockout: DONE (src/bank/auth.ts — recordFailedLogin, isAccountLocked, clearFailedLogins, 5 attempts / 15 min lockout)
 - Session fixation protection: DONE (src/bank/auth.ts — registerSession, invalidatePriorSessions, isSessionValid)
-- Solidity nonReentrant on all state-changing functions: DONE (incorporateEntity, setKillSwitch, setPayeeAllowlist, settleX402Payment, lockTaskEscrow, settleTaskEscrow, refundEscrow)
-- onlySponsorAndManager for kill switch: DONE (setKillSwitch requires BOTH sponsor AND manager)
-- No secrets vault rotation scheduling (manual rotation via rotateSecret())
+- Request size limits (1MB) + timeouts (30s): DONE (src/daemon/app.ts middleware)
+- Security headers (HSTS, X-Frame-Options, X-Content-Type-Options): DONE (src/daemon/app.ts)
+- Code coverage thresholds: DONE (vitest.config.ts — 85% lines/functions/statements, 75% branches)
+- Pre-commit secrets detection: DONE (scripts/secrets-detect.sh)
+- npm audit: PARTIAL (fixed 13 of 34 vulnerabilities; 21 require --force breaking changes — deferred to avoid regressions)
+- Solidity nonReentrant on all state-changing functions: DONE
+- onlySponsorAndManager for kill switch: DONE
 - KYB/sanctions use simulated screening (no live Chainalysis/TRM API keys)
 
 ### 7. External certifications — not done

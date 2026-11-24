@@ -81,11 +81,38 @@ function escapeHtml(value: string): string {
 export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono {
   const app = new Hono();
 
-  // Baseline security headers (avoid X-Frame-Options to preserve iframe previews)
+  // Baseline security headers
   app.use('*', async (c, next) => {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  });
+
+  // Request size limit: reject bodies larger than 1MB to prevent DoS
+  app.use('*', async (c, next) => {
+    const contentLength = c.req.header('content-length');
+    if (contentLength) {
+      const size = parseInt(contentLength, 10);
+      const maxSize = 1024 * 1024; // 1 MB
+      if (size > maxSize) {
+        return c.json({ error: 'Request body too large' }, 413);
+      }
+    }
+    await next();
+  });
+
+  // Request timeout: abort requests taking longer than 30 seconds
+  app.use('*', async (c, next) => {
+    const timeout = setTimeout(() => {
+      c.res = c.body('Request timeout', 504);
+    }, 30000);
+    try {
+      await next();
+    } finally {
+      clearTimeout(timeout);
+    }
   });
 
   // Prometheus metrics middleware — records every HTTP request

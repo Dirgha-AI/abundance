@@ -92,6 +92,27 @@ async function main(): Promise<void> {
   const secretNames = secretsVault.listSecrets();
   log('Secrets vault loaded', { secretCount: secretNames.length, secrets: secretNames });
 
+  // Check for secrets needing rotation at startup
+  const needsRotation = secretsVault.getSecretsNeedingRotation();
+  if (needsRotation.length > 0) {
+    log('Secrets need rotation', { secrets: needsRotation, action: 'rotate_secret_required' });
+  }
+
+  // Periodic secrets rotation check (every hour)
+  let rotationInterval: NodeJS.Timeout | undefined;
+  rotationInterval = setInterval(() => {
+    const expired = secretsVault.getExpiredSecrets();
+    const needsRot = secretsVault.getSecretsNeedingRotation();
+    if (needsRot.length > 0) {
+      log('Secrets rotation check', {
+        expired: expired.length,
+        needingRotation: needsRot.length,
+        secrets: needsRot,
+        action: 'rotate_secret_required',
+      });
+    }
+  }, 60 * 60 * 1000);
+
   let meshStatus: 'running' | 'starting' | 'offline' = 'starting';
   const app = createDaemonApp(services, {
     nodeId: config.nodeId,
@@ -148,6 +169,7 @@ async function main(): Promise<void> {
     log('Received signal', { signal });
     if (capsInterval) clearInterval(capsInterval);
     if (peersInterval) clearInterval(peersInterval);
+    if (rotationInterval) clearInterval(rotationInterval);
     server.close();
     await services.node.stop().catch(() => {});
     process.exit(0);
