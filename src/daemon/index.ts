@@ -9,9 +9,10 @@ import { initializeCoreServices } from '../services/core.js';
 import { detectHardware } from './hardware.js';
 import { setupEventHandlers } from './handlers.js';
 import { createDaemonApp } from './app.js';
+import { info, error, logError } from '../utils/logger.js';
 
-function log(...args: unknown[]): void {
-  console.log('[BuckyDaemon]', ...args);
+function log(msg: string, fields: Record<string, unknown> = {}): void {
+  info(msg, fields);
 }
 
 /**
@@ -22,15 +23,23 @@ function log(...args: unknown[]): void {
 async function checkDatabase(): Promise<void> {
   const url = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
   if (!url) {
-    log('DATABASE_URL not set — ledger/audit running in IN-MEMORY fallback mode (not durable).');
+    log('DATABASE_URL not set — ledger/audit running in IN-MEMORY fallback mode (not durable).', {
+      mode: 'in-memory',
+    });
     return;
   }
   const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
   try {
     const res = await pool.query('SELECT COUNT(*)::int AS n FROM ledger_entries');
-    log(`PostgreSQL connected — durable double-entry ledger active (${res.rows[0].n} ledger entries).`);
+    log(`PostgreSQL connected — durable double-entry ledger active`, {
+      ledgerEntries: res.rows[0].n,
+      durable: true,
+    });
   } catch (err) {
-    log('WARNING: DATABASE_URL set but PostgreSQL unreachable — falling back to in-memory:', err instanceof Error ? err.message : err);
+    log('WARNING: DATABASE_URL set but PostgreSQL unreachable — falling back to in-memory', {
+      error: err instanceof Error ? err.message : String(err),
+      fallback: 'in-memory',
+    });
   } finally {
     await pool.end().catch(() => {});
   }
@@ -42,11 +51,13 @@ async function main(): Promise<void> {
 
   log('Detecting hardware...');
   const caps = detectHardware();
-  log(
-    `Hardware: ${caps.cpuCores} cores, ${caps.ramGB}GB RAM, ${
-      caps.gpuVRAM ? `${caps.gpuVRAM}GB VRAM` : 'no GPU'
-    }, tier=${caps.tier}`
-  );
+  log('Hardware detected', {
+    cpuCores: caps.cpuCores,
+    ramGB: caps.ramGB,
+    gpuVRAM: caps.gpuVRAM,
+    tier: caps.tier,
+    avx2: caps.avx2,
+  });
 
   const baseConfig = loadConfig();
   const envBootstrap = (process.env.BOOTSTRAP_PEERS || '')
@@ -90,25 +101,25 @@ async function main(): Promise<void> {
     port: httpPort,
     hostname: '0.0.0.0',
   });
-  log(`HTTP API listening on http://0.0.0.0:${httpPort}`);
+  log(`HTTP API listening`, { port: httpPort, hostname: '0.0.0.0' });
 
   let capsInterval: NodeJS.Timeout | undefined;
   let peersInterval: NodeJS.Timeout | undefined;
 
   try {
     services.node.onPeerDiscovered((peer) => {
-      log('Peer discovered:', peer.peerId?.slice(0, 16) || 'unknown');
+      log('Peer discovered', { peerId: peer.peerId?.slice(0, 16) || 'unknown' });
     });
 
     await services.node.start();
     meshStatus = 'running';
-    log('Mesh node started. Peer ID:', services.node.getNodeId());
+    log('Mesh node started', { peerId: services.node.getNodeId() });
 
     const publishCaps = async () => {
       try {
         await services.node.announceCaps([]);
       } catch (e) {
-        log('Failed to publish caps:', e);
+        log('Failed to publish caps', { error: e instanceof Error ? e.message : String(e) });
       }
     };
 
@@ -117,16 +128,18 @@ async function main(): Promise<void> {
     peersInterval = setInterval(() => {
       const peers = services.node.getPeers();
       if (peers.length > 0) {
-        log('Connected peers:', peers.length);
+        log('Connected peers', { count: peers.length });
       }
     }, 60_000);
   } catch (err) {
     meshStatus = 'offline';
-    log('Mesh node could not bind (HTTP API remains active):', err instanceof Error ? err.message : err);
+    log('Mesh node could not bind (HTTP API remains active)', {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   const shutdown = async (signal: string) => {
-    log('Received', signal);
+    log('Received signal', { signal });
     if (capsInterval) clearInterval(capsInterval);
     if (peersInterval) clearInterval(peersInterval);
     server.close();
@@ -139,6 +152,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  log('Fatal:', e);
+  logError(e as Error, { phase: 'startup' });
   process.exit(1);
 });

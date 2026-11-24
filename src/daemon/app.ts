@@ -6,6 +6,8 @@ import type { HardwareCapabilities } from './hardware.js';
 import { registerDaemonRoutes } from './handlers.js';
 import { AbundanceBankEngine } from '../bank/engine.js';
 import { createBankRouter } from '../routes/bank.js';
+import { info, error } from '../utils/logger.js';
+import { metricsMiddleware, metricsEndpoint } from '../middleware/metrics.js';
 
 export interface DaemonMeta {
   nodeId: string;
@@ -85,6 +87,12 @@ export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono 
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   });
+
+  // Prometheus metrics middleware — records every HTTP request
+  app.use('*', metricsMiddleware());
+
+  // Prometheus metrics endpoint
+  app.get('/metrics', metricsEndpoint());
 
   // Mount Abundance Bank autonomous treasury, auth, x402 gateway, marketplace, escrow, payroll & Delaware AIC routes
   const bank = new AbundanceBankEngine(services.taskManager, services.consensus);

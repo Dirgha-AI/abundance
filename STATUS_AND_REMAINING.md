@@ -61,7 +61,8 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 ### 6. Operational hardening — partially done
 - CI/CD pipeline: DONE (GitHub Actions with lint, test, foundry jobs)
 - Docker/docker-compose: DONE (multi-stage Dockerfile + compose with PostgreSQL 18)
-- No structured JSON logging / Prometheus metrics / SIEM
+- Structured JSON logging: DONE (src/utils/logger.ts — JSON to stdout, LOG_LEVEL env var)
+- Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
 - No secrets vault/rotation (`.env` is local-only, gitignored)
 - No rate-limit alerting
 - KYB/sanctions use simulated screening (no live Chainalysis/TRM API keys)
