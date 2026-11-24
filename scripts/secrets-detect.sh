@@ -52,7 +52,7 @@ for FILE in $STAGED_FILES; do
   CONTENT=$(git show ":$FILE" 2>/dev/null) || continue
 
   for PATTERN in "${SECRET_PATTERNS[@]}"; do
-    if echo "$CONTENT" | grep -qiE "$PATTERN"; then
+    if echo "$CONTENT" | grep -qiE -- "$PATTERN"; then
       echo "❌ POTENTIAL SECRET DETECTED in $FILE"
       echo "   Pattern matched: $PATTERN"
       FOUND_SECRET=1
