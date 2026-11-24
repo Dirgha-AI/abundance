@@ -63,8 +63,9 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 - Docker/docker-compose: DONE (multi-stage Dockerfile + compose with PostgreSQL 18)
 - Structured JSON logging: DONE (src/utils/logger.ts — JSON to stdout, LOG_LEVEL env var)
 - Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
-- No secrets vault/rotation (`.env` is local-only, gitignored)
-- No rate-limit alerting
+- Secrets vault/rotation: DONE (src/security/secrets.ts — versioned secrets, rotation, expiration, env var loading)
+- Rate-limit alerting: DONE (Prometheus rateLimitViolationsTotal + rateLimitBlockedIdentifiers gauges, compliance event logging)
+- No secrets vault rotation scheduling (manual rotation via rotateSecret())
 - KYB/sanctions use simulated screening (no live Chainalysis/TRM API keys)
 
 ### 7. External certifications — not done

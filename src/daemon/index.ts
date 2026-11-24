@@ -10,6 +10,7 @@ import { detectHardware } from './hardware.js';
 import { setupEventHandlers } from './handlers.js';
 import { createDaemonApp } from './app.js';
 import { info, error, logError } from '../utils/logger.js';
+import { secretsVault } from '../security/secrets.js';
 
 function log(msg: string, fields: Record<string, unknown> = {}): void {
   info(msg, fields);
@@ -85,6 +86,11 @@ async function main(): Promise<void> {
   setupEventHandlers(services);
 
   await checkDatabase();
+
+  // Load secrets from environment variables into the vault
+  secretsVault.loadFromEnv('ABUNDANCE_');
+  const secretNames = secretsVault.listSecrets();
+  log('Secrets vault loaded', { secretCount: secretNames.length, secrets: secretNames });
 
   let meshStatus: 'running' | 'starting' | 'offline' = 'starting';
   const app = createDaemonApp(services, {

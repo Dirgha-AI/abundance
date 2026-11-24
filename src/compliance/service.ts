@@ -11,6 +11,7 @@
 
 import { createHash, randomBytes } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
+import { recordRateLimitViolation } from '../metrics/registry.js';
 import type {
   ComplianceEvent,
   ComplianceEventType,
@@ -278,6 +279,8 @@ export class ComplianceService {
         riskScore: 60,
         requiresReview: true,
       });
+      // Emit Prometheus alert metric
+      recordRateLimitViolation(input.identifier);
       return {
         allowed: false,
         remaining: 0,
@@ -318,6 +321,14 @@ export class ComplianceService {
   /** Get current rate limit status for an identifier. */
   getRateLimitStatus(identifier: string): RateLimitEntry | null {
     return this.rateLimitEntries.get(identifier) ?? null;
+  }
+
+  /** Get count of identifiers currently blocked by rate limiting. */
+  getBlockedIdentifierCount(): number {
+    const now = Date.now();
+    return Array.from(this.rateLimitEntries.values()).filter(
+      (e) => now < e.blockedUntil
+    ).length;
   }
 
   // ------------------------------------------------------------------

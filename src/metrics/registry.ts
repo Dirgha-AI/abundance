@@ -138,6 +138,32 @@ export const entitiesByKillSwitch = new Gauge({
 });
 
 // ---------------------------------------------------------------------------
+// Rate-limit alerting metrics
+// ---------------------------------------------------------------------------
+
+/** Total rate-limit violations by identifier. */
+export const rateLimitViolationsTotal = new Counter({
+  name: 'abundance_rate_limit_violations_total',
+  help: 'Total rate-limit violations by identifier.',
+  labelNames: ['identifier', 'entity_id'],
+  registers: [registry],
+});
+
+/** Gauge: number of identifiers currently blocked by rate limiting. */
+export const rateLimitBlockedIdentifiers = new Gauge({
+  name: 'abundance_rate_limit_blocked_identifiers',
+  help: 'Number of identifiers currently blocked by rate limiting.',
+  registers: [registry],
+});
+
+/** Gauge: secrets needing rotation (1 if any expired, 0 otherwise). */
+export const secretsNeedingRotation = new Gauge({
+  name: 'abundance_secrets_needing_rotation',
+  help: '1 if any secrets need rotation (expired or no active version), 0 otherwise.',
+  registers: [registry],
+});
+
+// ---------------------------------------------------------------------------
 // Helper functions
 // ---------------------------------------------------------------------------
 
@@ -195,4 +221,34 @@ export function recordKybSubmission(outcome: string): void {
 /** Set entities by kill-switch gauge. */
 export function setEntitiesByKillSwitch(active: boolean, count: number): void {
   entitiesByKillSwitch.set({ active: String(active) }, count);
+}
+
+/** Record a rate-limit violation. */
+export function recordRateLimitViolation(identifier: string, entityId?: string): void {
+  rateLimitViolationsTotal.inc({ identifier, entity_id: entityId ?? 'unknown' });
+}
+
+/** Set the number of blocked rate-limit identifiers gauge. */
+export function setRateLimitBlockedIdentifiers(count: number): void {
+  rateLimitBlockedIdentifiers.set(count);
+}
+
+/** Update the secrets-needing-rotation gauge. */
+export function updateSecretsRotationGauge(needsRotation: boolean): void {
+  secretsNeedingRotation.set(needsRotation ? 1 : 0);
+}
+
+/**
+ * Update all operational gauges before metrics scrape.
+ * Call this from the /metrics endpoint handler or a periodic job.
+ */
+export function updateOperationalGauges({
+  blockedIdentifiers,
+  secretsNeedsRotation,
+}: {
+  blockedIdentifiers: number;
+  secretsNeedsRotation: boolean;
+}): void {
+  rateLimitBlockedIdentifiers.set(blockedIdentifiers);
+  secretsNeedingRotation.set(secretsNeedsRotation ? 1 : 0);
 }

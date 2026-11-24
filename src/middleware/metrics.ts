@@ -10,7 +10,9 @@
  */
 
 import { Hono } from 'hono';
-import { registry, recordHttpRequest } from '../metrics/registry.js';
+import { registry, recordHttpRequest, updateOperationalGauges } from '../metrics/registry.js';
+import { complianceService } from '../compliance/service.js';
+import { secretsVault } from '../security/secrets.js';
 
 /**
  * Create a Hono middleware that collects HTTP metrics for every request.
@@ -42,6 +44,11 @@ export function metricsMiddleware() {
 /** Expose the Prometheus metrics endpoint. */
 export function metricsEndpoint() {
   return async (c: any) => {
+    // Update operational gauges before scrape
+    updateOperationalGauges({
+      blockedIdentifiers: complianceService.getBlockedIdentifierCount(),
+      secretsNeedsRotation: secretsVault.needsRotation(),
+    });
     const metrics = await registry.metrics();
     c.header('Content-Type', registry.contentType);
     return c.body(metrics);
