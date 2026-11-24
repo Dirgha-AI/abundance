@@ -9,6 +9,9 @@ cache/
 # Node
 node_modules/
 
+# Coverage
+coverage/
+
 # Foundry lock file (optional - commit if you want pinned deps)
 # foundry.lock
 

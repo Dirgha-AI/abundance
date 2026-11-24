@@ -108,3 +108,95 @@ test('BankAuthService verifies real EIP-191 SIWE wallet signatures and blocks no
   });
   assert.equal(replayRes.status, 401);
 });
+
+// --- MFA Tests ---
+
+test('BankAuthService MFA enrollment and verification', () => {
+  const auth = new BankAuthService('test-mfa-secret');
+  const userId = 'operator:test@helios.aic';
+
+  // Enroll MFA
+  const enrollment = auth.enrollMFA(userId);
+  assert.ok(enrollment.secret, 'MFA secret should be returned');
+  assert.ok(enrollment.otpAuthUrl, 'OTP auth URL should be returned');
+  assert.ok(enrollment.recoveryCodes, 'Recovery codes should be returned');
+  assert.equal(enrollment.recoveryCodes.length, 8, 'Should have 8 recovery codes');
+
+  // MFA should be enrolled
+  assert.equal(auth.isMFAEnrolled(userId), true);
+
+  // Generate a valid TOTP code for current window
+  const window = Math.floor(Date.now() / 30000);
+  // We can't easily generate a valid TOTP without the secret, but we can verify
+  // that an invalid code is rejected
+  assert.equal(auth.verifyMFA(userId, '000000'), false, 'Invalid TOTP code should be rejected');
+
+  // Recovery codes are single-use
+  const recoveryCode = enrollment.recoveryCodes[0];
+  assert.equal(auth.verifyMFA(userId, recoveryCode), true, 'First recovery code use should succeed');
+  assert.equal(auth.verifyMFA(userId, recoveryCode), false, 'Second recovery code use should fail');
+});
+
+// --- Account Lockout Tests ---
+
+test('BankAuthService locks account after failed login attempts', () => {
+  const auth = new BankAuthService('test-lockout-secret');
+  const email = 'locked@helios.aic';
+
+  // Account should not be locked initially
+  const initialStatus = auth.isAccountLocked(email);
+  assert.equal(initialStatus.locked, false);
+
+  // Record failed attempts up to the limit
+  for (let i = 0; i < 4; i++) {
+    const result = auth.recordFailedLogin(email);
+    assert.equal(result.locked, false, `Attempt ${i + 1} should not lock`);
+    assert.equal(result.remainingAttempts, 4 - i, `Remaining after attempt ${i + 1}`);
+  }
+
+  // 5th attempt should lock
+  const lockResult = auth.recordFailedLogin(email);
+  assert.equal(lockResult.locked, true, '5th failed attempt should lock account');
+  assert.equal(lockResult.remainingAttempts, 0);
+  assert.ok(lockResult.lockedUntil, 'Locked until timestamp should be set');
+
+  // Account should now be locked
+  const lockedStatus = auth.isAccountLocked(email);
+  assert.equal(lockedStatus.locked, true);
+  assert.ok(lockedStatus.lockedUntil);
+
+  // Clearing failed logins should unlock
+  auth.clearFailedLogins(email);
+  const clearedStatus = auth.isAccountLocked(email);
+  assert.equal(clearedStatus.locked, false, 'Account should be unlocked after clearing');
+});
+
+// --- Session Fixation Tests ---
+
+test('BankAuthService session fixation protection', () => {
+  const auth = new BankAuthService('test-fixation-secret');
+  const userId = 'operator:fixation@helios.aic';
+
+  // Register a session JTI
+  auth.registerSession(userId, 'jti-1');
+  auth.registerSession(userId, 'jti-2');
+
+  // Both sessions should be valid
+  assert.equal(auth.isSessionValid('jti-1'), true);
+  assert.equal(auth.isSessionValid('jti-2'), true);
+
+  // Invalidate prior sessions (simulating login)
+  const invalidatedCount = auth.invalidatePriorSessions(userId);
+  assert.equal(invalidatedCount, 2, 'Should invalidate 2 prior sessions');
+
+  // Both JTIs should now be revoked
+  assert.equal(auth.isSessionValid('jti-1'), false, 'jti-1 should be revoked after fixation protection');
+  assert.equal(auth.isSessionValid('jti-2'), false, 'jti-2 should be revoked after fixation protection');
+
+  // New JTI should be valid
+  assert.equal(auth.isSessionValid('jti-3'), true, 'New JTI should be valid');
+
+  // Invalidate non-existent user should return 0
+  const count = auth.invalidatePriorSessions('nonexistent@helios.aic');
+  assert.equal(count, 0, 'Invalidating non-existent user should return 0');
+});

@@ -298,7 +298,11 @@ export class BankAuthService {
     const now = Date.now();
     let entry = this.failedLoginAttempts.get(email);
 
-    if (!entry || now >= entry.lockedUntil) {
+    if (!entry) {
+      entry = { email, count: 0, lockedUntil: 0 };
+      this.failedLoginAttempts.set(email, entry);
+    } else if (entry.lockedUntil > 0 && now >= entry.lockedUntil) {
+      // Lockout expired, reset counter
       entry = { email, count: 0, lockedUntil: 0 };
       this.failedLoginAttempts.set(email, entry);
     }
