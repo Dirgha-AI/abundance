@@ -58,9 +58,9 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 `android/` Kotlin/Compose + StrongBox/Biometric/Play Integrity/FCM/FLAG_SECURE written but Android SDK not installed; never built or device-tested.
 **To make real:** install Android SDK, build .aab, device-test each security control.
 
-### 6. Operational hardening — not done
-- No CI/CD pipeline
-- No Docker/docker-compose
+### 6. Operational hardening — partially done
+- CI/CD pipeline: DONE (GitHub Actions with lint, test, foundry jobs)
+- Docker/docker-compose: DONE (multi-stage Dockerfile + compose with PostgreSQL 18)
 - No structured JSON logging / Prometheus metrics / SIEM
 - No secrets vault/rotation (`.env` is local-only, gitignored)
 - No rate-limit alerting
