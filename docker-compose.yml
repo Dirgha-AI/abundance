@@ -1,0 +1,37 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: abundance-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: abundance_protocol
+    ports:
+      - "5432:5432"
+    volumes:
+      - abundance_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  abundance:
+    build: .
+    container_name: abundance-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/abundance_protocol
+      QDAY_AEVUM_RPC_URL: https://rpc-test.qday.info
+      LIT_HUB_URL: https://cayenne.litprotocol.io
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  abundance_postgres_data:
