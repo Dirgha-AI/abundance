@@ -23,7 +23,15 @@ function log(msg: string, fields: Record<string, unknown> = {}): void {
  */
 async function checkDatabase(): Promise<void> {
   const url = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
+  // Production must never run on the in-memory ledger: it is not durable, so a
+  // restart silently discards balances and the hash-chained audit trail.
+  const requireDurable = process.env.NODE_ENV === 'production';
   if (!url) {
+    if (requireDurable) {
+      throw new Error(
+        'DATABASE_URL is required when NODE_ENV=production (in-memory ledger is not durable)'
+      );
+    }
     log('DATABASE_URL not set — ledger/audit running in IN-MEMORY fallback mode (not durable).', {
       mode: 'in-memory',
     });
@@ -37,8 +45,12 @@ async function checkDatabase(): Promise<void> {
       durable: true,
     });
   } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    if (requireDurable) {
+      throw new Error(`DATABASE_URL is set but PostgreSQL is unreachable: ${detail}`);
+    }
     log('WARNING: DATABASE_URL set but PostgreSQL unreachable — falling back to in-memory', {
-      error: err instanceof Error ? err.message : String(err),
+      error: detail,
       fallback: 'in-memory',
     });
   } finally {
