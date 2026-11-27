@@ -245,7 +245,7 @@ export class TrainingCoordinator {
         worker.lastHeartbeat = new Date();
       } catch (error) {
         console.warn(`[Job ${jobId}] Failed to collect from ${nodeId}: ${error}`);
-        await this.handleWorkerFailure(jobId, nodeId);
+        await this.handleWorkerFailureAsync(jobId, nodeId);
       }
     }
 
@@ -512,7 +512,7 @@ export class TrainingCoordinator {
    * @param jobId - Target training job
    * @param nodeId - Failed worker node identifier
    */
-  async handleWorkerFailure(jobId: string, nodeId: string): Promise<void> {
+  private async handleWorkerFailureAsync(jobId: string, nodeId: string): Promise<void> {
     const job = this.getJobOrThrow(jobId);
     const worker = job.workers.get(nodeId);
     
