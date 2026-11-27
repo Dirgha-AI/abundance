@@ -24,7 +24,9 @@
     "sbom": "npm sbom --sbom-format cyclonedx",
     "verify:signatures": "npm audit signatures",
     "mcp": "tsx --tsconfig tsconfig.runtime.json src/mcp/server.ts",
-    "x402:proof": "tsx --tsconfig tsconfig.runtime.json scripts/x402-base-sepolia-proof.ts"
+    "x402:proof": "tsx --tsconfig tsconfig.runtime.json scripts/x402-base-sepolia-proof.ts",
+    "gen:escrow-abi": "tsx scripts/generate-escrow-abi.ts",
+    "demo:first-run": "tsx --tsconfig tsconfig.runtime.json scripts/first-run-smoke.ts"
   },
   "dependencies": {
     "@chainsafe/libp2p-gossipsub": "^14.1.2",

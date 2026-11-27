@@ -49,6 +49,21 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **A typed escrow client and its Anvil proof** (`src/contracts/escrow-client.ts`,
+  `src/contracts/escrow-abi.ts`, `scripts/generate-escrow-abi.ts`,
+  `tests/contracts/escrow-client.anvil.test.ts`). The ABI is generated from the Foundry artifact, so
+  the client cannot drift from the deployed interface. Writes simulate, send, wait for the receipt
+  and require `success`; a refusal surfaces as `EscrowWriteError` with the escrow's reason
+  (`PAYEE_NOT_ALLOWLISTED`, `NONCE_USED`); a client bound to one chain refuses a wallet on another.
+  The test starts Anvil, deploys the token and escrow, and drives six paths, including a check that
+  `approvalTypedData` hashes to the contract's `paymentApprovalDigest` and a 70/20/10 task settlement.
+  Skips itself when Foundry is absent.
+- **The first run in one command** (`scripts/first-run-smoke.ts` → `npm run demo:first-run`,
+  `docs/QUICKSTART.md`). Boots the real router and walks create entity → fund → session key with caps
+  → publish an x402 resource → pay it, with the seller allowlisted first because the engine refuses
+  an unknown payee. Prints the ledger delta and, with Foundry present, settles the same amount on a
+  local Anvil escrow so the on-chain delta is shown too.
+
 - **A Base Sepolia settlement harness** (`scripts/x402-base-sepolia-proof.ts`,
   `tests/payments/base-facilitator.test.ts`, `docs/X402.md`). The harness runs the production
   `X402V2Adapter` — `acceptsFor`, verify, settle — against chain 84532 and prints the preflight
