@@ -36,6 +36,19 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 - **Payment non-reuse ahead of the debit** (`src/payments/x402-replay.ts`), keyed on the EIP-3009
   nonce for V2 and the treasury paymentId for V1. This also closes a live gap: V1 replays settled
   twice whenever the on-chain verifier had not consumed the id (sandbox and unverified paths).
+- **x402 settlement keys survive a restart** (`src/payments/x402-replay.ts`,
+  `src/db/migrations/005_payment_idempotency.sql`). The non-reuse registry was an in-process `Set`,
+  so a daemon restart re-opened every consumed `paymentId`. It is now a store interface with two
+  implementations: in-memory (dev and tests, documented as such) and Postgres keyed by
+  `x402_payment_claims.payment_key`, chosen automatically when `DATABASE_URL`/`NEON_DATABASE_URL` is
+  set. A claim is inserted `in_flight` before the engine debits, all-or-nothing across its keys, and
+  the primary key decides a race between two daemons. It is marked `committed` inside the ledger
+  transaction that writes the debit and credit (`commitTransaction({ commitClaims })`), so a claim
+  cannot outlive a rolled-back ledger write; a row left `in_flight` by a crash fails closed.
+  `tryReserve`/`commit`/`release` are async. Proven against a real PostgreSQL 18 server: two
+  concurrent claims yield one winner, a fresh registry refuses a committed key, and a ledger
+  transaction the database rejects leaves the claim in flight
+  (`tests/payments/x402-replay.test.ts`, 12 tests, run with `TEST_DATABASE_URL`).
 - **Runtime EIP-3009 capability gate.** V2 is refused on a token that cannot perform
   `transferWithAuthorization`, with the probe's evidence in the response, instead of advertising a
   challenge no payer can honour.

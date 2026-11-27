@@ -572,6 +572,8 @@ export class AbundanceBankEngine {
     idempotencyKey: string;
     counterparty?: string;
     counterpartyAddr?: string;
+    /** x402 replay keys to mark committed in the same ledger transaction. */
+    commitClaims?: string[];
   }): Promise<void> {
     if (!process.env.DATABASE_URL && !process.env.NEON_DATABASE_URL) return;
     try {
@@ -603,6 +605,7 @@ export class AbundanceBankEngine {
             idempotencyKey: `${input.idempotencyKey}-credit`,
           },
         ],
+        commitClaims: input.commitClaims,
       });
     } catch {
       // Ledger write failures must not break the in-memory fast path.
@@ -762,6 +765,11 @@ export class AbundanceBankEngine {
      * which may be an agent wallet rather than the entity's own address.
      */
     payerAddress?: `0x${string}`;
+    /**
+     * x402 replay-reservation keys owned by this settlement. The ledger marks
+     * them committed inside the transaction that writes the debit and credit.
+     */
+    claimsToCommit?: string[];
   }): Promise<{
     settled: boolean;
     reason?: string;
@@ -1060,6 +1068,7 @@ export class AbundanceBankEngine {
       idempotencyKey: `x402-${challenge.paymentId ?? transaction.id}`,
       counterparty: challenge.payeeName,
       counterpartyAddr: challenge.payeeAddress,
+      commitClaims: input.claimsToCommit,
     });
 
     // Record spend against session key daily limit (if session key was used).

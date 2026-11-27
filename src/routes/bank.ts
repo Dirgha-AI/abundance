@@ -804,14 +804,14 @@ export function createBankRouter(
 
       // Non-reuse is enforced before any debit: the EIP-3009 nonce is the token's
       // own anti-replay primitive, so a replayed header cannot buy the resource twice.
-      const reserved = x402ReplayRegistry.tryReserve([
+      const reserved = await x402ReplayRegistry.tryReserve([
         v2PaymentKey({
           network: requirements.network,
           asset: requirements.asset,
           payer,
           nonce: authorization.nonce,
         }),
-      ]);
+      ], payerAgent.entityId);
       if (!reserved.ok) {
         comp.recordEvent({
           eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
@@ -833,7 +833,7 @@ export function createBankRouter(
       let onchainTxHash: string | undefined;
       if (settlementMode === 'aevum_live') {
         if (!x402Settlement.canSettleOnchain()) {
-          reserved.reservation.release();
+          await reserved.reservation.release();
           return c.json(
             {
               error:
@@ -845,7 +845,7 @@ export function createBankRouter(
         }
         const settlement = await x402Settlement.settlePayment(payload, requirements);
         if (!settlement.success || !settlement.txHash) {
-          reserved.reservation.release();
+          await reserved.reservation.release();
           comp.recordEvent({
             eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
             actorId: payerAgent.agentId, entityId: payerAgent.entityId,
@@ -870,10 +870,11 @@ export function createBankRouter(
         onChainTxHash: onchainTxHash,
         payerAddress: payer,
         authSession: gate.enterpriseSession ?? c.get('enterpriseSession'),
+        claimsToCommit: [...reserved.reservation.keys],
       });
 
       if (!result.settled) {
-        reserved.reservation.release();
+        await reserved.reservation.release();
         comp.recordEvent({
           eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
           actorId: payerAgent.agentId, entityId: payerAgent.entityId,
@@ -894,7 +895,10 @@ export function createBankRouter(
         );
       }
 
-      reserved.reservation.commit();
+      // A durable claim is committed by the ledger transaction that writes the
+      // debit and credit (`claimsToCommit` above), so it cannot outlive a
+      // rolled-back ledger write. The in-memory store has no ledger to ride on.
+      if (x402ReplayRegistry.kind === 'memory') await reserved.reservation.commit();
 
       comp.recordEvent({
         eventType: 'treasury_write', outcome: 'allowed', actorType: 'agent',
@@ -976,7 +980,7 @@ export function createBankRouter(
 
       // Non-reuse, before the debit: a treasury-issued paymentId is credited once.
       const reserved = payload.paymentId
-        ? x402ReplayRegistry.tryReserve([v1PaymentKey(payload.paymentId)])
+        ? await x402ReplayRegistry.tryReserve([v1PaymentKey(payload.paymentId)], payload.entityId)
         : undefined;
       if (reserved && !reserved.ok) {
         comp.recordEvent({
@@ -999,10 +1003,11 @@ export function createBankRouter(
         settlementMode,
         onChainTxHash: payload.txHash,
         authSession: gate.enterpriseSession ?? c.get('enterpriseSession'),
+        claimsToCommit: reservation ? [...reservation.keys] : undefined,
       });
 
       if (!result.settled) {
-        reservation?.release();
+        await reservation?.release();
         // Compliance: log blocked x402 payment
         comp.recordEvent({
           eventType: 'treasury_write',
@@ -1033,7 +1038,8 @@ export function createBankRouter(
         );
       }
 
-      reservation?.commit();
+      // See the V2 path: a durable claim is committed inside the ledger transaction.
+      if (x402ReplayRegistry.kind === 'memory') await reservation?.commit();
 
       // x402 facilitator settlement (canonical Coinbase x402 interface).
       // In local mode this confirms the already-verified on-chain txHash; in

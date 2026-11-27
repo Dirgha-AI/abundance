@@ -53,12 +53,13 @@ current than any other document here. When it disagrees with a README, the audit
 | `src/account-abstraction/` | ERC-4337 session keys |
 | `src/payments/x402-v2.ts` | x402 V2 challenge and settlement (`@x402/*` SDK, Apache-2.0) |
 | `src/payments/x402-legacy.ts` | x402 V1 compatibility adapter |
-| `src/payments/x402-replay.ts` | `paymentId` non-reuse (in memory — open) |
+| `src/payments/x402-replay.ts` | x402 non-reuse: in-memory store for dev, Postgres `x402_payment_claims` when `DATABASE_URL` is set |
 | `src/payments/onchain-verifier.ts` | On-chain receipt and ERC-20 Transfer verification |
 | `src/compliance/sanctions.ts` | Real yente client; every failure path throws and blocks |
 | `src/compliance/` | Rate limiting, WAF, KYB, SOC 2-style logging |
-| `src/identity/` | OIDC/SAML, WebAuthn verification, RBAC roles |
+| `src/identity/` | OIDC SSO (SAML is not supported), WebAuthn verification, RBAC roles |
 | `src/db/migrations/004_audit_chain.sql` | Cross-row audit chain verification + unique `seq` |
+| `src/db/migrations/005_payment_idempotency.sql` | Durable x402 settlement keys (`x402_payment_claims`) |
 | `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, caps, dual-control kill switch |
 | `test/AbundanceTreasuryEscrow.t.sol` | Foundry behavioural tests |
 | `docs/research/` | The decision audit and the market analysis behind it |

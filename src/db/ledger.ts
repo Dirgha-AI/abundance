@@ -167,6 +167,18 @@ export class LedgerService {
         CREATE INDEX IF NOT EXISTS audit_events_seq_idx ON audit_events(seq DESC);
         CREATE INDEX IF NOT EXISTS audit_events_row_hash_idx ON audit_events(row_hash);
       `);
+      // x402 payment claims (005_payment_idempotency.sql): the durable replay registry.
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS x402_payment_claims (
+          payment_key TEXT PRIMARY KEY,
+          entity_id TEXT,
+          state TEXT NOT NULL CHECK (state IN ('in_flight','committed')),
+          claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          committed_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS x402_payment_claims_state_idx ON x402_payment_claims(state);
+        CREATE INDEX IF NOT EXISTS x402_payment_claims_entity_idx ON x402_payment_claims(entity_id);
+      `);
     } finally {
       client.release();
     }
@@ -185,6 +197,22 @@ export class LedgerService {
   private computeRowHash(prevHash: string, input: AuditEventInput, auditId: string, timestamp: string): string {
     const payload = `${prevHash}${auditId}${input.entityId}${input.actor}${input.action}${input.outcome}${input.detail}${timestamp}`;
     return createHash('sha256').update(payload).digest('hex');
+  }
+
+  /**
+   * Mark x402 claims committed as part of the caller's transaction, so a claim
+   * is only ever committed by a transaction that also wrote its debit and
+   * credit. The table is created by `init()`; if it is missing the ledger write
+   * rolls back rather than committing a claim with no entry behind it.
+   */
+  private async commitClaims(client: PoolClient, claimKeys?: string[]): Promise<void> {
+    if (!claimKeys?.length) return;
+    await client.query(
+      `UPDATE x402_payment_claims
+       SET state = 'committed', committed_at = NOW()
+       WHERE payment_key = ANY($1) AND state = 'in_flight'`,
+      [claimKeys]
+    );
   }
 
   private async withClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -257,6 +285,12 @@ export class LedgerService {
   async commitTransaction(input: {
     transaction: LedgerTransactionInput;
     entries: LedgerEntryInput[];
+    /**
+     * x402 replay keys to mark committed inside this same transaction. A claim
+     * can therefore never be committed by a transaction that did not write its
+     * debit and credit.
+     */
+    commitClaims?: string[];
   }): Promise<{ committed: boolean; transactionId: string; reason?: string }> {
     const totalCredit = input.entries.filter((e) => e.direction === 'credit').reduce((s, e) => s + e.amountMicro, 0);
     const totalDebit = input.entries.filter((e) => e.direction === 'debit').reduce((s, e) => s + e.amountMicro, 0);
@@ -293,6 +327,7 @@ export class LedgerService {
           [idempotencyKeys]
         );
         if (existing.rows.length === idempotencyKeys.length) {
+          await this.commitClaims(client, input.commitClaims);
           await client.query('COMMIT');
           return { committed: true, transactionId: input.transaction.transactionId };
         }
@@ -328,6 +363,7 @@ export class LedgerService {
           );
         }
 
+        await this.commitClaims(client, input.commitClaims);
         await client.query('COMMIT');
         return { committed: true, transactionId: input.transaction.transactionId };
       } catch (err) {
