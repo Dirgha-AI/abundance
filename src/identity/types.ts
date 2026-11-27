@@ -152,11 +152,6 @@ export interface OIDCProviderConfig {
   scopes: string[];
 }
 
-/** SAML provider configuration (placeholder structure) */
-export interface SAMLProviderConfig {
-  idpMetadataUrl: string;
-  entityId: string;
-  acsUrl: string;
-  singleSignOnUrl: string;
-  certificate: string;
-}
+// SAML is not supported: the placeholder SAMLProviderConfig interface and the
+// registerSAMLProvider surface were removed in A0.3 rather than shipping an
+// unverified SSO path. OIDC + WebAuthn are the supported enterprise mechanisms.

@@ -1,5 +1,5 @@
 /**
- * EnterpriseIdentityService — OIDC/SAML SSO + WebAuthn passkeys + RBAC.
+ * EnterpriseIdentityService — OIDC SSO + WebAuthn passkeys + RBAC (SAML is not supported).
  *
  * Works alongside BankAuthService (password / SIWE / sandbox). Adds:
  *   - WebAuthn passkey registration & authentication (passwordless)
@@ -115,7 +115,6 @@ export class EnterpriseIdentityService {
   private readonly passkeyProfiles = new Map<string, PasskeyUserProfile>();
   private readonly oidcUsers = new Map<string, OIDCUserRecord>();
   private readonly oidcProviders = new Map<string, OIDCProviderConfig>();
-  private readonly samlProviders = new Map<string, any>();
 
   // In-memory enterprise sessions (jti -> session). Production: PostgreSQL.
   private enterpriseSessions = new Map<string, EnterpriseAuthSession>();
@@ -778,11 +777,6 @@ export class EnterpriseIdentityService {
     }
     // Default to Viewer
     return 'viewer';
-  }
-
-  /** Register a SAML provider (placeholder for enterprise SAML). */
-  registerSAMLProvider(config: any): void {
-    this.samlProviders.set(config.entityId, config);
   }
 
   // ------------------------------------------------------------------
