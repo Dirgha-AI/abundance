@@ -1,13 +1,12 @@
 package bank.abundance.android.security
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import java.security.KeyStore
-import java.security.KeyStoreException
-import java.security.NoSuchAlgorithmException
-import java.security.UnrecoverableEntryException
-import java.security.cert.CertificateException
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -19,15 +18,32 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Used to store operator signing keys or MPC key shares so that even if the
  * app is compromised, keys cannot be extracted from the device.
+ *
+ * Key creation tries the strongest profile the device supports and records the
+ * fallback in logcat:
+ *   1. StrongBox-backed, usable only while the device is unlocked (API 28+)
+ *   2. TEE-backed, usable only while the device is unlocked (API 28+)
+ *   3. TEE-backed, no additional constraint (API 24-27)
+ *
+ * The key is intentionally not bound to a per-use biometric prompt: it is the
+ * at-rest encryption key for the keystore blob, so requiring auth per
+ * operation would make background signing impossible. Biometric approval for
+ * treasury actions is enforced separately by [BiometricAuthenticator] before
+ * any signing call is made.
  */
 class StrongBoxKeyStore private constructor(private val keyStore: KeyStore) {
 
     companion object {
+        private const val TAG = "StrongBoxKeyStore"
+        private const val PROVIDER = "AndroidKeyStore"
+        private const val IV_BYTES = 12
+        private const val TAG_BITS = 128
+
         @Volatile private var instance: StrongBoxKeyStore? = null
 
         fun getInstance(context: Context): StrongBoxKeyStore {
             return instance ?: synchronized(this) {
-                instance ?: StrongBoxKeyStore(KeyStore.getInstance("AndroidKeyStore")).also { instance = it }
+                instance ?: StrongBoxKeyStore(KeyStore.getInstance(PROVIDER)).also { instance = it }
             }
         }
     }
@@ -37,36 +53,58 @@ class StrongBoxKeyStore private constructor(private val keyStore: KeyStore) {
     }
 
     /**
-     * Generate or retrieve a StrongBox-backed AES key for encrypting sensitive
+     * Generate or retrieve a hardware-backed AES key for encrypting sensitive
      * data (e.g., MPC key shares, session secrets).
      */
     fun getOrCreateKey(alias: String): SecretKey {
-        return if (keyStore.containsAlias(alias)) {
+        if (keyStore.containsAlias(alias)) {
             val entry = keyStore.getEntry(alias, null) as KeyStore.SecretKeyEntry
-            entry.secretKey
-        } else {
-            val generator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES,
-                "AndroidKeyStore"
-            )
-            val specBuilder = KeyGenParameterSpec.Builder(
-                alias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-
-            // StrongBox: hardware-backed keystore. Falls back to software if unavailable.
-            try {
-                specBuilder.setIsStrongBoxBacked(true)
-            } catch (e: IllegalArgumentException) {
-                // StrongBox not available on this device; software-backed keystore used.
-            }
-
-            generator.initialize(specBuilder.build())
-            generator.generateKey()
+            return entry.secretKey
         }
+
+        var lastFailure: Exception? = null
+        for (profile in creationProfiles()) {
+            try {
+                return generateKey(alias, profile.strongBox, profile.unlockedDeviceRequired)
+            } catch (e: Exception) {
+                lastFailure = e
+                Log.w(TAG, "Key profile strongBox=${profile.strongBox} " +
+                    "unlockedDeviceRequired=${profile.unlockedDeviceRequired} unavailable: ${e.message}")
+            }
+        }
+        throw IllegalStateException("No Android Keystore profile could create key '$alias'", lastFailure)
+    }
+
+    private data class KeyProfile(val strongBox: Boolean, val unlockedDeviceRequired: Boolean)
+
+    private fun creationProfiles(): List<KeyProfile> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return listOf(KeyProfile(strongBox = false, unlockedDeviceRequired = false))
+        }
+        return listOf(
+            KeyProfile(strongBox = true, unlockedDeviceRequired = true),
+            KeyProfile(strongBox = false, unlockedDeviceRequired = true),
+            KeyProfile(strongBox = false, unlockedDeviceRequired = false)
+        )
+    }
+
+    private fun generateKey(alias: String, strongBox: Boolean, unlockedDeviceRequired: Boolean): SecretKey {
+        val specBuilder = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            specBuilder.setIsStrongBoxBacked(strongBox)
+            specBuilder.setUnlockedDeviceRequired(unlockedDeviceRequired)
+        }
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+        generator.init(specBuilder.build())
+        return generator.generateKey()
     }
 
     /**
@@ -76,9 +114,9 @@ class StrongBoxKeyStore private constructor(private val keyStore: KeyStore) {
     fun encrypt(alias: String, plaintext: String): String {
         val key = getOrCreateKey(alias)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val iv = ByteArray(12)
-        java.security.SecureRandom().nextBytes(iv)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        val iv = ByteArray(IV_BYTES)
+        SecureRandom().nextBytes(iv)
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         return android.util.Base64.encodeToString(iv + ciphertext, android.util.Base64.NO_WRAP)
     }
@@ -89,23 +127,19 @@ class StrongBoxKeyStore private constructor(private val keyStore: KeyStore) {
     fun decrypt(alias: String, ciphertextB64: String): String {
         val key = getOrCreateKey(alias)
         val combined = android.util.Base64.decode(ciphertextB64, android.util.Base64.NO_WRAP)
-        val iv = combined.copyOfRange(0, 12)
-        val ciphertext = combined.copyOfRange(12, combined.size)
+        val iv = combined.copyOfRange(0, IV_BYTES)
+        val ciphertext = combined.copyOfRange(IV_BYTES, combined.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
         val plaintext = cipher.doFinal(ciphertext)
         return String(plaintext, Charsets.UTF_8)
     }
 
     /**
-     * Delete a key from the Keystore.
+     * Delete a key from the Keystore. Returns true once the alias is gone.
      */
     fun deleteKey(alias: String): Boolean {
-        return keyStore.deleteEntry(alias)
+        keyStore.deleteEntry(alias)
+        return !keyStore.containsAlias(alias)
     }
 }
-
-/**
- * Errors thrown by StrongBoxKeyStore.
- */
-class KeyStoreException(msg: String, cause: Throwable? = null) : Exception(msg, cause)

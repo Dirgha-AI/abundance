@@ -22,3 +22,7 @@
 
 # Keep AndroidX
 -keep class androidx.** { *; }
+
+# Ktor's logging hooks reference slf4j. It is an optional backend, not a
+# dependency of this app, so R8 must not treat its absence as an error.
+-dontwarn org.slf4j.**

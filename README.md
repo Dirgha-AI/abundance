@@ -211,6 +211,8 @@ Current release: **0.2.0 (2026-11-27)** — a hardening release. The Arniko pre-
 
 What is verified, what is still simulated, and the operator upgrade notes are in [`docs/RELEASE_0.2.0.md`](./docs/RELEASE_0.2.0.md). The short version: the treasury engine, the Solidity escrow, auth/RBAC and the ledger are tested; Lit MPC custody, WebAuthn/OIDC, sanctions screening and the Android app are **not** production-ready; there is no third-party smart-contract audit and no SOC 2 certification. Do not run real funds on this release.
 
+The native Android client now compiles (`./gradlew assembleDebug` in `android/`) but has never been run on a device, and push, TLS pinning and Play Integrity are not wired to real credentials yet — see [`docs/ANDROID_BUILD.md`](./docs/ANDROID_BUILD.md) for exactly what works and what is still a stub.
+
 ## Roadmap
 
 The path from this prototype to an enterprise deployment is documented in [`ENTERPRISE_ROADMAP.md`](./ENTERPRISE_ROADMAP.md): deployment (Coolify), secrets (Infisical), CI (Woodpecker), observability (SigNoz), contract analysis (Slither/Echidna), real MPC custody, and sanctions screening (OpenSanctions) — each mapped to a mature open-source tool with a clear "integrate, don't reinvent" rationale. Those are plans, not shipped features; the roadmap marks each item's current state.

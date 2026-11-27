@@ -4,11 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.google.android.play.core.integrity.IntegrityManagerFactory
-import com.google.android.play.core.integrity.model.IntegrityTokenResponse
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.google.android.play.core.integrity.IntegrityTokenRequest
 
 /**
  * PlayIntegrityChecker gates treasury API requests using the Google Play
@@ -17,7 +13,6 @@ import kotlinx.coroutines.withContext
 class PlayIntegrityChecker(private val context: Context) {
 
     private val integrityManager = IntegrityManagerFactory.create(context)
-    private val scope = CoroutineScope(Dispatchers.Main)
     private val handler = Handler(Looper.getMainLooper())
 
     /** Nonce passed to Play Integrity to bind the token to this session. */
@@ -26,7 +21,7 @@ class PlayIntegrityChecker(private val context: Context) {
     /**
      * Request an integrity token from Google Play. The token should be sent
      * with each treasury API request as a Bearer-style header
-     * (`X-Play-Integrity`).
+     * (`X-Play-Integrity`). Callbacks run on the main thread.
      */
     fun requestIntegrityToken(
         nonce: String,
@@ -34,17 +29,14 @@ class PlayIntegrityChecker(private val context: Context) {
         onFailure: (error: String) -> Unit
     ) {
         currentNonce = nonce
-        scope.launch {
-            try {
-                val response = withContext(Dispatchers.IO) {
-                    integrityManager.requestIntegrityToken(nonce)
-                }
-                val token = response.tokenResult
-                handler.post { onSuccess(token) }
-            } catch (e: Exception) {
+        val request = IntegrityTokenRequest.builder()
+            .setNonce(nonce)
+            .build()
+        integrityManager.requestIntegrityToken(request)
+            .addOnSuccessListener { response -> handler.post { onSuccess(response.token()) } }
+            .addOnFailureListener { e ->
                 handler.post { onFailure(e.message ?: "Integrity check failed") }
             }
-        }
     }
 
     /** Get the current nonce (should be generated server-side per session). */
