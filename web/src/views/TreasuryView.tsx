@@ -272,7 +272,7 @@ export const TreasuryView: React.FC<TreasuryViewProps> = ({
                     {shortAddress(agent.walletAddress, 6, 4)}
                   </td>
                   <td className="px-5 py-3.5 text-right font-mono text-xs font-medium text-[#0F766E] tabular-nums">
-                    {agent.reputationScore}/100
+                    {agent.validationMethod}
                   </td>
                   <td className="px-5 py-3.5 text-right font-mono text-xs text-[#0D1117] tabular-nums">
                     {formatTusd8(agent.spentTodayMicro)} tUSD8

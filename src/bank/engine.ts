@@ -194,7 +194,6 @@ export class AbundanceBankEngine {
         role: 'treasury_manager',
         walletAddress: '0x9A8f2C4410dE3B1e6a235B9f9F0147C90e31B4A2',
         capabilities: ['policy-enforcement', 'payroll-dispatch', 'escrow-settlement'],
-        reputationScore: 99,
         validationMethod: 'commit-reveal',
         spentTodayMicro: toMicroTusd8(120),
         earnedTotalMicro: toMicroTusd8(4_200),
@@ -208,7 +207,6 @@ export class AbundanceBankEngine {
         role: 'robot_amr',
         walletAddress: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
         capabilities: ['pallet-transport', 'x402-charging', 'lidar-mapping'],
-        reputationScore: 96,
         validationMethod: 'tee',
         spentTodayMicro: toMicroTusd8(42.5),
         earnedTotalMicro: toMicroTusd8(1_890),
@@ -222,7 +220,6 @@ export class AbundanceBankEngine {
         role: 'drone',
         walletAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
         capabilities: ['thermal-inspection', 'solar-farm-audit', 'airspace-tolls'],
-        reputationScore: 94,
         validationMethod: 'commit-reveal',
         spentTodayMicro: toMicroTusd8(22),
         earnedTotalMicro: toMicroTusd8(3_150),
@@ -236,7 +233,6 @@ export class AbundanceBankEngine {
         role: 'compute_agent',
         walletAddress: '0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db',
         capabilities: ['h100-routing', 'inference-batching', 'commit-reveal-verifier'],
-        reputationScore: 98,
         validationMethod: 'stake',
         spentTodayMicro: toMicroTusd8(320),
         earnedTotalMicro: toMicroTusd8(9_850),
@@ -256,7 +252,6 @@ export class AbundanceBankEngine {
         description: 'Automated inductive docking, 80% SoC rapid charge, and thermal battery health attestation.',
         priceMicro: toMicroTusd8(14.5),
         unit: 'per session',
-        erc8004Trust: 98,
         endpointPath: '/api/x402/resource/mkt-charge-bay-12',
         mode: 'buy',
         fulfilledCount: 412,
@@ -271,7 +266,6 @@ export class AbundanceBankEngine {
         description: 'Live 3D point-cloud corridor map refreshed every 5 seconds for autonomous ground navigation.',
         priceMicro: toMicroTusd8(42),
         unit: 'per corridor pack',
-        erc8004Trust: 95,
         endpointPath: '/api/x402/resource/mkt-lidar-tile-sf',
         mode: 'buy',
         fulfilledCount: 189,
@@ -286,7 +280,6 @@ export class AbundanceBankEngine {
         description: 'Deterministic batched VLA model inference with commit-reveal output hash verification.',
         priceMicro: toMicroTusd8(68),
         unit: 'per 10k frames',
-        erc8004Trust: 99,
         endpointPath: '/api/x402/resource/mkt-h100-vision-slice',
         mode: 'buy',
         fulfilledCount: 628,
@@ -301,7 +294,6 @@ export class AbundanceBankEngine {
         description: 'Automated bay diagnostics and firmware calibration certificate signed via ERC-8004.',
         priceMicro: toMicroTusd8(115),
         unit: 'per unit service',
-        erc8004Trust: 93,
         endpointPath: '/api/x402/resource/mkt-actuator-calibration',
         mode: 'buy',
         fulfilledCount: 74,
@@ -316,7 +308,6 @@ export class AbundanceBankEngine {
         description: 'Earn tUSD8 immediately upon submitting signed thermal anomaly map from an ERC-8004 drone.',
         priceMicro: toMicroTusd8(240),
         unit: 'fixed bounty',
-        erc8004Trust: 97,
         endpointPath: '/api/x402/resource/mkt-bounty-solar-scan',
         mode: 'bounty',
         fulfilledCount: 19,
@@ -331,7 +322,6 @@ export class AbundanceBankEngine {
         description: 'AMR fleet job: scan 180 warehouse bays and publish signed Merkle inventory proof.',
         priceMicro: toMicroTusd8(175),
         unit: 'fixed bounty',
-        erc8004Trust: 96,
         endpointPath: '/api/x402/resource/mkt-bounty-night-sort',
         mode: 'bounty',
         fulfilledCount: 31,
@@ -447,7 +437,7 @@ export class AbundanceBankEngine {
         policyChecks: [
           { rule: 'Kill Switch', passed: true, detail: 'Disarmed' },
           { rule: 'Per-Tx Cap', passed: true, detail: '14.50 <= 1000.00 tUSD8' },
-          { rule: 'ERC-8004 Payee Trust', passed: true, detail: 'Score 98/100 verified' },
+          { rule: 'Payee Settlement History', passed: true, detail: '1 settled payment on record; last 2026-11-21' },
         ],
         timestamp: '2026-11-21T14:22:00.000Z',
       },
@@ -486,7 +476,7 @@ export class AbundanceBankEngine {
         actor: 'AMR-Unit-07 · Warehouse Rover',
         action: 'X402_PAYMENT_SETTLED',
         outcome: 'allowed',
-        detail: 'Settled 14.50 tUSD8 to VoltDock Station #12 after ERC-8004 trust & cap verification.',
+        detail: 'Settled 14.50 tUSD8 to VoltDock Station #12 after settlement-history & cap verification.',
         timestamp: '2026-11-21T14:22:00.000Z',
       },
     ];
@@ -517,6 +507,26 @@ export class AbundanceBankEngine {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error(`Agent ${agentId} not found`);
     return agent;
+  }
+
+  /**
+   * Real settlement history for a payee, derived from this entity's settled outbound
+   * ledger transactions. Returns undefined for an unknown payee — no fabricated score.
+   */
+  payeeSettlementStats(payeeAddress: string): { settledCount: number; lastSettledAt: string } | undefined {
+    const normalized = payeeAddress.toLowerCase();
+    const settled = this.ledger.filter(
+      (tx) =>
+        tx.direction === 'outbound' &&
+        tx.status === 'settled' &&
+        tx.counterpartyAddress?.toLowerCase() === normalized
+    );
+    if (settled.length === 0) return undefined;
+    const lastSettledAt = settled
+      .map((tx) => tx.timestamp)
+      .sort()
+      .at(-1) as string;
+    return { settledCount: settled.length, lastSettledAt };
   }
 
   private recordAudit(
@@ -641,8 +651,7 @@ export class AbundanceBankEngine {
   evaluateOutboundPolicy(
     entity: AutonomousEntity,
     amountMicro: number,
-    payeeAddress: string,
-    payeeReputation = 90
+    payeeAddress: string
   ): { allowed: boolean; reason?: string; checks: PolicyCheckResult[] } {
     const checks: PolicyCheckResult[] = [];
 
@@ -674,11 +683,17 @@ export class AbundanceBankEngine {
       detail: `Available ${formatTusd8(entity.tusd8BalanceMicro)} tUSD8`,
     });
 
-    const trustOk = payeeReputation >= 70;
+    const payeeStats = this.payeeSettlementStats(payeeAddress);
+    const inList = entity.allowlistedPayees.some((a) => a.toLowerCase() === payeeAddress.toLowerCase());
+    const trustOk = inList || payeeStats !== undefined;
     checks.push({
-      rule: 'ERC-8004 Payee Trust',
+      rule: 'Payee Settlement History',
       passed: trustOk,
-      detail: `Counterparty reputation ${payeeReputation}/100 (min 70)`,
+      detail: inList
+        ? 'Payee verified in entity allowlist'
+        : trustOk
+          ? `${payeeStats!.settledCount} settled outbound payment(s) on record; last ${payeeStats!.lastSettledAt.slice(0, 10)}`
+          : 'No settled outbound payment or allowlist entry for this payee — refuse, do not default to a pass',
     });
 
     if (entity.enforceAllowlist) {
@@ -721,7 +736,7 @@ export class AbundanceBankEngine {
       payeeName: listing.sellerName,
       payeeAddress: listing.sellerAddress,
       payeeErc8004Id: erc8004Id,
-      payeeReputation: listing.erc8004Trust,
+      payeeSettlementCount: this.payeeSettlementStats(listing.sellerAddress)?.settledCount ?? 0,
       payeeChecksum: computePayeeChecksum(listing.sellerAddress, erc8004Id),
       expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     };
@@ -768,12 +783,7 @@ export class AbundanceBankEngine {
       this.createX402Challenge(input.resourceId);
 
     const mode: SettlementMode = input.settlementMode ?? 'sandbox';
-    const policy = this.evaluateOutboundPolicy(
-      entity,
-      challenge.amountMicro,
-      challenge.payeeAddress,
-      challenge.payeeReputation
-    );
+    const policy = this.evaluateOutboundPolicy(entity, challenge.amountMicro, challenge.payeeAddress);
 
     if (!policy.allowed) {
       const blockedTx: LedgerTransaction = {
@@ -1098,7 +1108,6 @@ export class AbundanceBankEngine {
       description: input.description.trim(),
       priceMicro: toMicroTusd8(input.priceTusd8),
       unit: input.unit.trim() || 'per job',
-      erc8004Trust: agent.reputationScore,
       endpointPath: `/api/x402/resource/${id}`,
       mode: 'buy',
       fulfilledCount: 0,
@@ -1203,7 +1212,7 @@ export class AbundanceBankEngine {
     this.requirePermission(input.authSession, 'escrow:create');
     this.enforceEntityScope(input.authSession, entity.id);
 
-    const policy = this.evaluateOutboundPolicy(entity, amountMicro, input.workerAddress, 95);
+    const policy = this.evaluateOutboundPolicy(entity, amountMicro, input.workerAddress);
     if (!policy.allowed) {
       const blockedTx: LedgerTransaction = {
         id: `tx-${randomUUID().slice(0, 8)}`,
@@ -1670,7 +1679,7 @@ export class AbundanceBankEngine {
     }
 
     for (const sch of activeSchedules) {
-      const policy = this.evaluateOutboundPolicy(entity, sch.amountMicro, sch.payeeAddress, 95);
+      const policy = this.evaluateOutboundPolicy(entity, sch.amountMicro, sch.payeeAddress);
       if (!policy.allowed) {
         const btx: LedgerTransaction = {
           id: `tx-${randomUUID().slice(0, 8)}`,
@@ -1807,7 +1816,6 @@ export class AbundanceBankEngine {
       role: 'treasury_manager',
       walletAddress: treasuryAddress,
       capabilities: ['autonomous-treasury', 'x402-commerce', 'escrow-settlement'],
-      reputationScore: 95,
       validationMethod: 'commit-reveal',
       spentTodayMicro: 0,
       earnedTotalMicro: 0,

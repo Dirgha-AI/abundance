@@ -34,7 +34,6 @@ export interface AgentPassport {
   role: AgentRole;
   walletAddress: `0x${string}`;
   capabilities: string[];
-  reputationScore: number;
   validationMethod: 'commit-reveal' | 'tee' | 'stake';
   spentTodayMicro: number;
   earnedTotalMicro: number;
@@ -53,7 +52,6 @@ export interface MarketListing {
   description: string;
   priceMicro: number;
   unit: string;
-  erc8004Trust: number;
   endpointPath: string;
   mode: 'buy' | 'bounty';
   fulfilledCount: number;
@@ -159,7 +157,8 @@ export interface X402Challenge {
   payeeName: string;
   payeeAddress: `0x${string}`;
   payeeErc8004Id: string;
-  payeeReputation: number;
+  /** Settled outbound payments to this payee on record in the ledger (0 for an unknown payee) */
+  payeeSettlementCount: number;
   payeeChecksum: string;
   expiresAt: string;
 }

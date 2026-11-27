@@ -282,10 +282,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-[#59636E]">
-                      {categoryLabel(item.category)} · ERC-8004 Trust{' '}
-                      <span className="font-mono font-semibold text-[#0F766E] tabular-nums">
-                        {item.erc8004Trust}/100
-                      </span>
+                      {categoryLabel(item.category)} · {item.fulfilledCount} fulfilments
                     </p>
                     <h2 className="text-base font-semibold text-[#0D1117]">{item.title}</h2>
                   </div>

@@ -1306,8 +1306,8 @@ Two smaller cuts, recorded because they are the same failure mode:
 
 - **"WORM audit export"** counts rows and uploads nothing, so the copy describes the hash chain, which
   is real, and calls the export a seam.
-- **"ERC-8004 Payee Trust 98/100 verified"** is a literal in `src/bank/engine.ts` and a registry no
-  ERC-8004 client can read. It appears nowhere except as an open defect on `/security`.
+- **"ERC-8004 Payee Trust 98/100 verified"** was removed from `src/bank/engine.ts` on 2026-11-27; the
+  outbound-payment policy now checks real settlement history from the ledger instead of a score.
 
 ---
 
