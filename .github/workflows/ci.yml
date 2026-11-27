@@ -6,12 +6,12 @@ on:
   pull_request:
     branches: [main]
 
-# Runs on the project's own self-hosted runner (`dirgha-server`), because
-# hosted minutes are exhausted. Self-hosted runners are unmetered.
-# The runner is labelled self-hosted + linux + x64; see docs/CI.md.
+# Runs on the project's own self-hosted runner (`dirgha-server`), because hosted
+# minutes are exhausted. Self-hosted runners are unmetered.
+# The runner carries the labels self-hosted + linux + x64; see docs/CI.md.
 #
-# Only run this on branches you trust: a self-hosted runner executes whatever
-# the workflow says on a machine you control.
+# Only run this on branches you trust: a self-hosted runner executes whatever the
+# workflow says on a machine you control.
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -22,29 +22,16 @@ jobs:
     name: Release gate
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: abundance_protocol
-        # 5432 is already taken on the runner host, so publish on 5433.
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5433/abundance_protocol
     steps:
       - uses: actions/checkout@v4
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      # No DATABASE_URL here on purpose. The default suite asserts the in-memory
+      # ledger and audit paths; a database URL in the ambient environment changes
+      # what those tests exercise. The PostgreSQL path is covered separately by
+      # tests/e2e-postgres.ts after `docs/CI.md`'s migration step.
       - name: Release gates (typecheck, tests, contracts, build, audit)
         run: |
           export PATH="$HOME/.foundry/bin:$PATH"

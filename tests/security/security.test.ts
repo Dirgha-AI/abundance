@@ -220,14 +220,27 @@ describe('BankAuthService — Authentication', () => {
 
 describe('LedgerService — Double-Entry Accounting', () => {
   let LedgerService: any;
+  let savedDatabaseUrl: string | undefined;
+  let savedNeonUrl: string | undefined;
 
   beforeEach(async () => {
+    // These tests assert the in-memory fallback, which the service only takes
+    // when no database URL is present. Scrub it explicitly so the suite means
+    // the same thing whether or not CI supplies a PostgreSQL connection.
+    savedDatabaseUrl = process.env.DATABASE_URL;
+    savedNeonUrl = process.env.NEON_DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    delete process.env.NEON_DATABASE_URL;
     const mod = await import('../../src/db/ledger.js');
     LedgerService = mod.LedgerService;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    if (savedDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = savedDatabaseUrl;
+    if (savedNeonUrl === undefined) delete process.env.NEON_DATABASE_URL;
+    else process.env.NEON_DATABASE_URL = savedNeonUrl;
   });
 
   describe('in-memory fallback mode', () => {
