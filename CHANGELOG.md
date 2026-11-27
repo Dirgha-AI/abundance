@@ -18,6 +18,25 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
+### Fixed
+
+- **Audit chain detects excision.** The integrity view recomputed each row's hash from that row's own
+  `prev_hash`, so editing a row was caught but deleting one was not: drop a middle row and every
+  remaining row still validated. `src/db/migrations/004_audit_chain.sql` chains each row against the
+  hash actually stored on its predecessor and exposes `link_valid` and `content_valid` separately.
+  Verified on PostgreSQL 16 with `test/fixtures/audit_chain_check.sql` (edit → detected by both views;
+  deletion → detected only by the new one).
+- **Audit appends are serialized.** `recordAudit` read `MAX(seq)` and inserted with no lock, so two
+  concurrent writers could claim the same sequence and fork the chain. It now allocates inside a
+  transaction holding an advisory lock, and a unique index on `seq` turns any lost race into an error
+  instead of a silent fork.
+
+### Added
+
+- `docs/research/` — a decision audit of the stack against the 2026 market
+  (`VERDICTS.md`, `SETTLEMENT.md`, `CUSTODY.md`, `POLICY_COMPLIANCE.md`, `MARKET_POSITION.md`,
+  `OSS_INTEGRATION.md`), each finding labelled verified-here or researched-externally.
+
 ### Fixed — Android client compiles
 
 - `android/` now builds: `./gradlew assembleDebug` produces a 15 MB debug APK and

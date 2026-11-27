@@ -4,6 +4,9 @@ import { Pool, type PoolClient, type QueryResult } from 'pg';
 /** micro-tUSD8 (6 decimals): 1_000_000 = 1.00 tUSD8 */
 export type MicroTusd8 = number;
 
+/** Advisory lock key serializing audit-chain appends (any constant works, it must only be stable). */
+const AUDIT_CHAIN_LOCK_KEY = 8_120_240_001;
+
 export type LedgerDirection = 'debit' | 'credit';
 export type LedgerTxType =
   | 'x402'
@@ -439,22 +442,34 @@ export class LedgerService {
     }
 
     return this.withClient(async (client) => {
-      // Get current max seq and prev hash atomically
-      const res = await client.query(`SELECT COALESCE(MAX(seq), 0) AS max_seq FROM audit_events`);
-      const maxSeq = Number(res.rows[0].max_seq);
-      const seq = maxSeq + 1;
+      // Allocate the sequence and read the predecessor under one lock: without it two concurrent
+      // writers read the same MAX(seq), both chain onto the same predecessor, and the chain forks.
+      // The unique index on seq (004_audit_chain.sql) turns a lost race into an error rather than
+      // a silent fork, but the lock is what makes the append actually serialized.
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT pg_advisory_xact_lock(${AUDIT_CHAIN_LOCK_KEY})`);
 
-      const prevRow = maxSeq === 0 ? null : await client.query(`SELECT row_hash FROM audit_events WHERE seq = $1`, [maxSeq]);
-      const prevHash = prevRow?.rows[0]?.row_hash ?? '';
+        const res = await client.query(`SELECT COALESCE(MAX(seq), 0) AS max_seq FROM audit_events`);
+        const maxSeq = Number(res.rows[0].max_seq);
+        const seq = maxSeq + 1;
 
-      const rowHash = this.computeRowHash(prevHash, input, auditId, timestamp);
+        const prevRow = maxSeq === 0 ? null : await client.query(`SELECT row_hash FROM audit_events WHERE seq = $1`, [maxSeq]);
+        const prevHash = prevRow?.rows[0]?.row_hash ?? '';
 
-      await client.query(
-        `INSERT INTO audit_events (audit_id, entity_id, actor, action, outcome, detail, timestamp, prev_hash, row_hash, seq)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [auditId, input.entityId, input.actor, input.action, input.outcome, input.detail, timestamp, prevHash, rowHash, seq]
-      );
-      return { auditId, rowHash, seq };
+        const rowHash = this.computeRowHash(prevHash, input, auditId, timestamp);
+
+        await client.query(
+          `INSERT INTO audit_events (audit_id, entity_id, actor, action, outcome, detail, timestamp, prev_hash, row_hash, seq)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [auditId, input.entityId, input.actor, input.action, input.outcome, input.detail, timestamp, prevHash, rowHash, seq]
+        );
+        await client.query('COMMIT');
+        return { auditId, rowHash, seq };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
     });
   }
 
