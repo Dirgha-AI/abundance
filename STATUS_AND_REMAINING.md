@@ -10,7 +10,7 @@
 | Check | Command | Result (run 2026-11-27) |
 |-------|---------|--------------------------|
 | Typecheck | `npx tsc --noEmit` | Clean — 0 errors |
-| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | 271 tests passed, 20 files, 0 failed |
+| Test suite | `npx vitest run` | 271 tests passed, 20 files, 0 failed |
 | Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
 | Arniko fail-closed gate | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
 | Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |

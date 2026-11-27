@@ -66,7 +66,7 @@ Every result below was produced by running the command in this repository at `ma
 | Gate | Exact command | Observed result |
 |---|---|---|
 | TypeScript typecheck | `npx tsc --noEmit` | Clean — 0 errors |
-| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | **271 tests passed, 20 files**, 0 failed |
+| Test suite | `npx vitest run` | **271 tests passed, 20 files**, 0 failed |
 | Security gate (fail-closed) | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
 | Startup durability guard | `npx vitest run tests/security/startup-durability.test.ts` | 3 tests passed |
 | Reputation write authorization | `D:\programs\foundry\forge.exe test --match-contract ReputationRegistryAuthTest` | 6 tests passed |

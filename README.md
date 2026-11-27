@@ -78,7 +78,7 @@ Run them yourself:
 ```bash
 npm install
 npx tsc --noEmit                                        # 0 errors
-npx vitest run --maxWorkers=1 --minWorkers=1            # 271 passing (lower the workers on a small machine)
+npx vitest run                                          # 271 passing (add --maxWorkers=1 on a small machine)
 forge test                                              # 20 passing across 3 suites (Foundry lives at D:\programs\foundry on the maintainer's Windows box)
 npm run build                                           # vite build && tsc
 ```
