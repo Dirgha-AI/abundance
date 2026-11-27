@@ -1012,6 +1012,3 @@ export class FirecrackerHardening {
     console.log(`[INFO] Unregistered VM ${vmId}`);
   }
 }
-
-// Export interfaces for external use
-export { EgressPolicy, ResourceLimits, VMStats };

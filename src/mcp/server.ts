@@ -17,13 +17,226 @@
  *   - propose_kill_switch — propose a 2-of-3 custody kill-switch toggle
  *   - list_proposals   — pending custody proposals for an entity
  *
+ * Tools are registered on the protocol handlers directly rather than through
+ * `McpServer.tool()`. The SDK's `ToolCallback` type instantiates enough of the
+ * zod v3/v4 compatibility graph to exceed TypeScript's instantiation depth
+ * (TS2589) under `strict`, which made this file unrepresentable to `tsc`.
+ * Argument validation is unchanged: every handler parses its input with the
+ * same zod schema before calling the engine.
+ *
  * Run: `npx tsx src/mcp/server.ts` (stdio transport).
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AbundanceBankEngine } from '../bank/engine.js';
+
+interface TreasuryTool {
+  definition: Tool;
+  run: (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>;
+}
+
+function text(value: unknown): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
+}
+
+function failure(message: string): CallToolResult {
+  return { content: [{ type: 'text', text: message }], isError: true };
+}
+
+function thrown(err: unknown): CallToolResult {
+  return failure(`Error: ${err instanceof Error ? err.message : String(err)}`);
+}
+
+const getStateInput = z.object({ entityId: z.string().optional() });
+const getEntityInput = z.object({ entityId: z.string() });
+const listListingsInput = z.object({ category: z.string().optional() });
+const createEscrowInput = z.object({
+  entityId: z.string(),
+  payerAgentId: z.string(),
+  workerName: z.string(),
+  workerAddress: z.string(),
+  description: z.string(),
+  amountTusd8: z.number(),
+});
+const proposeKillSwitchInput = z.object({
+  entityId: z.string(),
+  killSwitchActive: z.boolean(),
+  proposedBy: z.string(),
+});
+const listProposalsInput = z.object({ entityId: z.string() });
+
+function treasuryTools(bank: AbundanceBankEngine): TreasuryTool[] {
+  return [
+    {
+      definition: {
+        name: 'get_state',
+        description:
+          'Get the full Abundance Bank treasury snapshot (entities, agents, escrows, schedules, ledger). Optionally scope to an entityId.',
+        inputSchema: {
+          type: 'object',
+          properties: { entityId: { type: 'string' } },
+          additionalProperties: false,
+        },
+      },
+      run: (args) => {
+        const parsed = getStateInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        const entityId = parsed.data.entityId;
+        const snapshot = bank.getSnapshot();
+        if (!entityId) return text(snapshot);
+        return text({
+          ...snapshot,
+          entities: snapshot.entities.filter((e) => e.id === entityId),
+          agents: snapshot.agents.filter((a) => a.entityId === entityId),
+          escrows: snapshot.escrows.filter((e) => e.entityId === entityId),
+          schedules: snapshot.schedules.filter((s) => s.entityId === entityId),
+          ledger: snapshot.ledger.filter((t) => t.entityId === entityId),
+        });
+      },
+    },
+    {
+      definition: {
+        name: 'get_entity',
+        description: "Get one entity's policy and balances by ID.",
+        inputSchema: {
+          type: 'object',
+          properties: { entityId: { type: 'string' } },
+          required: ['entityId'],
+          additionalProperties: false,
+        },
+      },
+      run: (args) => {
+        const parsed = getEntityInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        try {
+          return text(bank.getEntity(parsed.data.entityId));
+        } catch (err) {
+          return thrown(err);
+        }
+      },
+    },
+    {
+      definition: {
+        name: 'list_listings',
+        description: 'List marketplace listings (optionally filtered by category).',
+        inputSchema: {
+          type: 'object',
+          properties: { category: { type: 'string' } },
+          additionalProperties: false,
+        },
+      },
+      run: (args) => {
+        const parsed = listListingsInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        const { category } = parsed.data;
+        const snapshot = bank.getSnapshot();
+        const listings = category
+          ? snapshot.listings.filter((l) => l.category === category)
+          : snapshot.listings;
+        return text(listings);
+      },
+    },
+    {
+      definition: {
+        name: 'create_escrow',
+        description:
+          'Lock funds in a 70/20/10 compute escrow (requires an authorized session in production; this MCP path is for agent-initiated drafts).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            entityId: { type: 'string' },
+            payerAgentId: { type: 'string' },
+            workerName: { type: 'string' },
+            workerAddress: { type: 'string' },
+            description: { type: 'string' },
+            amountTusd8: { type: 'number' },
+          },
+          required: [
+            'entityId',
+            'payerAgentId',
+            'workerName',
+            'workerAddress',
+            'description',
+            'amountTusd8',
+          ],
+          additionalProperties: false,
+        },
+      },
+      run: async (args) => {
+        const parsed = createEscrowInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        const { entityId, payerAgentId, workerName, workerAddress, description, amountTusd8 } =
+          parsed.data;
+        try {
+          const result = await bank.createEscrowJob({
+            entityId,
+            payerAgentId,
+            workerName,
+            workerAddress: workerAddress as `0x${string}`,
+            description,
+            amountTusd8,
+          });
+          return text(result);
+        } catch (err) {
+          return thrown(err);
+        }
+      },
+    },
+    {
+      definition: {
+        name: 'propose_kill_switch',
+        description:
+          'Propose a 2-of-3 custody kill-switch toggle. The proposer must be a signer on the entity policy.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            entityId: { type: 'string' },
+            killSwitchActive: { type: 'boolean' },
+            proposedBy: { type: 'string' },
+          },
+          required: ['entityId', 'killSwitchActive', 'proposedBy'],
+          additionalProperties: false,
+        },
+      },
+      run: async (args) => {
+        const parsed = proposeKillSwitchInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        const { entityId, killSwitchActive, proposedBy } = parsed.data;
+        try {
+          const result = await bank.proposeKillSwitchToggle({
+            entityId,
+            killSwitchActive,
+            proposedBy,
+          });
+          return text(result);
+        } catch (err) {
+          return thrown(err);
+        }
+      },
+    },
+    {
+      definition: {
+        name: 'list_proposals',
+        description: 'List pending 2-of-3 custody proposals for an entity.',
+        inputSchema: {
+          type: 'object',
+          properties: { entityId: { type: 'string' } },
+          required: ['entityId'],
+          additionalProperties: false,
+        },
+      },
+      run: (args) => {
+        const parsed = listProposalsInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        return text(bank.listPendingCustodyProposals(parsed.data.entityId));
+      },
+    },
+  ];
+}
 
 export function createAbundanceMcpServer(
   bank: AbundanceBankEngine = new AbundanceBankEngine()
@@ -33,113 +246,18 @@ export function createAbundanceMcpServer(
     version: '2.0.0',
   });
 
-  server.tool(
-    'get_state',
-    'Get the full Abundance Bank treasury snapshot (entities, agents, escrows, schedules, ledger). Optionally scope to an entityId.',
-    { entityId: z.string().optional() },
-    async ({ entityId }) => {
-      const snapshot = bank.getSnapshot();
-      if (!entityId) {
-        return { content: [{ type: 'text', text: JSON.stringify(snapshot, null, 2) }] };
-      }
-      const scoped = {
-        ...snapshot,
-        entities: snapshot.entities.filter((e) => e.id === entityId),
-        agents: snapshot.agents.filter((a) => a.entityId === entityId),
-        escrows: snapshot.escrows.filter((e) => e.entityId === entityId),
-        schedules: snapshot.schedules.filter((s) => s.entityId === entityId),
-        ledger: snapshot.ledger.filter((t) => t.entityId === entityId),
-      };
-      return { content: [{ type: 'text', text: JSON.stringify(scoped, null, 2) }] };
-    }
-  );
+  const tools = treasuryTools(bank);
+  const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
 
-  server.tool(
-    'get_entity',
-    "Get one entity's policy and balances by ID.",
-    { entityId: z.string() },
-    async ({ entityId }) => {
-      try {
-        const entity = bank.getEntity(entityId);
-        return { content: [{ type: 'text', text: JSON.stringify(entity, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: 'text', text: `Error: ${(err as Error).message}` }], isError: true };
-      }
-    }
-  );
-
-  server.tool(
-    'list_listings',
-    'List marketplace listings (optionally filtered by category).',
-    { category: z.string().optional() },
-    async ({ category }) => {
-      const snapshot = bank.getSnapshot();
-      const listings = category
-        ? snapshot.listings.filter((l) => l.category === category)
-        : snapshot.listings;
-      return { content: [{ type: 'text', text: JSON.stringify(listings, null, 2) }] };
-    }
-  );
-
-  server.tool(
-    'create_escrow',
-    'Lock funds in a 70/20/10 compute escrow (requires an authorized session in production; this MCP path is for agent-initiated drafts).',
-    {
-      entityId: z.string(),
-      payerAgentId: z.string(),
-      workerName: z.string(),
-      workerAddress: z.string(),
-      description: z.string(),
-      amountTusd8: z.number(),
-    },
-    async ({ entityId, payerAgentId, workerName, workerAddress, description, amountTusd8 }) => {
-      try {
-        const result = await bank.createEscrowJob({
-          entityId,
-          payerAgentId,
-          workerName,
-          workerAddress: workerAddress as `0x${string}`,
-          description,
-          amountTusd8,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: 'text', text: `Error: ${(err as Error).message}` }], isError: true };
-      }
-    }
-  );
-
-  server.tool(
-    'propose_kill_switch',
-    'Propose a 2-of-3 custody kill-switch toggle. The proposer must be a signer on the entity policy.',
-    {
-      entityId: z.string(),
-      killSwitchActive: z.boolean(),
-      proposedBy: z.string(),
-    },
-    async ({ entityId, killSwitchActive, proposedBy }) => {
-      try {
-        const result = await bank.proposeKillSwitchToggle({
-          entityId,
-          killSwitchActive,
-          proposedBy,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
-      } catch (err) {
-        return { content: [{ type: 'text', text: `Error: ${(err as Error).message}` }], isError: true };
-      }
-    }
-  );
-
-  server.tool(
-    'list_proposals',
-    'List pending 2-of-3 custody proposals for an entity.',
-    { entityId: z.string() },
-    async ({ entityId }) => {
-      const proposals = bank.listPendingCustodyProposals(entityId);
-      return { content: [{ type: 'text', text: JSON.stringify(proposals, null, 2) }] };
-    }
-  );
+  server.server.registerCapabilities({ tools: {} });
+  server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: tools.map((tool) => tool.definition),
+  }));
+  server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const tool = byName.get(request.params.name);
+    if (!tool) return failure(`Unknown tool: ${request.params.name}`);
+    return tool.run(request.params.arguments ?? {});
+  });
 
   return server;
 }

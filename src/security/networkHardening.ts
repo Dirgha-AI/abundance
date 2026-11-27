@@ -260,7 +260,11 @@ export class NetworkHardening extends EventEmitter {
 
     // Check if all peers from same ASN
     if (asnCounts.size === 1) {
-      const [asn, count] = asnCounts.entries().next().value;
+      const onlyEntry = asnCounts.entries().next().value;
+      if (!onlyEntry) {
+        return { alert: false, asn: null, peerCount: connectedPeers.length };
+      }
+      const [asn, count] = onlyEntry;
       this.emit('eclipse:alert', { asn, peerCount: count });
       return { alert: true, asn, peerCount: count };
     }
