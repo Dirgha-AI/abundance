@@ -1,17 +1,25 @@
 /**
  * ComplianceService — SOC 2 Type II logging, rate limiting, KYB/KYC,
- * and sanctions screening (Chainalysis / TRM).
+ * and sanctions screening against a self-hosted OpenSanctions `yente`.
  *
  * Provides enterprise-grade compliance for Abundance Protocol 2.0:
  *   - Immutable audit logging for SOC 2 Type II
  *   - Per-entity and per-API-key rate limiting
- *   - KYB application workflow with sanctions screening
+ *   - KYB application workflow with real sanctions screening (fail closed)
  *   - WAF-style request blocking
  */
 
 import { createHash, randomBytes } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
 import { recordRateLimitViolation } from '../metrics/registry.js';
+import {
+  SanctionsScreener,
+  ScreeningUnavailableError,
+  describeSanctionsEnvironment,
+  type SanctionsMatch,
+  type SanctionsStatus,
+  type ScreeningOutcome,
+} from './sanctions.js';
 import type {
   ComplianceEvent,
   ComplianceEventType,
@@ -41,6 +49,7 @@ interface RateLimitEntry {
  */
 export class ComplianceService {
   private readonly dbLedger: LedgerService;
+  private screener?: SanctionsScreener;
 
   // In-memory stores (PostgreSQL in production)
   private events: ComplianceEvent[] = [];
@@ -56,8 +65,21 @@ export class ComplianceService {
     blockDurationMs: 15 * 60 * 1000, // 15 minutes
   };
 
-  constructor(dbLedger: LedgerService) {
+  constructor(dbLedger: LedgerService, options: { screener?: SanctionsScreener } = {}) {
     this.dbLedger = dbLedger;
+    this.screener = options.screener;
+  }
+
+  /**
+   * The screener for this process, built from SANCTIONS_* configuration on
+   * first use so a misconfigured deployment fails at the first screen rather
+   * than at import time.
+   */
+  private sanctionsScreener(): SanctionsScreener {
+    if (!this.screener) {
+      this.screener = SanctionsScreener.fromEnv();
+    }
+    return this.screener;
   }
 
   // ------------------------------------------------------------------
@@ -492,8 +514,6 @@ export class ComplianceService {
       status,
       submittedAt: now,
       sanctionsScreening: screening,
-      chainalysisRiskScore: screening.screenedBy === 'chainalysis' || screening.screenedBy === 'both' ? screening.riskScore : undefined,
-      trmRiskLevel: screening.screenedBy === 'trm' || screening.screenedBy === 'both' ? screening.riskLevel : undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -541,6 +561,12 @@ export class ComplianceService {
     const app = this.kybApplications.get(input.applicationId);
     if (!app) throw new Error(`KYB application not found: ${input.applicationId}`);
 
+    if (input.status === 'approved' && app.sanctionsScreening.matchFound) {
+      throw new Error(
+        `Cannot approve ${input.applicationId}: sanctions screening recorded a hit (${app.sanctionsScreening.details})`
+      );
+    }
+
     app.status = input.status;
     app.reviewedAt = new Date().toISOString();
     app.reviewedBy = input.reviewerId;
@@ -572,86 +598,107 @@ export class ComplianceService {
   }
 
   // ------------------------------------------------------------------
-  // Sanctions Screening (Chainalysis / TRM)
+  // Sanctions Screening (OpenSanctions yente)
   // ------------------------------------------------------------------
 
   /**
-   * Screen an entity and its beneficial owners against sanctions lists.
-   * In production, calls Chainalysis and/or TRM APIs.
+   * Screen an entity and its beneficial owners against OpenSanctions data
+   * served by a self-hosted yente instance.
+   *
+   * Fails closed. If yente is disabled, unreachable, slow, returns non-2xx, or
+   * answers with a body we cannot interpret, this throws
+   * `ScreeningUnavailableError` and records the refusal as a blocked event.
+   * Callers must treat that as "screening was not performed" and refuse to
+   * proceed — never as "no matches".
    */
   async screenSanctions(input: {
     entityName: string;
     taxId: string;
     beneficialOwners: BeneficialOwner[];
   }): Promise<SanctionsScreeningResult> {
-    // Production: call Chainalysis API and/or TRM API
-    // For now, simulate screening with deterministic risk scoring
-
-    const screenedBy: 'chainalysis' | 'trm' | 'both' | 'none' =
-      process.env.CHAINALYSIS_API_KEY && process.env.TRM_API_KEY
-        ? 'both'
-        : process.env.CHAINALYSIS_API_KEY
-          ? 'chainalysis'
-          : process.env.TRM_API_KEY
-            ? 'trm'
-            : 'none';
-
-    let matchFound = false;
-    let matchConfidence: number | undefined;
-    let matchType: SanctionsScreeningResult['matchType'] = 'none';
-    let entityName: string | undefined;
-    let riskScore = 10; // base low risk
-    let riskLevel: 'low' | 'medium' | 'high' | 'critical' = 'low';
-    let details = 'No sanctions matches found';
-
-    // Check entity name against known sanctioned entities (simulated)
-    const sanctionedEntities = [
-      'known sanctioned entity',
-      'blocked ltd',
-      'sanctioned corp',
-    ];
-    if (sanctionedEntities.some((s) => input.entityName.toLowerCase().includes(s))) {
-      matchFound = true;
-      matchConfidence = 95;
-      matchType = 'sanctions';
-      entityName = input.entityName;
-      riskScore = 95;
-      riskLevel = 'critical';
-      details = `Entity "${input.entityName}" matches sanctions list`;
-    }
-
-    // Check beneficial owners
-    for (const owner of input.beneficialOwners) {
-      if (owner.sanctionsClear === false) {
-        matchFound = true;
-        matchConfidence = Math.max(matchConfidence ?? 0, 90);
-        matchType = 'sanctions';
-        entityName = owner.fullName;
-        riskScore = Math.max(riskScore, 90);
-        riskLevel = 'critical';
-        details = `Beneficial owner "${owner.fullName}" has sanctions flag`;
-        break;
+    let entityOutcome: ScreeningOutcome;
+    const ownerOutcomes: ScreeningOutcome[] = [];
+    try {
+      const screener = this.sanctionsScreener();
+      entityOutcome = await screener.screenOrganization({ name: input.entityName });
+      for (const owner of input.beneficialOwners) {
+        ownerOutcomes.push(await screener.screenPerson({ name: owner.fullName }));
       }
+    } catch (err) {
+      const reason =
+        err instanceof ScreeningUnavailableError ? err.reason : (err as Error).message;
+      this.recordEvent({
+        eventType: 'sanctions_unavailable',
+        outcome: 'blocked',
+        actorType: 'system',
+        detail: `Sanctions screening could not complete for "${input.entityName}": ${reason}`,
+        riskScore: 100,
+        requiresReview: true,
+        metadata: { reason, screenedName: input.entityName },
+      });
+      if (err instanceof ScreeningUnavailableError) throw err;
+      throw new ScreeningUnavailableError(reason);
     }
 
-    if (riskScore < 30) {
-      details = 'No sanctions matches found. Entity appears clear.';
-    } else if (riskScore < 70) {
-      details = 'Moderate risk detected. Additional review recommended.';
-    } else {
-      details = 'High risk detected. Sanctions match or elevated risk factors.';
-    }
+    const matches: SanctionsMatch[] = [...entityOutcome.matches];
+    let topScore = entityOutcome.topScore;
+
+    const flaggedOwners: string[] = [];
+    input.beneficialOwners.forEach((owner, index) => {
+      const outcome = ownerOutcomes[index];
+      matches.push(...outcome.matches);
+      topScore = Math.max(topScore, outcome.topScore);
+      if (owner.sanctionsClear === false) flaggedOwners.push(owner.fullName);
+    });
+
+    matches.sort((a, b) => b.score - a.score);
+    const matchFound = matches.length > 0 || flaggedOwners.length > 0;
+    const matchConfidence = topScore > 0 ? Math.round(topScore * 100) : undefined;
+    const riskScore = matchFound ? Math.max(matchConfidence ?? 0, 70) : 10;
+    const riskLevel: 'low' | 'medium' | 'high' | 'critical' = matchFound
+      ? riskScore >= 90
+        ? 'critical'
+        : 'high'
+      : 'low';
+
+    const threshold = entityOutcome.threshold;
+    const details = matchFound
+      ? `Sanctions screening recorded ${matches.length} match(es) at or above threshold ${threshold} ` +
+        `(best score ${topScore.toFixed(3)}); dataset scope: ${entityOutcome.dataset}` +
+        (flaggedOwners.length > 0
+          ? `; beneficial owner(s) flagged on the application: ${flaggedOwners.join(', ')}`
+          : '')
+      : `No sanctions matches at or above threshold ${threshold} (best candidate score ${topScore.toFixed(3)}); ` +
+        `dataset scope: ${entityOutcome.dataset}`;
+
+    this.recordEvent({
+      eventType: matchFound ? 'sanctions_hit' : 'sanctions_clear',
+      outcome: matchFound ? 'blocked' : 'allowed',
+      actorType: 'system',
+      detail: `${input.entityName}: ${details}`,
+      riskScore,
+      requiresReview: matchFound,
+      metadata: {
+        screenedBy: 'yente',
+        threshold,
+        topScore,
+        matches: matches.map((m) => ({ entityId: m.entityId, dataset: m.dataset, score: m.score })),
+        flaggedOwners,
+      },
+    });
 
     return {
-      screenedAt: new Date().toISOString(),
-      screenedBy,
+      screenedAt: entityOutcome.screenedAt,
+      screenedBy: 'yente',
       matchFound,
       matchConfidence,
-      matchType,
-      entityName,
+      matchType: matchFound ? 'sanctions' : 'none',
+      entityName: matches[0]?.matchedName ?? flaggedOwners[0],
       riskScore,
       riskLevel,
       details,
+      threshold,
+      matches,
     };
   }
 
@@ -659,7 +706,7 @@ export class ComplianceService {
   recordSanctionsHit(input: {
     entityId: string;
     entityName: string;
-    screenedBy: 'chainalysis' | 'trm' | 'both';
+    screenedBy: 'yente';
     matchConfidence: number;
     matchType: 'sanctions' | 'pep' | 'adverse_media';
     riskScore: number;
@@ -757,6 +804,11 @@ export class ComplianceService {
     kybApplications: { pending: number; approved: number; rejected: number };
     activeAPIKeys: number;
     sanctionsHits: number;
+    sanctionsScreening: SanctionsStatus & {
+      /** Screens refused because yente could not answer. */
+      unavailableRefusals: number;
+      lastUnavailableReason?: string;
+    };
   } {
     const blockedEvents = this.events.filter((e) => e.outcome === 'blocked').length;
     const flaggedEvents = this.events.filter((e) => e.outcome === 'flagged').length;
@@ -764,6 +816,7 @@ export class ComplianceService {
     const apps = Array.from(this.kybApplications.values());
     const activeKeys = Array.from(this.apiKeys.values()).filter((k) => k.active).length;
     const sanctionsHits = this.events.filter((e) => e.eventType === 'sanctions_hit').length;
+    const unavailable = this.events.filter((e) => e.eventType === 'sanctions_unavailable');
 
     return {
       totalEvents: this.events.length,
@@ -777,6 +830,11 @@ export class ComplianceService {
       },
       activeAPIKeys: activeKeys,
       sanctionsHits,
+      sanctionsScreening: {
+        ...describeSanctionsEnvironment(),
+        unavailableRefusals: unavailable.length,
+        lastUnavailableReason: unavailable[0]?.metadata?.reason as string | undefined,
+      },
     };
   }
 }

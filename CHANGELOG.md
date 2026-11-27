@@ -36,6 +36,26 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 - `docs/research/` — a decision audit of the stack against the 2026 market
   (`VERDICTS.md`, `SETTLEMENT.md`, `CUSTODY.md`, `POLICY_COMPLIANCE.md`, `MARKET_POSITION.md`,
   `OSS_INTEGRATION.md`), each finding labelled verified-here or researched-externally.
+### Added — real sanctions screening, failing closed
+
+- `src/compliance/sanctions.ts` (`SanctionsScreener`) replaces the simulated
+  screening path with a real client for a self-hosted OpenSanctions
+  [`yente`](https://github.com/opensanctions/yente) instance: `POST /match/<dataset>`
+  with FollowTheMoney person/company queries, scored candidates at or above
+  `SANCTIONS_THRESHOLD` (default 0.85) reported as hits.
+- Screening now fails closed. An unreachable, slow (one 5 second attempt, no
+  retries), non-2xx, misconfigured or disabled screener throws
+  `ScreeningUnavailableError`; the KYB path records a `sanctions_unavailable`
+  event and refuses, so no application (and no treasury) is created on a screen
+  that did not happen.
+- `SANCTIONS_MODE=disabled` is refused under `NODE_ENV=production`. The
+  compliance summary reports screening mode, configuration, threshold and
+  refusal count.
+- `docker-compose.yml` gains the pinned `yente` and ElasticSearch index services;
+  `.env.example` gains `SANCTIONS_YENTE_URL`, `SANCTIONS_THRESHOLD` and
+  `SANCTIONS_MODE`; [`docs/SANCTIONS.md`](./docs/SANCTIONS.md) documents the
+  index build, memory/disk sizing, licensing, failure semantics, and what this
+  is not (no UBO resolution, no document verification, no ongoing monitoring).
 
 ### Fixed — Android client compiles
 

@@ -18,6 +18,67 @@ services:
       timeout: 5s
       retries: 5
 
+  # OpenSanctions yente — the sanctions screening engine behind /api/bank/kyb.
+  # yente is MIT licensed; the OpenSanctions *data* needs a license for
+  # commercial use (see docs/SANCTIONS.md).
+  #
+  # The index must exist before screening can answer. yente downloads and
+  # indexes the dataset itself on first start (5-10 minutes, 10-30 GB of disk,
+  # 4-16 GB of memory for the index), so leave YENTE_AUTO_REINDEX=1 for local
+  # runs, or pre-build it once and keep the volume:
+  #
+  #   docker compose run --rm yente yente reindex
+  #
+  # (yente 5.x calls the command `reindex`; older 3.x docs say `yente index`.)
+  # Until the index is ready, /match returns an error — which the treasury is
+  # required to treat as "screening did not happen" and refuse.
+  index:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2
+    container_name: abundance-sanctions-index
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - abundance_sanctions_index:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  yente:
+    image: ghcr.io/opensanctions/yente:5.5.0
+    container_name: abundance-yente
+    depends_on:
+      index:
+        condition: service_healthy
+    environment:
+      YENTE_INDEX_TYPE: elasticsearch
+      YENTE_INDEX_URL: http://index:9200
+      YENTE_PORT: 8000
+      YENTE_AUTO_REINDEX: "true"
+      # Non-commercial use only. Commercial deployments need a delivery token
+      # from https://www.opensanctions.org/account/bulk/ and the commercial
+      # manifest — see docs/SANCTIONS.md.
+      YENTE_MANIFEST: /app/manifests/civic.yml
+      OPENSANCTIONS_DELIVERY_TOKEN: ${OPENSANCTIONS_DELIVERY_TOKEN:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
   abundance:
     build: .
     container_name: abundance-api
@@ -29,9 +90,13 @@ services:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/abundance_protocol
       QDAY_AEVUM_RPC_URL: https://rpc-test.qday.info
       LIT_HUB_URL: https://cayenne.litprotocol.io
+      SANCTIONS_MODE: yente
+      SANCTIONS_YENTE_URL: http://yente:8000
+      SANCTIONS_THRESHOLD: "0.85"
     ports:
       - "3000:3000"
     restart: unless-stopped
 
 volumes:
   abundance_postgres_data:
+  abundance_sanctions_index:

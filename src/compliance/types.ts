@@ -14,6 +14,7 @@ export type ComplianceEventType =
   | 'kyb_rejected'
   | 'sanctions_hit'
   | 'sanctions_clear'
+  | 'sanctions_unavailable'
   | 'rate_limit_exceeded'
   | 'waf_block'
   | 'treasury_write'
@@ -77,8 +78,6 @@ export interface KYBApplication {
   reviewedBy?: string;
   rejectionReason?: string;
   sanctionsScreening: SanctionsScreeningResult;
-  chainalysisRiskScore?: number; // 0-100
-  trmRiskLevel?: 'low' | 'medium' | 'high' | 'critical';
   createdAt: string;
   updatedAt: string;
 }
@@ -93,10 +92,11 @@ export interface BeneficialOwner {
   sanctionsClear: boolean;
 }
 
-/** Sanctions screening result from Chainalysis / TRM */
+/** Sanctions screening result, produced by the OpenSanctions yente client */
 export interface SanctionsScreeningResult {
   screenedAt: string;
-  screenedBy: 'chainalysis' | 'trm' | 'both' | 'none';
+  /** `yente` is the only live provider; `none` never leaves this service. */
+  screenedBy: 'yente' | 'none';
   matchFound: boolean;
   matchConfidence?: number; // 0-100
   matchType?: 'sanctions' | 'pep' | 'adverse_media' | 'none';
@@ -104,6 +104,18 @@ export interface SanctionsScreeningResult {
   riskScore: number; // 0-100
   riskLevel: 'low' | 'medium' | 'high' | 'critical';
   details: string;
+  /** Score threshold the matches were measured against. */
+  threshold?: number;
+  /** Candidates at or above the threshold, best score first. */
+  matches?: Array<{
+    entityId: string;
+    name: string;
+    matchedName: string;
+    score: number;
+    dataset: string;
+    datasets: string[];
+    schema: string;
+  }>;
 }
 
 /** API key for service-to-service access */

@@ -1102,8 +1102,44 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
   });
 
   describe('KYB application', () => {
+    let SanctionsScreener: any;
+
+    beforeEach(async () => {
+      SanctionsScreener = (await import('../../src/compliance/sanctions.js')).SanctionsScreener;
+    });
+
+    // Screening is a real HTTP call to yente. These tests stub the transport so
+    // they exercise the real client and its parsing without a live index.
+    function screenerReturning(hit: boolean) {
+      return new SanctionsScreener({
+        baseUrl: 'http://yente.test',
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              responses: {
+                q: {
+                  status: 200,
+                  results: hit
+                    ? [
+                        {
+                          id: 'NK-test',
+                          caption: 'KNOWN SANCTIONED ENTITY LTD',
+                          schema: 'Company',
+                          datasets: ['us_ofac_sdn'],
+                          score: 0.97,
+                        },
+                      ]
+                    : [],
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )) as typeof fetch,
+      });
+    }
+
     it('rejects application with sanctions match', async () => {
-      const compliance = new ComplianceService({} as any);
+      const compliance = new ComplianceService({} as any, { screener: screenerReturning(true) });
       const app = await compliance.submitKYBApplication({
         entityId: 'ent-sanctioned',
         legalName: 'Known Sanctioned Entity Ltd',
@@ -1122,7 +1158,7 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
     });
 
     it('approves clean application', async () => {
-      const compliance = new ComplianceService({} as any);
+      const compliance = new ComplianceService({} as any, { screener: screenerReturning(false) });
       const app = await compliance.submitKYBApplication({
         entityId: 'ent-clean',
         legalName: 'Clean Robotics Inc',
@@ -1150,7 +1186,7 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
     });
 
     it('hashes ID document numbers', async () => {
-      const compliance = new ComplianceService({} as any);
+      const compliance = new ComplianceService({} as any, { screener: screenerReturning(false) });
       const app = await compliance.submitKYBApplication({
         entityId: 'ent-hash',
         legalName: 'Hash Test Inc',
