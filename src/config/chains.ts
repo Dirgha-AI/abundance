@@ -33,9 +33,10 @@ export interface ChainConfig {
   defaultRpcUrl: string;
   explorer?: string;
   /**
-   * Confirmations required before a transfer is treated as final. Roughly the
-   * depth at which the chain's own finality guarantee holds: low for rollups
-   * with a sequencer, high for proof-of-work-era or checkpoint-based chains.
+   * Advisory only, never a settlement gate: a block depth is sequencer trust,
+   * not finality. Settlement requires the transaction's block to be at or below
+   * the chain's own `finalized` tag (see onchain-verifier.ts); this count is a
+   * rough expectation for operators and dashboards.
    */
   confirmations: number;
   /** Settlement tokens available on this chain, keyed by symbol. */

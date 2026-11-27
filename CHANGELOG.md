@@ -18,6 +18,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
+### Changed
+
+- **Settlement waits for the chain's `finalized` block, not a confirmation count**
+  (`src/payments/onchain-verifier.ts`, `src/config/chains.ts`, `docs/CROSSCHAIN.md`). A receipt is
+  credited only when its block number is at or below `getBlock({ blockTag: 'finalized' })`; an RPC
+  that cannot report the tag, or reports a block with no number, fails closed. `confirmations` stays
+  in `ChainConfig` as an advisory operator/dashboard expectation and no longer gates settlement —
+  block depth is sequencer trust, not finality. `tests/payments/finality.test.ts` stubs the RPC and
+  covers below-head, at-head, above-head (even when buried), missing-method and numberless cases.
+
 ### Added
 
 - **Base is the default settlement chain, and production cannot settle on a testnet** (`src/config/chains.ts`,

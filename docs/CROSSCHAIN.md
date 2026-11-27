@@ -72,9 +72,10 @@ What the validator does with an artifact, and why each step exists:
    contract to the chain that issued it. Verifying Base USDC against Aevum's RPC
    would "succeed" against the wrong ledger, so a mismatch is refused before any
    RPC call — implemented in `OnchainPaymentVerifier.verifyPayment`.
-2. **Finality depth per chain**, from `src/config/chains.ts`: 12 confirmations on
-   Ethereum, 128 on Polygon PoS, 1 on the rollups. A receipt at the tip can still
-   be reorganised away; the depth is part of the answer, not an afterthought.
+2. **Finality is the chain's own `finalized` block tag**, not a block count. A receipt is credited
+   only when its block is at or below `getBlock({ blockTag: 'finalized' })`, and an RPC that cannot
+   report the tag fails closed. The `confirmations` values in `src/config/chains.ts` are advisory
+   (operator/dashboard expectations); depth is sequencer trust, not finality.
 3. **Non-reuse.** One `paymentId`, one settlement, in memory here and in the
    database in production.
 4. **The courier's word is never the evidence.** Its artifact only tells the

@@ -79,9 +79,11 @@ export const SETTLEMENT_TOKENS: Record<string, SettlementToken> = {
 };
 
 /**
- * Verifies tUSD8 stablecoin transfers on QDay Aevum (chain 44005).
+ * Verifies settlement-token transfers (USDC on Base by default, tUSD8 on QDay
+ * Aevum) before an x402 resource is released.
  *
  * Guarantees:
+ *   - The transaction's block is at or below the chain's `finalized` tag
  *   - Transaction is mined and successful (receipt.status === 'success')
  *   - ERC-20 Transfer event matches expected from / to / value
  *   - paymentId non-reuse: each paymentId can only be verified once
@@ -105,6 +107,11 @@ export interface VerifierOptions {
    * (primary only). Set 2 in production: one RPC is one point of trust.
    */
   minConfirmations?: number;
+  /**
+   * Pre-built clients per chain key, mainly for tests and for a caller that
+   * already owns a transport. A chain not listed here gets an HTTP client.
+   */
+  publicClients?: Record<string, PublicClient>;
 }
 
 export class OnchainPaymentVerifier {
@@ -113,6 +120,7 @@ export class OnchainPaymentVerifier {
   private readonly secondaryRpcOverride?: string;
   private readonly minConfirmations: number;
   private readonly tokenOverride?: Hex;
+  private readonly injectedClients: Record<string, PublicClient>;
   private readonly clients = new Map<number, PublicClient>();
   private readonly secondaryClients = new Map<number, PublicClient | null>();
   /** In-memory paymentId non-reuse registry. Backed by PostgreSQL idempotency keys in production. */
@@ -126,12 +134,14 @@ export class OnchainPaymentVerifier {
       this.secondaryRpcOverride = undefined;
       this.minConfirmations = 1;
       this.tokenOverride = legacyToken;
+      this.injectedClients = {};
     } else {
       this.defaultChainKey = options?.chain ?? DEFAULT_CHAIN_KEY;
       this.rpcOverride = options?.rpcUrl;
       this.secondaryRpcOverride = options?.secondaryRpcUrl;
       this.minConfirmations = options?.minConfirmations ?? 1;
       this.tokenOverride = options?.tokenContract;
+      this.injectedClients = options?.publicClients ?? {};
       // Fail on a typo at construction rather than at the first payment.
       getChain(this.defaultChainKey);
     }
@@ -157,8 +167,10 @@ export class OnchainPaymentVerifier {
     return client;
   }
 
-  /** One public client per chain, created on demand. */
+  /** One public client per chain: an injected one, else created on demand. */
   private clientFor(config: ChainConfig): PublicClient {
+    const injected = this.injectedClients[config.key];
+    if (injected) return injected;
     const existing = this.clients.get(config.chainId);
     if (existing) return existing;
     const client = createPublicClient({
@@ -268,24 +280,32 @@ export class OnchainPaymentVerifier {
       };
     }
 
-    // --- Finality depth ---
-    // A receipt at the tip can still be reorganised away. Check the chain's
-    // required depth before treating the transfer as settled.
+    // --- Finality ---
+    // A receipt at the tip can still be reorganised away, and a block depth is
+    // not the chain's finality guarantee. Credit only a transaction whose block
+    // is at or below the chain's own `finalized` tag.
+    let finalized: Awaited<ReturnType<PublicClient['getBlock']>>;
     try {
-      const head = await client.getBlockNumber();
-      const depth = Number(head - receipt.blockNumber) + 1;
-      if (depth < chainConfig.confirmations) {
-        return {
-          verified: false,
-          receipt,
-          reason: `Only ${depth} confirmation(s) on ${chainConfig.key}; ${chainConfig.confirmations} required. Retry once buried.`,
-        };
-      }
+      finalized = await client.getBlock({ blockTag: 'finalized' });
     } catch (err) {
       return {
         verified: false,
         receipt,
-        reason: `Could not read head block for ${chainConfig.key}: ${(err as Error).message}`,
+        reason: `Could not read the finalized block on ${chainConfig.key}: ${(err as Error).message}`,
+      };
+    }
+    if (finalized.number === null) {
+      return {
+        verified: false,
+        receipt,
+        reason: `The finalized block on ${chainConfig.key} has no number; refusing to credit.`,
+      };
+    }
+    if (receipt.blockNumber > finalized.number) {
+      return {
+        verified: false,
+        receipt,
+        reason: `Block ${receipt.blockNumber} is above the finalized block ${finalized.number} on ${chainConfig.key}. Retry once finalized.`,
       };
     }
 
