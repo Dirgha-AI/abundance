@@ -60,8 +60,9 @@ current than any other document here. When it disagrees with a README, the audit
 | `src/identity/` | OIDC SSO (SAML is not supported), WebAuthn verification, RBAC roles |
 | `src/db/migrations/004_audit_chain.sql` | Cross-row audit chain verification + unique `seq` |
 | `src/db/migrations/005_payment_idempotency.sql` | Durable x402 settlement keys (`x402_payment_claims`) |
-| `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, caps, dual-control kill switch |
+| `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, caps, dual-control kill switch, EIP-712 sponsor+manager payment approval |
 | `test/AbundanceTreasuryEscrow.t.sol` | Foundry behavioural tests |
+| `test/EscrowApproval.t.sol` | Dual-signature path: signer set, order, deadline, nonce replay, chain id |
 | `docs/research/` | The decision audit and the market analysis behind it |
 
 ## Security-critical invariants
@@ -88,8 +89,10 @@ topology. Do not "fix" this table by deleting the caveat — fix the code.
 ```bash
 npm install
 npm run lint            # must be clean (root + web tsconfigs)
-npx vitest run          # 410 tests, 29 files (add --maxWorkers=1 on a small machine)
-forge test              # 20 tests across 3 suites
+npx vitest run          # 415 tests, 30 files, 7 skipped without TEST_DATABASE_URL
+TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
+  npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
+forge test              # 30 tests across 4 suites
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts
 ```
@@ -103,7 +106,9 @@ npm run dev             # tsx watch src/daemon/index.ts
 - Sanctions screening (`SANCTIONS_MODE=yente`, `SANCTIONS_YENTE_URL`) refuses to start disabled in
   production and blocks the application when the screener is unreachable.
 - Foundry at `D:\programs\foundry\forge.exe` on the maintainer's Windows box, `/opt/foundry/bin/forge`
-  on the Linux runner.
+  on the Linux runner, `~/.foundry/bin/forge` when installed from a release tarball.
+- `@openzeppelin/contracts` (MIT) is a dependency for `EIP712`/`ECDSA`; `foundry.toml` maps
+  `@openzeppelin/` to `node_modules`.
 
 ## When adding a feature
 

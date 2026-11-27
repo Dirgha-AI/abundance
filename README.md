@@ -7,7 +7,7 @@
 **Policy, settlement and audit evidence for software that spends money on its own — enforced by programs, not by an operator's promise.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
-[![Tests: 410 passing](https://img.shields.io/badge/tests-410%20passing-brightgreen?style=flat-square)](#proof)
+[![Tests: 415 passing](https://img.shields.io/badge/tests-415%20passing-brightgreen?style=flat-square)](#proof)
 [![Contracts: 20 Foundry tests](https://img.shields.io/badge/contracts-20%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
 [![Type Check: clean](https://img.shields.io/badge/tsc--noEmit-clean-brightgreen?style=flat-square)](#proof)
 
@@ -103,15 +103,15 @@ Run on `main` on 2026-11-27, on both Windows and the Linux CI runner.
 | Check | Result |
 |-------|--------|
 | `npm run lint` | clean (root and `web/` tsconfigs) |
-| `vitest run` | **410 tests across 29 files** |
-| `forge test` | **20 tests across 3 suites** (caps, dual-control kill switch, split conservation under fuzz, dispute/refund, allowlist, deploy script, reputation write authorization) |
+| `vitest run` | **415 tests across 30 files** (7 Postgres tests skip without `TEST_DATABASE_URL`) |
+| `forge test` | **30 tests across 4 suites** (caps, dual-control kill switch, split conservation under fuzz, dispute/refund, allowlist, deploy script, reputation write authorization) |
 | GitHub Actions | green on `1e15a70` (self-hosted Linux runner) |
 
 ```bash
 npm install
 npm run lint         # 0 errors (root + web)
-npx vitest run       # 410 passing (add --maxWorkers=1 on a small machine)
-forge test           # 20 passing
+npx vitest run       # 415 passing (add --maxWorkers=1 on a small machine)
+forge test           # 30 passing
 npm run build        # vite build && tsc
 npm run ci           # the local gate: typecheck + tests + contracts
 ```

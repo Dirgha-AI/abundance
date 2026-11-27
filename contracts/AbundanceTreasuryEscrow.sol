@@ -9,13 +9,16 @@ pragma solidity ^0.8.24;
  *      Target Stablecoin: tUSD8 (0x456569838f1d43009A91ebA4263147Afd7233483, 6 decimals)
  */
 
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+
 interface IERC20 {
     function transfer(address to, uint256 amount) external returns (bool);
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
     function balanceOf(address account) external view returns (uint256);
 }
 
-contract AbundanceTreasuryEscrow {
+contract AbundanceTreasuryEscrow is EIP712 {
     enum EscrowStatus {
         NONE,
         LOCKED,
@@ -103,6 +106,20 @@ contract AbundanceTreasuryEscrow {
         address indexed payee,
         uint256 amount
     );
+    event DirectX402SettledWithApproval(
+        bytes32 indexed entityId,
+        bytes32 indexed paymentId,
+        address indexed payee,
+        uint256 amount,
+        uint256 nonce
+    );
+
+    /// EIP-712 type for the sponsor + manager payment approval (A1.2).
+    bytes32 public constant PAYMENT_APPROVAL_TYPEHASH = keccak256(
+        "PaymentApproval(bytes32 entityId,bytes32 paymentId,address payee,uint256 amount,uint256 nonce,uint256 deadline)"
+    );
+    /// entityId => nonce => used. A nonce is single-use per entity, whoever relays it.
+    mapping(bytes32 => mapping(uint256 => bool)) public approvalNonceUsed;
 
     modifier nonReentrant() {
         require(_locked == 1, "REENTRANCY");
@@ -125,7 +142,7 @@ contract AbundanceTreasuryEscrow {
         address _tusd8,
         address _protocolFeeRecipient,
         address _treasuryFeeRecipient
-    ) {
+    ) EIP712("Abundance Treasury Escrow", "1") {
         require(_tusd8 != address(0), "ZERO_TOKEN");
         require(_protocolFeeRecipient != address(0), "ZERO_PROTOCOL");
         require(_treasuryFeeRecipient != address(0), "ZERO_TREASURY");
@@ -225,6 +242,93 @@ contract AbundanceTreasuryEscrow {
         _enforcePolicyAndTrackSpend(entityId, amount);
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402Settled(entityId, paymentId, payee, amount);
+    }
+
+    /**
+     * @notice The digest the sponsor and the manager each sign for an x402 payment.
+     * @dev Bound to this chain (through the EIP-712 domain separator) and to this
+     *      contract, so an approval cannot be replayed on another chain.
+     */
+    function paymentApprovalDigest(
+        bytes32 entityId,
+        bytes32 paymentId,
+        address payee,
+        uint256 amount,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    PAYMENT_APPROVAL_TYPEHASH,
+                    entityId,
+                    paymentId,
+                    payee,
+                    amount,
+                    nonce,
+                    deadline
+                )
+            )
+        );
+    }
+
+    /**
+     * @notice Settle an x402 payment authorised by two distinct signers: the
+     *         entity's sponsoring member and its manager agent.
+     * @dev The signers can submit in either order; a signature from the same
+     *      key twice is refused, as is a replay of a used nonce, an expired
+     *      approval, and any signature bound to another chain or contract.
+     *      Policy caps, the kill switch and the payee allowlist still apply.
+     */
+    function settleX402PaymentWithApproval(
+        bytes32 entityId,
+        bytes32 paymentId,
+        address payee,
+        uint256 amount,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) external nonReentrant {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
+        require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
+        require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+        require(payee != address(0), "ZERO_PAYEE");
+        require(allowlistedPayees[entityId][payee], "PAYEE_NOT_ALLOWLISTED");
+
+        _verifyApprovalSigners(
+            policy,
+            paymentApprovalDigest(entityId, paymentId, payee, amount, nonce, deadline),
+            sponsorSignature,
+            managerSignature
+        );
+
+        approvalNonceUsed[entityId][nonce] = true;
+        _enforcePolicyAndTrackSpend(entityId, amount);
+        require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
+        emit DirectX402SettledWithApproval(entityId, paymentId, payee, amount, nonce);
+    }
+
+    /**
+     * @dev Two distinct keys, one the entity's sponsor and one its manager, in
+     *      either order. Split out of the external function to keep the stack
+     *      small enough for solc without --via-ir.
+     */
+    function _verifyApprovalSigners(
+        EntityPolicy storage policy,
+        bytes32 digest,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) private view {
+        address first = ECDSA.recover(digest, sponsorSignature);
+        address second = ECDSA.recover(digest, managerSignature);
+        require(first != second, "DUPLICATE_SIGNER");
+        require(
+            (first == policy.sponsoringMember && second == policy.managerAgent)
+                || (first == policy.managerAgent && second == policy.sponsoringMember),
+            "UNAUTHORIZED"
+        );
     }
 
     function lockTaskEscrow(

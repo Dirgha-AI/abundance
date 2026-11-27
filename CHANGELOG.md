@@ -36,6 +36,18 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 - **Payment non-reuse ahead of the debit** (`src/payments/x402-replay.ts`), keyed on the EIP-3009
   nonce for V2 and the treasury paymentId for V1. This also closes a live gap: V1 replays settled
   twice whenever the on-chain verifier had not consumed the id (sandbox and unverified paths).
+- **Escrow payments can require two signatures** (`contracts/AbundanceTreasuryEscrow.sol`,
+  `test/EscrowApproval.t.sol`). `settleX402PaymentWithApproval(...)` takes an EIP-712
+  `PaymentApproval(bytes32 entityId, bytes32 paymentId, address payee, uint256 amount, uint256 nonce,
+  uint256 deadline)` signed by the entity's sponsoring member *and* its manager agent. The domain
+  separator binds the approval to this chain and this contract (`EIP712` + `ECDSA` from
+  OpenZeppelin, MIT; `@openzeppelin/contracts` added as a dependency and mapped in `foundry.toml`).
+  A signature from the same key twice is `DUPLICATE_SIGNER`, a past deadline is
+  `APPROVAL_EXPIRED`, a reused nonce is `NONCE_USED`, and an approval signed under another chain id
+  recovers no authorised signer (`UNAUTHORIZED`). The nonce is single-use per entity rather than
+  OpenZeppelin's per-address `Nonces`, because the approval is entity-scoped and may be relayed by
+  anyone. Caps, the kill switch and the payee allowlist still apply to the approved path.
+  `forge test` 30/30 (9 new).
 - **x402 settlement keys survive a restart** (`src/payments/x402-replay.ts`,
   `src/db/migrations/005_payment_idempotency.sql`). The non-reuse registry was an in-process `Set`,
   so a daemon restart re-opened every consumed `paymentId`. It is now a store interface with two
