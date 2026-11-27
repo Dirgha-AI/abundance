@@ -741,6 +741,12 @@ export class AbundanceBankEngine {
     sessionKeyId?: string;
     /** Optional enterprise auth session for RBAC enforcement */
     authSession?: EnterpriseAuthSession | null;
+    /**
+     * Wallet the payment is drawn from, when that is not the entity treasury.
+     * x402 V2 authorizes from a specific wallet (EIP-3009 `authorization.from`),
+     * which may be an agent wallet rather than the entity's own address.
+     */
+    payerAddress?: `0x${string}`;
   }): Promise<{
     settled: boolean;
     reason?: string;
@@ -874,7 +880,7 @@ export class AbundanceBankEngine {
       // Verify the on-chain tUSD8 transfer
       onchainReceipt = await onchainVerifier.verifyPayment({
         txHash: txHash as `0x${string}`,
-        expectedFrom: entity.treasuryAddress,
+        expectedFrom: input.payerAddress ?? entity.treasuryAddress,
         expectedTo: challenge.payeeAddress,
         expectedValueMicro: challenge.amountMicro,
         paymentId: input.paymentId ?? txHash,

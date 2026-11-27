@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { AbundanceBankEngine } from '../bank/engine.js';
 import { BankAuthService, type AuthSession } from '../bank/auth.js';
 import { EnterpriseIdentityService } from '../identity/service.js';
@@ -13,6 +13,19 @@ import {
 } from '../compliance/index.js';
 import { corsMiddleware, csrfMiddleware, issueCSRFCookie, clearCSRFCookie } from '../security/index.js';
 import { x402Facilitator } from '../payments/x402-facilitator.js';
+import {
+  x402V2,
+  X402_V2_VERSION,
+  PAYMENT_REQUIRED_HEADER,
+  PAYMENT_SIGNATURE_HEADER,
+  PAYMENT_RESPONSE_HEADER,
+  type X402V2Adapter,
+} from '../payments/x402-v2.js';
+import { legacyV1Adapter, LEGACY_PAYMENT_HEADER } from '../payments/x402-legacy.js';
+import { x402ReplayRegistry, v1PaymentKey, v2PaymentKey } from '../payments/x402-replay.js';
+import type { X402Challenge } from '../bank/types.js';
+import { encodePaymentResponseHeader } from '@x402/core/http';
+import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
 
 /**
  * x402 route security configuration.
@@ -34,10 +47,12 @@ export function createBankRouter(
   auth: BankAuthService = new BankAuthService(),
   identity?: EnterpriseIdentityService,
   compliance?: ComplianceService,
-  x402Config?: X402RouteConfig
+  x402Config?: X402RouteConfig,
+  x402Adapter: X402V2Adapter = x402V2
 ): Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }> {
   const app = new Hono<{ Variables: { authSession: AuthSession; enterpriseSession: EnterpriseAuthSession | null; apiKey: import('../compliance/types.js').APIKey | null } }>();
   const entIdentity = identity ?? new EnterpriseIdentityService(auth);
+  const x402Settlement = x402Adapter;
   const comp = compliance ?? new ComplianceService(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (null as any) as unknown as import('../db/ledger.js').LedgerService
@@ -528,36 +543,36 @@ export function createBankRouter(
     });
   });
 
-  // Genuine HTTP 402 Payment Required machine-to-machine endpoint
-  // Challenge phase (no X-PAYMENT) is public per x402 spec — it moves no funds.
-  // Settlement phase (X-PAYMENT present) is SECURED:
-  //   - requires Bearer token or API key (x402.requireAuth, default true)
-  //   - settlement mode is SERVER-CONTROLLED (sandbox only when explicitly allowed)
-  //   - API key entity scope must match payload.entityId
-  app.get('/api/x402/resource/:id', async (c) => {
-    const resourceId = c.req.param('id');
-    const paymentHeader = c.req.header('X-PAYMENT');
+  // Genuine HTTP 402 Payment Required machine-to-machine endpoint.
+  //
+  // Two protocol versions share this endpoint:
+  //
+  //   V2 (preferred): the client answers with a `PAYMENT-SIGNATURE` header holding
+  //     a signed EIP-3009 `TransferWithAuthorization`. The upstream `@x402` SDK
+  //     verifies it and, when a facilitator wallet is configured, broadcasts it —
+  //     so the payer needs no gas and never sends a transaction of its own.
+  //
+  //   V1 (legacy): the client answers with `X-PAYMENT` naming a paymentId, entity,
+  //     agent and the txHash it already broadcast. Lives behind
+  //     payments/x402-legacy.ts so deployed clients keep settling unchanged.
+  //
+  // Challenge phase (no payment header) is public per the x402 spec — it moves no
+  // funds. Settlement phase is SECURED:
+  //   - V1 requires a Bearer token or API key (x402.requireAuth, default true)
+  //   - V2 resolves the entity from the payer wallet, which the signature proves;
+  //     a presenting Bearer token or API key must agree with that entity
+  //   - settlement mode is SERVER-CONTROLLED (sandbox only for a sandbox_operator
+  //     token or explicit test configuration)
+  //   - a payment id or EIP-3009 nonce is credited at most once
+  type SettlementGate = {
+    authorizedEntity: string | null;
+    bearerEntityScope: string | null;
+    enterpriseSession: EnterpriseAuthSession | null;
+    isSandboxSession: boolean;
+  };
+  type SettlementAuth = { ok: true; gate: SettlementGate } | { ok: false; response: Response };
 
-    // --- Challenge phase: public, no funds moved ---
-    if (!paymentHeader) {
-      try {
-        const challenge = bank.createX402Challenge(resourceId);
-        c.header('X-PAYMENT-REQUIRED', JSON.stringify(challenge));
-        c.header('X-PAYMENT-PROTOCOL', challenge.protocol);
-        return c.json(
-          {
-            error: 'Payment Required',
-            status: 402,
-            challenge,
-          },
-          402
-        );
-      } catch (err) {
-        return c.json({ error: (err as Error).message }, 404);
-      }
-    }
-
-    // --- Settlement phase: authentication required ---
+  async function authenticateSettlement(c: Context, resourceId: string): Promise<SettlementAuth> {
     let authorizedEntity: string | null = null;
     let bearerEntityScope: string | null = null;
     let authenticatedEnterpriseSession: EnterpriseAuthSession | null = null;
@@ -580,10 +595,10 @@ export function createBankRouter(
             resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
             riskScore: 80, requiresReview: true,
           });
-          return c.json({ error: 'Invalid API key' }, 401);
+          return { ok: false, response: c.json({ error: 'Invalid API key' }, 401) };
         }
         if (!comp.checkAPIKeyScope(apiKey, 'x402:execute')) {
-          return c.json({ error: 'API key lacks x402:execute scope' }, 403);
+          return { ok: false, response: c.json({ error: 'API key lacks x402:execute scope' }, 403) };
         }
         authorizedEntity = apiKey.entityId;
       } else if (bearerSession) {
@@ -607,7 +622,7 @@ export function createBankRouter(
         }
         // Viewers cannot settle payments
         if (!isSandboxSession && !hasPermission(authenticatedEnterpriseSession!, 'x402:execute')) {
-          return c.json({ error: 'Insufficient role for x402 settlement' }, 403);
+          return { ok: false, response: c.json({ error: 'Insufficient role for x402 settlement' }, 403) };
         }
       } else {
         comp.recordEvent({
@@ -617,7 +632,7 @@ export function createBankRouter(
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
           riskScore: 90, requiresReview: true,
         });
-        return c.json({ error: 'Authentication required for x402 settlement' }, 401);
+        return { ok: false, response: c.json({ error: 'Authentication required for x402 settlement' }, 401) };
       }
 
       // Rate limit authenticated settlement
@@ -626,24 +641,314 @@ export function createBankRouter(
       });
       if (!rateResult.allowed) {
         c.header('Retry-After', Math.ceil((rateResult.retryAfterMs ?? 0) / 1000).toString());
-        return c.json({ error: 'Rate limit exceeded', retryAfterMs: rateResult.retryAfterMs }, 429);
+        return { ok: false, response: c.json({ error: 'Rate limit exceeded', retryAfterMs: rateResult.retryAfterMs }, 429) };
       }
     }
 
-    try {
-      const payload = JSON.parse(paymentHeader) as {
-        paymentId?: string;
-        entityId: string;
-        agentId: string;
-        settlementMode?: 'sandbox' | 'aevum_live';
-        txHash?: string;
-      };
+    return {
+      ok: true,
+      gate: {
+        authorizedEntity,
+        bearerEntityScope,
+        enterpriseSession: authenticatedEnterpriseSession,
+        isSandboxSession,
+      },
+    };
+  }
 
-      // SECURITY: entity authorization — API key may only spend from its own entity
-      if (x402.requireAuth && authorizedEntity && authorizedEntity !== payload.entityId) {
+  app.get('/api/x402/resource/:id', async (c) => {
+    const resourceId = c.req.param('id');
+    const paymentSignatureHeader = c.req.header(PAYMENT_SIGNATURE_HEADER);
+    const legacyPaymentHeader = c.req.header(LEGACY_PAYMENT_HEADER);
+
+    // --- Challenge phase: public, no funds moved ---
+    if (!paymentSignatureHeader && !legacyPaymentHeader) {
+      let challenge: X402Challenge;
+      try {
+        challenge = bank.createX402Challenge(resourceId);
+      } catch (err) {
+        return c.json({ error: (err as Error).message }, 404);
+      }
+
+      // The V1 challenge always travels: any deployed client still reads it.
+      for (const [name, value] of Object.entries(legacyV1Adapter.challengeHeaders(challenge))) {
+        c.header(name, value);
+      }
+
+      // The V2 challenge appears only when this chain's token can honour it, and
+      // its absence is reported rather than silently swallowed.
+      let paymentRequired: PaymentRequired | undefined;
+      let v2Unavailable: string | undefined;
+      try {
+        await x402Settlement.assertSupported();
+        const v2Challenge = await x402Settlement.challengeFor(
+          challenge,
+          new URL(c.req.url).toString()
+        );
+        paymentRequired = v2Challenge.paymentRequired;
+        c.header(PAYMENT_REQUIRED_HEADER, v2Challenge.header);
+      } catch (err) {
+        v2Unavailable = (err as Error).message;
+      }
+
+      return c.json(
+        {
+          error: 'Payment Required',
+          status: 402,
+          x402Version: paymentRequired ? X402_V2_VERSION : 1,
+          ...(paymentRequired ? { paymentRequired } : {}),
+          ...(v2Unavailable ? { v2Unavailable } : {}),
+          challenge,
+        },
+        402
+      );
+    }
+
+    const authenticated = await authenticateSettlement(c, resourceId);
+    if (!authenticated.ok) return authenticated.response;
+    const gate = authenticated.gate;
+
+    // --- V2 settlement: signed EIP-3009 authorization ---
+    if (paymentSignatureHeader) {
+      const capability = await x402Settlement.capability();
+      if (!capability.supported) {
+        return c.json(
+          {
+            error: 'x402 V2 is unavailable on this chain',
+            x402Version: 1,
+            detail: capability.evidence,
+          },
+          402
+        );
+      }
+
+      let challenge: X402Challenge;
+      let requirements: PaymentRequirements;
+      try {
+        challenge = bank.createX402Challenge(resourceId);
+        requirements = await x402Settlement.requirementsFor(challenge);
+      } catch (err) {
+        return c.json({ error: (err as Error).message }, 404);
+      }
+
+      let payload: PaymentPayload;
+      try {
+        payload = x402Settlement.decodePaymentSignature(paymentSignatureHeader);
+      } catch (err) {
+        comp.recordEvent({
+          eventType: 'auth_failure', outcome: 'blocked', actorType: 'agent',
+          detail: `Malformed x402 V2 PAYMENT-SIGNATURE: ${(err as Error).message}`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 70, requiresReview: true,
+        });
+        return c.json({ error: `Malformed PAYMENT-SIGNATURE: ${(err as Error).message}` }, 400);
+      }
+
+      const verification = await x402Settlement.verifyPayment(payload, requirements);
+      if (!verification.valid || !verification.payer) {
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          entityId: gate.authorizedEntity ?? undefined,
+          detail: `x402 V2 authorization rejected: ${verification.reason ?? 'invalid signature'}`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 80, requiresReview: true,
+        });
+        return c.json(
+          { error: verification.reason ?? 'Invalid x402 V2 payment', x402Version: X402_V2_VERSION },
+          402
+        );
+      }
+
+      const payer = verification.payer;
+      const authorization = (payload.payload as { authorization?: { nonce?: string } }).authorization;
+      if (!authorization?.nonce) {
+        return c.json({ error: 'PAYMENT-SIGNATURE carries no EIP-3009 authorization nonce' }, 400);
+      }
+
+      // The signature proves control of the wallet; the wallet decides the entity.
+      const payerAgent = bank
+        .getSnapshot()
+        .agents.find((agent) => agent.walletAddress.toLowerCase() === payer.toLowerCase());
+      if (!payerAgent) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'agent',
+          detail: `x402 V2 payer ${payer} is not a registered agent wallet`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 85, requiresReview: true,
+        });
+        return c.json({ error: `Payer wallet ${payer} is not a registered agent wallet` }, 403);
+      }
+      if (gate.authorizedEntity && gate.authorizedEntity !== payerAgent.entityId) {
         comp.recordEvent({
           eventType: 'permission_denied', outcome: 'blocked', actorType: 'api_key',
-          entityId: payload.entityId, detail: `API key entity ${authorizedEntity} tried to settle for ${payload.entityId}`,
+          entityId: payerAgent.entityId,
+          detail: `API key entity ${gate.authorizedEntity} tried to settle for payer entity ${payerAgent.entityId}`,
+          riskScore: 90, requiresReview: true,
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+        });
+        return c.json({ error: 'API key not authorized for this payer wallet' }, 403);
+      }
+      if (gate.bearerEntityScope && gate.bearerEntityScope !== payerAgent.entityId) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'user',
+          entityId: payerAgent.entityId,
+          detail: `Entity-scoped token (${gate.bearerEntityScope}) tried to settle for payer entity ${payerAgent.entityId}`,
+          riskScore: 90, requiresReview: true,
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+        });
+        return c.json({ error: 'Token not authorized for this payer wallet' }, 403);
+      }
+
+      // Non-reuse is enforced before any debit: the EIP-3009 nonce is the token's
+      // own anti-replay primitive, so a replayed header cannot buy the resource twice.
+      const reserved = x402ReplayRegistry.tryReserve([
+        v2PaymentKey({
+          network: requirements.network,
+          asset: requirements.asset,
+          payer,
+          nonce: authorization.nonce,
+        }),
+      ]);
+      if (!reserved.ok) {
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          actorId: payerAgent.agentId, entityId: payerAgent.entityId,
+          detail: `x402 V2 replayed authorization rejected (nonce ${authorization.nonce.slice(0, 12)}…)`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 90, requiresReview: true,
+        });
+        return c.json(
+          { error: 'x402 V2 authorization already settled', x402Version: X402_V2_VERSION },
+          409
+        );
+      }
+
+      const settlementMode: 'sandbox' | 'aevum_live' =
+        gate.isSandboxSession || x402.allowClientSandbox ? 'sandbox' : 'aevum_live';
+
+      let onchainTxHash: string | undefined;
+      if (settlementMode === 'aevum_live') {
+        if (!x402Settlement.canSettleOnchain()) {
+          reserved.reservation.release();
+          return c.json(
+            {
+              error:
+                'No facilitator signer configured: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements',
+              x402Version: X402_V2_VERSION,
+            },
+            503
+          );
+        }
+        const settlement = await x402Settlement.settlePayment(payload, requirements);
+        if (!settlement.success || !settlement.txHash) {
+          reserved.reservation.release();
+          comp.recordEvent({
+            eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+            actorId: payerAgent.agentId, entityId: payerAgent.entityId,
+            detail: `x402 V2 broadcast failed: ${settlement.reason ?? 'unknown'}`,
+            resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+            riskScore: 60, requiresReview: true,
+          });
+          return c.json(
+            { error: settlement.reason ?? 'x402 V2 settlement failed', x402Version: X402_V2_VERSION },
+            402
+          );
+        }
+        onchainTxHash = settlement.txHash;
+      }
+
+      const result = await bank.settleX402Payment({
+        resourceId,
+        entityId: payerAgent.entityId,
+        agentId: payerAgent.agentId,
+        paymentId: challenge.paymentId,
+        settlementMode,
+        onChainTxHash: onchainTxHash,
+        payerAddress: payer,
+        authSession: gate.enterpriseSession ?? c.get('enterpriseSession'),
+      });
+
+      if (!result.settled) {
+        reserved.reservation.release();
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          actorId: payerAgent.agentId, entityId: payerAgent.entityId,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          detail: `x402 V2 payment blocked: ${result.reason} (${result.challenge.resourceTitle})`,
+          riskScore: 50, requiresReview: true,
+          metadata: {
+            settlementMode: result.transaction.settlementMode,
+            txHash: result.transaction.txHash,
+            reason: result.reason,
+            policyChecks: result.transaction.policyChecks,
+          },
+        });
+        return c.json(
+          { error: result.reason || 'Payment rejected by entity policy', settled: false, transaction: result.transaction },
+          403
+        );
+      }
+
+      reserved.reservation.commit();
+
+      comp.recordEvent({
+        eventType: 'treasury_write', outcome: 'allowed', actorType: 'agent',
+        actorId: result.transaction.agentId, entityId: result.transaction.entityId,
+        ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+        resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+        detail: `x402 V2 payment settled: ${result.challenge.resourceTitle}, ${result.challenge.amountFormatted} tUSD8 (payer ${payer})`,
+        riskScore: result.transaction.amountMicro > 1000000 ? 40 : 20,
+        requiresReview: result.transaction.amountMicro > 1000000,
+        metadata: {
+          x402Version: X402_V2_VERSION,
+          settlementMode: result.transaction.settlementMode,
+          txHash: result.transaction.txHash,
+          payer,
+        },
+      });
+
+      c.header('X-PAYMENT-RECEIPT', result.transaction.txHash);
+      c.header(
+        PAYMENT_RESPONSE_HEADER,
+        encodePaymentResponseHeader({
+          success: true,
+          transaction: result.transaction.txHash,
+          network: requirements.network,
+          payer,
+        })
+      );
+      return c.json(
+        {
+          settled: true,
+          status: 200,
+          x402Version: X402_V2_VERSION,
+          receipt: {
+            txHash: result.transaction.txHash,
+            protocol: 'x402/2.0',
+            amountFormatted: result.challenge.amountFormatted,
+            tokenSymbol: 'tUSD8',
+          },
+          transaction: result.transaction,
+          resource: result.resourcePayload,
+        },
+        200
+      );
+    }
+
+    // --- V1 settlement: legacy adapter ---
+    try {
+      const payload = legacyV1Adapter.parsePaymentHeader(legacyPaymentHeader!);
+
+      // SECURITY: entity authorization — API key may only spend from its own entity
+      if (x402.requireAuth && gate.authorizedEntity && gate.authorizedEntity !== payload.entityId) {
+        comp.recordEvent({
+          eventType: 'permission_denied', outcome: 'blocked', actorType: 'api_key',
+          entityId: payload.entityId, detail: `API key entity ${gate.authorizedEntity} tried to settle for ${payload.entityId}`,
           riskScore: 90, requiresReview: true,
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
         });
@@ -651,10 +956,10 @@ export function createBankRouter(
       }
 
       // SECURITY: entity-scoped bearer tokens may only settle from their own entity.
-      if (x402.requireAuth && bearerEntityScope && bearerEntityScope !== payload.entityId) {
+      if (x402.requireAuth && gate.bearerEntityScope && gate.bearerEntityScope !== payload.entityId) {
         comp.recordEvent({
           eventType: 'permission_denied', outcome: 'blocked', actorType: 'user',
-          entityId: payload.entityId, detail: `Entity-scoped token (${bearerEntityScope}) tried to settle for ${payload.entityId}`,
+          entityId: payload.entityId, detail: `Entity-scoped token (${gate.bearerEntityScope}) tried to settle for ${payload.entityId}`,
           riskScore: 90, requiresReview: true,
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
         });
@@ -665,9 +970,26 @@ export function createBankRouter(
       // Sandbox is honored ONLY for a scoped sandbox_operator token (or explicit test config).
       // Live roles and API keys are forced onto aevum_live with real on-chain verification.
       const settlementMode: 'sandbox' | 'aevum_live' =
-        (isSandboxSession || x402.allowClientSandbox) && payload.settlementMode === 'sandbox'
+        (gate.isSandboxSession || x402.allowClientSandbox) && payload.settlementMode === 'sandbox'
           ? 'sandbox'
           : 'aevum_live';
+
+      // Non-reuse, before the debit: a treasury-issued paymentId is credited once.
+      const reserved = payload.paymentId
+        ? x402ReplayRegistry.tryReserve([v1PaymentKey(payload.paymentId)])
+        : undefined;
+      if (reserved && !reserved.ok) {
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          actorId: payload.agentId, entityId: payload.entityId,
+          detail: `x402 paymentId replay rejected: ${payload.paymentId}`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 90, requiresReview: true,
+        });
+        return c.json({ error: 'Payment ID already settled', x402Version: 1 }, 409);
+      }
+      const reservation = reserved?.ok ? reserved.reservation : undefined;
 
       const result = await bank.settleX402Payment({
         resourceId,
@@ -676,10 +998,11 @@ export function createBankRouter(
         paymentId: payload.paymentId,
         settlementMode,
         onChainTxHash: payload.txHash,
-        authSession: authenticatedEnterpriseSession ?? c.get('enterpriseSession'),
+        authSession: gate.enterpriseSession ?? c.get('enterpriseSession'),
       });
 
       if (!result.settled) {
+        reservation?.release();
         // Compliance: log blocked x402 payment
         comp.recordEvent({
           eventType: 'treasury_write',
@@ -709,6 +1032,8 @@ export function createBankRouter(
           403
         );
       }
+
+      reservation?.commit();
 
       // x402 facilitator settlement (canonical Coinbase x402 interface).
       // In local mode this confirms the already-verified on-chain txHash; in
@@ -757,6 +1082,7 @@ export function createBankRouter(
         {
           settled: true,
           status: 200,
+          x402Version: 1,
           receipt: {
             txHash: result.transaction.txHash,
             protocol: result.challenge.protocol,

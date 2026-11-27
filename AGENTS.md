@@ -4,69 +4,120 @@ Guidance for AI coding agents (Claude, Cursor, Copilot, OpenCode, etc.) working 
 
 ## What this repo is
 
-Abundance Bank is a **zero-human treasury for autonomous AI companies and robotics fleets**. The treasury's rules — spend caps, 2-of-3 custody, 70/20/10 escrow, kill switch — are enforced by code and cryptography, not by trusting an operator. The core thesis: *the rules are a program, not a policy document.*
+Abundance is **spend authority for autonomous operations**: the policy gate, settlement path and
+audit evidence around software that spends money on its own (agents, robotics fleets, RaaS billing).
+
+Two things define the product and both are load-bearing:
+
+1. **It is not a custodian.** The customer's own wallets and contracts hold funds. Abundance is the
+   policy engine and the evidence trail. Any change that makes us hold customer funds — or any doc
+   that implies we do — is a product change, not an implementation detail, and needs a decision.
+2. **The rules are a program, not a policy document.** Spend caps, entity scoping, the kill switch
+   and the audit chain are enforced by code the governed entity cannot edit at runtime.
 
 Primary language: TypeScript (Node, Hono). Smart contract: Solidity 0.8.24 (Foundry).
 
+## Read this first
+
+[`docs/research/VERDICTS.md`](docs/research/VERDICTS.md) is a decision audit of every material choice
+in the stack against the 2026 market, and section 1 lists what the code does **not** do. It is more
+current than any other document here. When it disagrees with a README, the audit is right.
+
 ## Ground rules
 
-- **Never push, publish, or open a PR without explicit human permission.** Local commits are fine. This is a hard rule.
-- **No GPU assumed.** Everything runs on CPU. Use MuJoCo/SVG/WebGL patterns, not GPU renderers.
-- **Verify before you claim.** Run `npx tsc --noEmit`, `npx vitest run`, and `forge test` before saying something works. Several tests were historically no-op assertions (`assert(true)`) — treat passing tests with suspicion until you've read them.
-- **The engine is the source of truth.** `src/bank/engine.ts` drives physics, policy, ledger, and audit. If two things disagree, the engine is right.
+- **Never push, publish, or open a PR without explicit human permission.** Local commits are fine.
+- **Verify before you claim.** Run `npx tsc --noEmit` and `npx vitest run` (and `forge test` if you
+  touched Solidity) before saying something works. Quote the counts you saw.
+- **A claim in a doc is a security artifact.** Five claims in this repo's docs once asserted
+  invariants the code did not implement, and the audit is what happens when a claim outruns a test.
+  If you add an invariant, add the test that fails when it breaks.
+- **No GPU assumed.** CPU only.
+- **Never embed GPL or AGPL.** `eth-infinitism/account-abstraction` (GPL-3.0) and
+  `pcaversaccio/createx` (AGPL-3.0) are excluded for this reason; Safe is LGPL-3.0 and fine to deploy
+  unmodified. Check licences against npm and the GitHub API, not memory, and record the result.
+- **Prefer a standard to a bespoke primitive.** Before writing one, read
+  [`docs/research/OSS_INTEGRATION.md`](docs/research/OSS_INTEGRATION.md) — the gap-to-repository map
+  with licences already checked.
 
 ## Architecture map
 
 | Path | Responsibility |
 |------|----------------|
-| `src/bank/engine.ts` | Treasury engine — the single source of truth |
+| `src/bank/engine.ts` | Treasury engine — the single source of truth for policy, ledger and audit |
 | `src/bank/auth.ts` | Auth, MFA/TOTP, lockout, JWT, sessions |
 | `src/routes/bank.ts` | HTTP routes + RBAC/entity-scope middleware |
-| `src/custody/two-of-three.ts` | 2-of-3 multisig with real EIP-191 signature verification |
-| `src/mpc/lit-client.ts` | Threshold signing (simulation mode — see roadmap) |
+| `src/routes/identity.ts` | WebAuthn registration/assertion and OIDC start/callback routes |
+| `src/custody/two-of-three.ts` | 2-of-3 proposals for the kill switch and wind-down (EIP-191 verified) |
+| `src/mpc/lit-client.ts` | Threshold signing — **simulation**; Lit's threshold network was sunset 2026-04-01 |
 | `src/account-abstraction/` | ERC-4337 session keys |
-| `src/payments/onchain-verifier.ts` | x402 on-chain finality |
-| `src/compliance/` | Rate limiting, WAF, KYB, sanctions, SOC 2 |
-| `src/identity/` | OIDC/SAML, WebAuthn, RBAC roles |
+| `src/payments/x402-v2.ts` | x402 V2 challenge and settlement (`@x402/*` SDK, Apache-2.0) |
+| `src/payments/x402-legacy.ts` | x402 V1 compatibility adapter |
+| `src/payments/x402-replay.ts` | `paymentId` non-reuse (in memory — open) |
+| `src/payments/onchain-verifier.ts` | On-chain receipt and ERC-20 Transfer verification |
+| `src/compliance/sanctions.ts` | Real yente client; every failure path throws and blocks |
+| `src/compliance/` | Rate limiting, WAF, KYB, SOC 2-style logging |
+| `src/identity/` | OIDC/SAML, WebAuthn verification, RBAC roles |
+| `src/db/migrations/004_audit_chain.sql` | Cross-row audit chain verification + unique `seq` |
 | `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, caps, dual-control kill switch |
-| `test/AbundanceTreasuryEscrow.t.sol` | 9 behavioral Foundry tests |
+| `test/AbundanceTreasuryEscrow.t.sol` | Foundry behavioural tests |
+| `docs/research/` | The decision audit and the market analysis behind it |
 
-## Security-critical invariants (do not break)
+## Security-critical invariants
 
-1. **Entity scoping** — a credential bound to `entityId=X` must never act on `entityId=Y`. Enforced in both route middleware and engine (`enforceEntityScope`).
-2. **Dual-control kill switch** — requires independent sponsor + manager approval. One party alone cannot toggle it.
-3. **Custody signatures** — every signature is verified against the signer's wallet via EIP-191. No string is trusted.
-4. **Lockout accumulation** — failed logins accumulate; correct credentials do not bypass an active lock.
-5. **MFA one-time challenge** — password login with MFA enrolled returns an opaque `challengeId`, never a token, until TOTP succeeds.
-6. **Rate-limit blocks** — a temporary block survives request-window rollover.
-7. **paymentId non-reuse** — each x402 payment settles exactly once.
+1. **Entity scoping** — a credential bound to `entityId=X` must never act on `entityId=Y`. Enforced in
+   route middleware *and* in the engine.
+2. **Dual-control kill switch** — independent sponsor + manager approval; one party cannot toggle it.
+   Enforced in the contract, covered by Foundry tests.
+3. **Custody signatures** — every signature is verified against the signer's wallet (EIP-191). No
+   string is trusted.
+4. **Lockout accumulation** — failed logins accumulate; correct credentials do not bypass a lock.
+5. **MFA one-time challenge** — password login with MFA enrolled returns an opaque `challengeId`,
+   never a token, until TOTP succeeds.
+6. **Rate-limit blocks** — a temporary block survives request-window rollover. (In-process today:
+   this breaks with more than one replica, which is an open defect, not a satisfied invariant.)
+7. **`paymentId` non-reuse** — each payment settles exactly once. (In process memory today; the
+   durable registry is an open P0.)
+
+Invariants 6 and 7 are labelled honestly: they are the two that do not yet hold in production
+topology. Do not "fix" this table by deleting the caveat — fix the code.
 
 ## How to run
 
 ```bash
 npm install
-npx tsc --noEmit     # must be clean
-npx vitest run       # 253 tests
-forge test           # 9 tests
-npm run dev          # tsx watch src/daemon/index.ts
+npx tsc --noEmit        # must be clean
+npx vitest run          # 402 tests, 28 files (add --maxWorkers=1 on a small machine)
+forge test              # 20 tests across 3 suites
+npm run ci              # the local gate: typecheck + tests + contracts
+npm run dev             # tsx watch src/daemon/index.ts
 ```
 
 ## Environment
 
-- Python 3.12.6, `uv` on PATH. No GPU. CPU only.
-- Foundry at `D:\programs\foundry\forge.exe`.
-- Chrome for headless screenshots (puppeteer-core pattern in sibling projects).
+- Production refuses to boot without a reachable PostgreSQL (`DATABASE_URL`); dev runs in memory and
+  is not durable.
+- `ABUNDANCE_SESSION_SECRET` must be at least 32 bytes or the bank service refuses to construct.
+- Pre-spend scanning (`ARNIKO_URL`) fails closed; `ARNIKO_FAIL_OPEN` is honoured outside production only.
+- Sanctions screening (`SANCTIONS_MODE=yente`, `SANCTIONS_YENTE_URL`) refuses to start disabled in
+  production and blocks the application when the screener is unreachable.
+- Foundry at `D:\programs\foundry\forge.exe` on the maintainer's Windows box, `/opt/foundry/bin/forge`
+  on the Linux runner.
 
 ## When adding a feature
 
 1. Put the logic in the engine (or the relevant subsystem), not the route.
-2. Add a test that would fail if the invariant broke (not `assert(true)`).
+2. Add a test that would fail if the invariant broke — never `assert(true)`. For SQL-level guarantees,
+   add a runnable harness like `test/fixtures/audit_chain_check.sql` and run it against a real
+   PostgreSQL before claiming it works.
 3. Update `CHANGELOG.md` under `[Unreleased]`.
-4. If it touches a security-critical invariant above, add a security test in `tests/security/`.
+4. If it touches a security-critical invariant, add a security test in `tests/security/`.
+5. If it changes what the product claims, update `docs/research/VERDICTS.md` and `docs/SITE.md`.
 
-## What NOT to do
+## What not to do
 
 - Don't weaken a security invariant to make a test pass.
-- Don't add a dependency without checking the license (AGPL is CI-only, never embed in the distributed product).
-- Don't claim "tested" without running the test.
-- Don't push to any remote.
+- Don't describe a simulation as a system that exists. Lit MPC, the reputation score and the SAML
+  provider are all in that category.
+- Don't add a dependency without checking the licence.
+- Don't claim "tested" without running the test, and don't quote a test count you did not see.
+- Don't push to any remote without permission.

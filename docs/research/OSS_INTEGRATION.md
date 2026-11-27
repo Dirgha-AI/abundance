@@ -14,20 +14,29 @@ Legend for **Take**: `dep` = install as a dependency, `fork` = copy code in with
 
 | | |
 |---|---|
-| Repos / packages | [`coinbase/x402`](https://github.com/coinbase/x402) **Apache-2.0**; npm `x402@1.2.0`, `x402-hono@1.2.0`, `x402-fetch@1.2.0`, all **Apache-2.0** |
-| Take | `dep` — `x402-hono` is middleware, and our payment routes are already Hono |
-| Replaces | the hand-rolled `X-PAYMENT-REQUIRED` challenge in `src/routes/bank.ts:532`, the V1 types in `src/payments/x402-facilitator.ts:30`, and most of `onchain-verifier.ts` |
+| Repos / packages | [`coinbase/x402`](https://github.com/coinbase/x402) **Apache-2.0**; V2 SDK is the **scoped** family — `@x402/core@2.32.0`, `@x402/evm@2.32.0`, `@x402/hono@2.32.0`, all **Apache-2.0** |
+| Take | `dep` — `@x402/hono` is middleware, and our payment routes are already Hono |
+| Replaces | the hand-rolled `X-PAYMENT-REQUIRED` challenge in `src/routes/bank.ts`, the V1 types in `src/payments/x402-facilitator.ts`, and most of `onchain-verifier.ts` |
 | What we still write | the settlement → `engine.postPayment()` handoff and `paymentId` idempotency; our own `accepts` list pointing at Base |
-| Effort | 2-4 days including a test that a facilitator-broadcast `exact` settlement credits once and only once |
+| Effort | done — 6 tests added, V1 kept as an adapter |
 
-The important architectural change is not the headers: in V2 the payer signs an EIP-3009 /
-Permit2 authorization and the *facilitator* broadcasts and pays gas. Our current verifier demands a
-txHash the payer produced, which is what makes us incompatible with CDP, Circle Gateway and Stripe.
+**Trap worth recording.** The unscoped `x402`, `x402-hono` and `x402-fetch` packages at 1.2.0 are the
+**V1** SDK: `node_modules/x402/dist/esm/index.d.mts` declares `x402Version = 1` and the V2
+`PAYMENT-SIGNATURE` header appears nowhere in the package. Installing them alongside V2 would ship two
+conflicting spec versions. The V2 implementation is `@x402/core` (`PaymentRequired` /
+`PaymentRequirements` / `PaymentPayload` types and the base64 header codecs) and `@x402/evm`
+(`ExactEvmScheme`, server and facilitator, routing EIP-3009 vs Permit2).
 
-**Spike before committing to it:** confirm that the `exact` EVM scheme in the published SDK exposes
-the EIP-3009 path (`transferWithAuthorization`) and that tUSD8 on Aevum implements EIP-3009 at all —
-one `eth_call` to `transferWithAuthorization`'s selector. If tUSD8 lacks it, V2 `exact` on Aevum
-needs Permit2 plus a proxy, or Aevum stays documented as a devnet.
+Two behaviours of that SDK that shape the integration: it verifies against
+`requirements.extra.{name,version}` rather than reading the EIP-712 domain on chain, and its
+`verify()` always simulates the transfer, so a live verification needs a payer that can actually pay.
+
+**Answered:** tUSD8 on Aevum **does** implement EIP-3009, established behaviourally — a garbage
+signature returns `ECRecover: invalid signature`, an expired `validBefore` returns
+`FiatTokenV2: authorization is expired`, and a genuine `TransferWithAuthorization` signed under domain
+`{name:"tUSD8", version:"2", chainId:44005}` reaches `ERC20: transfer amount exceeds balance`, i.e.
+past recovery. It lacks `cancelAuthorization`, `authorizationState`, `eip712Domain()` and
+`DOMAIN_SEPARATOR()`, which is the FiatTokenV2 subset, not the full EIP-3009 surface.
 
 ## 2. 2-of-3 custody that is real — gap 11, and it also gets us deterministic addresses
 

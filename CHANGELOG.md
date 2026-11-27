@@ -18,6 +18,44 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
+### Added
+
+- **x402 V2 payment path.** `/api/x402/resource/:id` now emits a V2 `PAYMENT-REQUIRED` challenge and
+  accepts a `PAYMENT-SIGNATURE` carrying a signed EIP-3009 `TransferWithAuthorization`, built and
+  verified with the upstream Apache-2.0 `@x402/*` SDK (2.32.0). The payer no longer needs gas or a
+  transaction of its own: the facilitator broadcasts, and the treasury credits only after the ledger
+  path in `engine.settleX402Payment` approves it. V1 keeps working behind `src/payments/x402-legacy.ts`,
+  so deployed clients still settle. See [`docs/X402.md`](./docs/X402.md).
+- **Payment non-reuse ahead of the debit** (`src/payments/x402-replay.ts`), keyed on the EIP-3009
+  nonce for V2 and the treasury paymentId for V1. This also closes a live gap: V1 replays settled
+  twice whenever the on-chain verifier had not consumed the id (sandbox and unverified paths).
+- **Runtime EIP-3009 capability gate.** V2 is refused on a token that cannot perform
+  `transferWithAuthorization`, with the probe's evidence in the response, instead of advertising a
+  challenge no payer can honour.
+
+### Changed
+
+- `engine.settleX402Payment` accepts an optional `payerAddress`, used as the on-chain `expectedFrom`.
+  A V2 payer is the agent's wallet (`authorization.from`), not the entity treasury.
+
+### Notes
+
+- `x402@1.2.0` and `x402-hono@1.2.0` are the **V1** generation (`x402Version = 1`, no
+  `PAYMENT-SIGNATURE` anywhere); the V2 SDK is the scoped `@x402/core` + `@x402/evm` + `@x402/hono`
+  set at 2.32.0. Recorded with evidence in `docs/X402.md`.
+- tUSD8 on Aevum answers `transferWithAuthorization` (a signed authorization reaches
+  `ERC20: transfer amount exceeds balance`), but implements neither `cancelAuthorization` nor
+  `authorizationState`. Its bytecode contains no literal selectors at all, so capability had to be
+  established behaviourally.
+
+---
+
+## [0.3.0] — 2026-11-27
+
+A correctness release. Three claims in the previous documentation were false against the code, and
+this release makes two of them true and withdraws the third. The decision audit that found them is in
+[`docs/research/`](./docs/research/).
+
 ### Fixed
 
 - **Audit chain detects excision.** The integrity view recomputed each row's hash from that row's own
@@ -31,11 +69,43 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   transaction holding an advisory lock, and a unique index on `seq` turns any lost race into an error
   instead of a silent fork.
 
+### Changed — x402 V2 over the Apache-2.0 SDK
+
+- The payment path now speaks **x402 V2**: the payer signs an EIP-3009 authorization, the facilitator
+  broadcasts and sponsors gas, and settlement is verified through `@x402/core`, `@x402/evm` and
+  `@x402/hono` at 2.32.0 (all Apache-2.0). V1 is kept as an adapter (`src/payments/x402-legacy.ts`)
+  so existing clients and tests keep working. `src/payments/x402-v2.ts`, `src/payments/x402-replay.ts`,
+  6 new tests.
+- The unscoped `x402` / `x402-hono` packages are the **V1** SDK (`x402Version = 1`, no
+  `PAYMENT-SIGNATURE` header) and are deliberately not installed.
+- **tUSD8 implements EIP-3009**, established behaviourally against `rpc-test.qday.info`: an invalid
+  signature returns `ECRecover: invalid signature`, an expired `validBefore` returns
+  `FiatTokenV2: authorization is expired`, and a genuine `TransferWithAuthorization` signed under
+  domain `{name:"tUSD8", version:"2", chainId:44005}` reaches `ERC20: transfer amount exceeds
+  balance`. It exposes the FiatTokenV2 subset only — no `cancelAuthorization`,
+  `authorizationState`, `eip712Domain()` or `DOMAIN_SEPARATOR()`.
+- `docs/X402.md` documents the wiring, the probes above, and what is still open.
+
+### Fixed — the audit WORM export no longer fabricates a CID
+
+- `src/audit/ipfs-worm.ts` returned `bafy-abundance-<hash>` when no IPFS client was configured. That
+  string has the exact shape of a real IPFS address and resolves to nothing, so in an audit export it
+  was a misrepresentation rather than a stub. It now returns `cid: null`, meaning "not exported", and
+  the deterministic `batchHash` is still returned so the pipeline stays testable. The test that
+  asserted the old behaviour was rewritten to assert the null, not deleted.
+
 ### Added
 
 - `docs/research/` — a decision audit of the stack against the 2026 market
   (`VERDICTS.md`, `SETTLEMENT.md`, `CUSTODY.md`, `POLICY_COMPLIANCE.md`, `MARKET_POSITION.md`,
   `OSS_INTEGRATION.md`), each finding labelled verified-here or researched-externally.
+- `docs/SITE.md` — the website content pack: sitemap, per-page copy, competitive comparisons and a
+  claims register mapping every published claim to the file or document that backs it.
+- `docs/HANDOFF.md` — the handoff: what is verified, what is open, where everything lives.
+- `test/fixtures/audit_chain_check.sql` — a reproducible harness for the audit chain (honest chain
+  verifies, single-row edit flagged, restore clears it, genesis deletion flagged, duplicate `seq`
+  refused).
+
 ### Added — real sanctions screening, failing closed
 
 - `src/compliance/sanctions.ts` (`SanctionsScreener`) replaces the simulated
@@ -57,6 +127,19 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   index build, memory/disk sizing, licensing, failure semantics, and what this
   is not (no UBO resolution, no document verification, no ongoing monitoring).
 
+### Added — passkey and SSO routes
+
+- `src/routes/identity.ts` mounts WebAuthn registration and assertion plus `GET
+  /api/auth/oidc/start` and `/api/auth/oidc/callback`, so the cryptographic verification in
+  `src/identity/` is now reachable over HTTP instead of being library code with no caller. Passkey
+  challenges are generated server-side, bound to the session that asked, single-use (consumed before
+  verification, so a failed attempt burns the id) with a 5-minute TTL; OIDC state and nonce are
+  per-attempt, consumed at the callback, with a 10-minute TTL and a 5-second timeout on the token
+  exchange. `AuthSession.method` records `webauthn_passkey` or `oidc_sso`.
+- `docs/IDENTITY.md` documents operator configuration (RP ID, origin, issuer, client credentials) and
+  the caveat that credentials, provisioned subjects and ceremony state live in process memory rather
+  than PostgreSQL.
+
 ### Fixed — Android client compiles
 
 - `android/` now builds: `./gradlew assembleDebug` produces a 15 MB debug APK and
@@ -77,7 +160,14 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   TLS pins that fail closed).
 
 ### Security
-- **WebAuthn and OIDC verification are real** (`src/identity/`) — passkey registration and assertion now verify the COSE public-key signature over `authenticatorData || SHA-256(clientDataJSON)` using `@simplewebauthn/server`, checking the challenge, origin, RP ID, user verification and a strictly advancing signature counter (a counter that fails to advance is refused as a cloned authenticator). The previous placeholder compared a SHA-256 digest of the signing input to the signature, which any party could forge; it is deleted, not bypassed. OIDC ID tokens are verified against the provider JWKS with `jose` — RS256/ES256 signature, `iss`, `aud`, `exp`, `iat`, `nonce` and a present `sub` — with a TTL-cached JWKS that refetches when a token names an unknown `kid` and fails closed when the fetch fails. Pinned by `tests/identity/webauthn.test.ts` (13 tests) and `tests/identity/oidc.test.ts` (16 tests). Both remain unwired to routes.
+- **WebAuthn and OIDC verification are real** (`src/identity/`) — passkey registration and assertion now verify the COSE public-key signature over `authenticatorData || SHA-256(clientDataJSON)` using `@simplewebauthn/server`, checking the challenge, origin, RP ID, user verification and a strictly advancing signature counter (a counter that fails to advance is refused as a cloned authenticator). The previous placeholder compared a SHA-256 digest of the signing input to the signature, which any party could forge; it is deleted, not bypassed. OIDC ID tokens are verified against the provider JWKS with `jose` — RS256/ES256 signature, `iss`, `aud`, `exp`, `iat`, `nonce` and a present `sub` — with a TTL-cached JWKS that refetches when a token names an unknown `kid` and fails closed when the fetch fails. Pinned by `tests/identity/webauthn.test.ts` (13 tests) and `tests/identity/oidc.test.ts` (16 tests). Both are now wired to routes in `src/routes/identity.ts` (see above); the ceremony state they rely on is process-local, which is the open defect.
+
+- **Withdrawn: the "ERC-8004 Payee Trust 98/100" rule.** The demo displayed a trust score that was a
+  literal (`src/bank/engine.ts`), and `contracts/ERC8004ReputationRegistry.sol` implements functions
+  that appear in no ERC-8004 client. The score is not evidence: Sybil registration on the live
+  registries costs fractions of a cent. Trust must come from our own signed settlement history. The
+  registry is slated to be replaced by a standards-compliant one or deleted — see
+  [`docs/research/MARKET_POSITION.md`](./docs/research/MARKET_POSITION.md) §1.1.
 
 ---
 

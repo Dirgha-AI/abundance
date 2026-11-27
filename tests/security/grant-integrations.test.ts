@@ -80,12 +80,14 @@ describe('IPFS audit WORM', () => {
     { id: 'a1', entityId: 'ent-1', actor: 'agent', action: 'PAY', outcome: 'blocked', detail: 'd', timestamp: '2026-01-01T00:00:01Z' },
   ];
 
-  it('produces a deterministic CID without a client', async () => {
+  it('reports no CID when no client is configured, and a stable batch hash', async () => {
     const worm = new IpfsAuditWorm();
     expect(worm.isConfigured()).toBe(false);
     const r1 = await worm.export(events);
     const r2 = await worm.export(events);
-    expect(r1.cid).toBe(r2.cid); // deterministic
+    // A null CID means "not exported". A fabricated `bafy…` string would be a fake address.
+    expect(r1.cid).toBeNull();
+    expect(r1.batchHash).toBe(r2.batchHash); // deterministic
     expect(r1.count).toBe(2);
     expect(r1.batchHash).toMatch(/^[0-9a-f]{64}$/);
   });

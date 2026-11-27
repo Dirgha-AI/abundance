@@ -45,10 +45,11 @@ export class IpfsAuditWorm {
 
   /**
    * Export a batch of audit events to IPFS.
-   * Returns the CID (content identifier) of the immutable batch.
+   * Returns the CID (content identifier) of the immutable batch, or null when no IPFS client is
+   * configured — a null CID must be read as "not exported", never as an address.
    */
   async export(events: AuditEvent[]): Promise<{
-    cid: string;
+    cid: string | null;
     count: number;
     batchHash: string;
   }> {
@@ -74,9 +75,10 @@ export class IpfsAuditWorm {
     const batchHash = createHash('sha256').update(serialized).digest('hex');
 
     if (!this.client) {
-      // No IPFS client: return the computed CID-equivalent (sha256) so the
-      // pipeline is testable without a live node.
-      return { cid: `bafy-abundance-${batchHash.slice(0, 16)}`, count: events.length, batchHash };
+      // No IPFS client: report no CID at all. Returning a `bafy…` string here would look like a
+      // real IPFS address and resolve to nothing, which in an audit export is a misrepresentation.
+      // The deterministic batch hash is still returned so the pipeline is testable without a node.
+      return { cid: null, count: events.length, batchHash };
     }
 
     const result = await this.client.add(serialized);

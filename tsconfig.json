@@ -3,6 +3,17 @@
     "target": "ES2022",
     "module": "CommonJS",
     "moduleResolution": "node",
+    "baseUrl": ".",
+    // The @x402 v2 SDK ships types only behind package `exports` subpaths
+    // ("./exact/server", "./http", …), which the repo's legacy "node" resolution
+    // cannot follow. Map them onto the shipped .d.ts files instead of switching
+    // the whole project to "node16".
+    "paths": {
+      "@x402/core/http": ["./node_modules/@x402/core/dist/cjs/http/index.d.ts"],
+      "@x402/core/types": ["./node_modules/@x402/core/dist/cjs/types/index.d.ts"],
+      "@x402/evm/exact/server": ["./node_modules/@x402/evm/dist/cjs/exact/server/index.d.ts"],
+      "@x402/evm/exact/facilitator": ["./node_modules/@x402/evm/dist/cjs/exact/facilitator/index.d.ts"]
+    },
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,

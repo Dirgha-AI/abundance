@@ -1,0 +1,500 @@
+/**
+ * x402 V2 payment scheme adapter (upstream `@x402/*` SDK, Apache-2.0).
+ *
+ * V2 changes what a payment *is*. V1 made the payer broadcast an ERC-20
+ * transfer and hand the treasury a txHash. V2 carries a signed EIP-3009
+ * `TransferWithAuthorization` in a `PAYMENT-SIGNATURE` header; whoever
+ * broadcasts it — our facilitator or a third-party one — pays the gas, so the
+ * payer never needs a funded account or its own transaction.
+ *
+ * This module is the only place the treasury speaks V2. It builds the 402
+ * challenge with the SDK's exact-EVM *server* scheme, decodes and verifies the
+ * client payload with the SDK's exact-EVM *facilitator* scheme, and settles
+ * on-chain only when a facilitator signer is configured. The protocol details
+ * (payload shape, base64 headers, signature semantics, simulation) are the
+ * SDK's; the ledger, spend caps and audit trail remain the engine's.
+ *
+ * Guard rail: EIP-3009 is a *token* capability, not a chain guarantee. A token
+ * that lacks `transferWithAuthorization` would produce a challenge no payer can
+ * honour, so V2 is refused at runtime when the settlement token cannot perform
+ * it — see {@link X402V2Adapter.capability}.
+ */
+
+import {
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  http,
+  zeroAddress,
+  zeroHash,
+  type Address,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { ExactEvmScheme as ExactEvmServerScheme } from '@x402/evm/exact/server';
+import { ExactEvmScheme as ExactEvmFacilitatorScheme } from '@x402/evm/exact/facilitator';
+import { decodePaymentSignatureHeader, encodePaymentRequiredHeader } from '@x402/core/http';
+import type {
+  Network,
+  PaymentPayload,
+  PaymentRequired,
+  PaymentRequirements,
+} from '@x402/core/types';
+import { getChain, DEFAULT_CHAIN_KEY, resolveRpcUrl, type ChainConfig } from '../config/chains.js';
+import type { X402Challenge } from '../bank/types.js';
+import { toViemChain } from './onchain-verifier.js';
+
+/** The x402 protocol version this adapter emits and accepts. */
+export const X402_V2_VERSION = 2;
+
+/** V2 wire headers (base64 JSON), per the upstream spec. */
+export const PAYMENT_REQUIRED_HEADER = 'PAYMENT-REQUIRED';
+export const PAYMENT_SIGNATURE_HEADER = 'PAYMENT-SIGNATURE';
+export const PAYMENT_RESPONSE_HEADER = 'PAYMENT-RESPONSE';
+
+/** Settlement token symbol the treasury prices V2 payments in. */
+const X402_SETTLEMENT_SYMBOL = 'tUSD8';
+
+/**
+ * EIP-712 domain defaults for a token that does not answer `name()`/`version()`.
+ * The treasury always reads the deployed values first; these only cover a token
+ * whose metadata getters revert.
+ */
+const FALLBACK_EIP712_DOMAIN = { name: 'tUSD8', version: '2' } as const;
+
+/** EIP-3009 authorization fields, shared by the probe and its ABI. */
+const EIP3009_ABI = [
+  {
+    name: 'transferWithAuthorization',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'from', type: 'address' },
+      { name: 'to', type: 'address' },
+      { name: 'value', type: 'uint256' },
+      { name: 'validAfter', type: 'uint256' },
+      { name: 'validBefore', type: 'uint256' },
+      { name: 'nonce', type: 'bytes32' },
+      { name: 'v', type: 'uint8' },
+      { name: 'r', type: 'bytes32' },
+      { name: 's', type: 'bytes32' },
+    ],
+    outputs: [],
+  },
+] as const;
+
+const ERC20_EIP712_METADATA_ABI = [
+  { name: 'name', type: 'function', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+  { name: 'version', type: 'function', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+] as const;
+
+/**
+ * The subset of the SDK's `FacilitatorEvmSigner` this adapter calls.
+ *
+ * Declared structurally so a test can supply a stub, and so switching the
+ * treasury's RPC client does not drag the SDK's private types into the repo.
+ */
+export interface X402FacilitatorSigner {
+  getAddresses(): readonly `0x${string}`[];
+  readContract(args: {
+    address: `0x${string}`;
+    abi: readonly unknown[];
+    functionName: string;
+    args?: readonly unknown[];
+    account?: `0x${string}`;
+  }): Promise<unknown>;
+  verifyTypedData(args: {
+    address: `0x${string}`;
+    domain: Record<string, unknown>;
+    types: Record<string, unknown>;
+    primaryType: string;
+    message: Record<string, unknown>;
+    signature: `0x${string}`;
+  }): Promise<boolean>;
+  writeContract(args: {
+    address: `0x${string}`;
+    abi: readonly unknown[];
+    functionName: string;
+    args: readonly unknown[];
+    gas?: bigint;
+    dataSuffix?: `0x${string}`;
+  }): Promise<`0x${string}`>;
+  sendTransaction(args: { to: `0x${string}`; data: `0x${string}` }): Promise<`0x${string}`>;
+  waitForTransactionReceipt(args: {
+    hash: `0x${string}`;
+    timeout?: number;
+  }): Promise<{ status: string; logs?: readonly unknown[] }>;
+  getCode(args: { address: `0x${string}` }): Promise<`0x${string}` | undefined>;
+}
+
+/** Whether the settlement token can perform EIP-3009, with the evidence. */
+export interface Eip3009Capability {
+  supported: boolean;
+  /** Why we believe it: the revert the token produced, verbatim. */
+  evidence: string;
+}
+
+export interface X402V2Challenge {
+  /** Base64 `PaymentRequired` for the `PAYMENT-REQUIRED` header. */
+  header: string;
+  /** The same object, for a JSON body or a test. */
+  paymentRequired: PaymentRequired;
+}
+
+export interface X402V2Verification {
+  valid: boolean;
+  payer?: Address;
+  reason?: string;
+}
+
+export interface X402V2Settlement {
+  success: boolean;
+  txHash?: Hex;
+  reason?: string;
+}
+
+export interface X402V2Options {
+  /** Registry key or CAIP-2 id of the settlement chain. Defaults to the registry default. */
+  chain?: string;
+  /** Override the RPC endpoint for that chain. */
+  rpcUrl?: string;
+  /** Read client. Built from the chain registry when omitted. */
+  publicClient?: PublicClient;
+  /** Facilitator wallet that broadcasts settlements. Absent means verify-only. */
+  walletClient?: WalletClient;
+  /** Full signer override (tests). Takes precedence over the clients above. */
+  signer?: X402FacilitatorSigner;
+  /** Challenge lifetime. Defaults to 300 seconds. */
+  maxTimeoutSeconds?: number;
+}
+
+/** Raised when a chain's settlement token has no EIP-3009 support. */
+export class X402Eip3009UnsupportedError extends Error {
+  constructor(readonly capability: Eip3009Capability, chainKey: string) {
+    super(
+      `x402 V2 refused on ${chainKey}: settlement token does not implement EIP-3009 transferWithAuthorization (${capability.evidence})`
+    );
+    this.name = 'X402Eip3009UnsupportedError';
+  }
+}
+
+/** Decode an ABI-encoded `Error(string)` revert payload, if that is what it is. */
+function decodeRevertString(data: string): string | undefined {
+  const hex = data.startsWith('0x') ? data.slice(2) : data;
+  if (!hex.startsWith('08c379a0')) return undefined;
+  const lengthHex = hex.slice(8 + 64, 8 + 128);
+  const length = Number.parseInt(lengthHex, 16);
+  if (!Number.isFinite(length) || length <= 0) return undefined;
+  const body = hex.slice(8 + 128, 8 + 128 + length * 2);
+  try {
+    return Buffer.from(body, 'hex').toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Pull revert data out of the various shapes viem and JSON-RPC surface. */
+function revertDataFrom(error: unknown): string | undefined {
+  const candidates: unknown[] = [];
+  let cursor: unknown = error;
+  for (let depth = 0; depth < 4 && cursor; depth += 1) {
+    candidates.push(cursor);
+    cursor = (cursor as { cause?: unknown }).cause;
+  }
+  for (const candidate of candidates) {
+    const data = (candidate as { data?: unknown }).data;
+    if (typeof data === 'string' && data.startsWith('0x') && data.length > 10) return data;
+    const nested = (data as { data?: unknown } | undefined)?.data;
+    if (typeof nested === 'string' && nested.startsWith('0x') && nested.length > 10) return nested;
+  }
+  return undefined;
+}
+
+/**
+ * Ask the token itself whether it implements EIP-3009.
+ *
+ * The probe calls `transferWithAuthorization` with a zero signature. A token
+ * that implements it reaches signature recovery and reverts with a reason
+ * (`ECRecover: invalid signature`, `FiatTokenV2: authorization is expired`,
+ * and friends); a token without the function reverts with empty data because
+ * the dispatcher found no entry. Neither outcome moves funds.
+ *
+ * Bytecode scanning is deliberately not used: a token can dispatch through
+ * hashed selectors and contain no literal selector bytes at all — tUSD8 is
+ * exactly that, and behaviour is the only honest evidence.
+ */
+export async function probeEip3009(client: PublicClient, token: Address): Promise<Eip3009Capability> {
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const data = encodeFunctionData({
+    abi: EIP3009_ABI,
+    functionName: 'transferWithAuthorization',
+    args: [zeroAddress, zeroAddress, 0n, now - 60n, now + 600n, zeroHash, 27, zeroHash, zeroHash],
+  });
+
+  try {
+    await client.request({ method: 'eth_call', params: [{ to: token, data }, 'latest'] } as never);
+    return {
+      supported: false,
+      evidence: 'transferWithAuthorization accepted a zero signature, which no EIP-3009 token does',
+    };
+  } catch (error) {
+    const revertData = revertDataFrom(error);
+    if (!revertData) {
+      return {
+        supported: false,
+        evidence:
+          'eth_call reverted with no data — the token has no dispatcher entry for selector 0xe3ee160e',
+      };
+    }
+    const reason = decodeRevertString(revertData);
+    if (!reason) {
+      return {
+        supported: false,
+        evidence: `transferWithAuthorization reverted with unrecognised data ${revertData.slice(0, 18)}…`,
+      };
+    }
+    const reachedSignatureCheck = /signature|ECRecover|EIP3009|authorization/i.test(reason);
+    return {
+      supported: reachedSignatureCheck,
+      evidence: `transferWithAuthorization reverted with "${reason}"`,
+    };
+  }
+}
+
+export class X402V2Adapter {
+  private readonly chain: ChainConfig;
+  private readonly readClient: PublicClient;
+  private readonly facilitatorSigner: X402FacilitatorSigner;
+  private readonly walletClient?: WalletClient;
+  private readonly maxTimeoutSeconds: number;
+  private readonly serverScheme = new ExactEvmServerScheme();
+  private readonly facilitatorScheme: ExactEvmFacilitatorScheme;
+  private readonly domainCache = new Map<string, { name: string; version: string }>();
+  private capabilityCache?: Eip3009Capability;
+
+  constructor(options: X402V2Options = {}) {
+    this.chain = getChain(options.chain ?? process.env.X402_NETWORK ?? DEFAULT_CHAIN_KEY);
+    this.maxTimeoutSeconds = options.maxTimeoutSeconds ?? 300;
+    this.walletClient = options.walletClient;
+    this.readClient =
+      options.publicClient ??
+      createPublicClient({
+        chain: toViemChain(this.chain),
+        transport: http(options.rpcUrl ?? resolveRpcUrl(this.chain)),
+      });
+    this.facilitatorSigner = options.signer ?? this.signerFromClients();
+    this.facilitatorScheme = new ExactEvmFacilitatorScheme(this.facilitatorSigner as never);
+  }
+
+  /** The settlement chain this adapter speaks for. */
+  get settlementChain(): ChainConfig {
+    return this.chain;
+  }
+
+  /** CAIP-2 network id in the SDK's `Network` template type. */
+  private get network(): Network {
+    return this.chain.caip2 as Network;
+  }
+
+  /** Whether a facilitator wallet is configured, i.e. whether we can broadcast. */
+  canSettleOnchain(): boolean {
+    return Boolean(this.walletClient);
+  }
+
+  /**
+   * Runtime capability gate. Cached: the answer is a property of the deployed
+   * token, and a payment path should not pay an extra RPC round trip per call.
+   */
+  async capability(): Promise<Eip3009Capability> {
+    if (!this.capabilityCache) {
+      const token = this.settlementToken();
+      this.capabilityCache = await probeEip3009(this.readClient, token.address);
+    }
+    return this.capabilityCache;
+  }
+
+  /** Throw when this chain's token cannot honour a V2 authorization. */
+  async assertSupported(): Promise<Eip3009Capability> {
+    const capability = await this.capability();
+    if (!capability.supported) throw new X402Eip3009UnsupportedError(capability, this.chain.key);
+    return capability;
+  }
+
+  /** SDK-shaped payment requirements for a treasury challenge. */
+  async requirementsFor(challenge: X402Challenge): Promise<PaymentRequirements> {
+    const token = this.settlementToken();
+    const domain = await this.eip712Domain(token.address);
+    return this.serverScheme.enhancePaymentRequirements(
+      {
+        scheme: 'exact',
+        network: this.network,
+        asset: challenge.tokenContract,
+        amount: String(challenge.amountMicro),
+        payTo: challenge.payeeAddress,
+        maxTimeoutSeconds: this.maxTimeoutSeconds,
+        extra: { name: domain.name, version: domain.version },
+      },
+      {
+        x402Version: X402_V2_VERSION,
+        scheme: 'exact',
+        network: this.network,
+        extra: {},
+      },
+      []
+    );
+  }
+
+  /** Build the 402 challenge: SDK `PaymentRequired` plus its base64 header. */
+  async challengeFor(challenge: X402Challenge, resourceUrl: string): Promise<X402V2Challenge> {
+    const requirements = await this.requirementsFor(challenge);
+    const paymentRequired: PaymentRequired = {
+      x402Version: X402_V2_VERSION,
+      error: 'Payment required',
+      resource: {
+        url: resourceUrl,
+        description: challenge.resourceTitle,
+        mimeType: 'application/json',
+      },
+      accepts: [requirements],
+    };
+    return { paymentRequired, header: encodePaymentRequiredHeader(paymentRequired) };
+  }
+
+  /** Decode an SDK `PAYMENT-SIGNATURE` header (throws on malformed input). */
+  decodePaymentSignature(header: string): PaymentPayload {
+    return decodePaymentSignatureHeader(header);
+  }
+
+  /** Verify a payload against our own requirements with the SDK's exact scheme. */
+  async verifyPayment(
+    payload: PaymentPayload,
+    requirements: PaymentRequirements
+  ): Promise<X402V2Verification> {
+    const result = await this.facilitatorScheme.verify(payload, requirements);
+    return {
+      valid: result.isValid,
+      payer: result.payer as Address | undefined,
+      reason: result.isValid ? undefined : result.invalidMessage ?? result.invalidReason,
+    };
+  }
+
+  /**
+   * Broadcast the authorization through the facilitator wallet.
+   *
+   * Without a facilitator key the treasury cannot sponsor gas, so settlement is
+   * refused rather than reported as successful — a verified authorization is
+   * not a settled one.
+   */
+  async settlePayment(
+    payload: PaymentPayload,
+    requirements: PaymentRequirements
+  ): Promise<X402V2Settlement> {
+    if (!this.walletClient) {
+      return {
+        success: false,
+        reason:
+          'No facilitator signer configured: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements',
+      };
+    }
+    const result = await this.facilitatorScheme.settle(payload, requirements);
+    return {
+      success: result.success,
+      txHash: result.transaction ? (result.transaction as Hex) : undefined,
+      reason: result.success ? undefined : result.errorMessage ?? result.errorReason,
+    };
+  }
+
+  private settlementToken() {
+    const token = this.chain.tokens[X402_SETTLEMENT_SYMBOL];
+    if (!token) {
+      throw new Error(
+        `x402 V2 requires ${X402_SETTLEMENT_SYMBOL} on ${this.chain.key}; configured tokens: ${Object.keys(this.chain.tokens).join(', ')}`
+      );
+    }
+    return token;
+  }
+
+  /**
+   * EIP-712 domain of the settlement token, read from the contract.
+   *
+   * The SDK signs and verifies with `{name, version}` supplied in the
+   * requirements, so these must be the token's real values: a mismatch makes
+   * every honest signature fail recovery.
+   */
+  private async eip712Domain(tokenAddress: Address): Promise<{ name: string; version: string }> {
+    const cacheKey = `${this.chain.chainId}:${tokenAddress.toLowerCase()}`;
+    const cached = this.domainCache.get(cacheKey);
+    if (cached) return cached;
+
+    const read = async (functionName: 'name' | 'version') => {
+      try {
+        return await this.readClient.readContract({
+          address: tokenAddress,
+          abi: ERC20_EIP712_METADATA_ABI,
+          functionName,
+        } as never);
+      } catch {
+        return undefined;
+      }
+    };
+
+    const [name, version] = await Promise.all([read('name'), read('version')]);
+    const domain = {
+      name: typeof name === 'string' && name ? name : FALLBACK_EIP712_DOMAIN.name,
+      version: typeof version === 'string' && version ? version : FALLBACK_EIP712_DOMAIN.version,
+    };
+    this.domainCache.set(cacheKey, domain);
+    return domain;
+  }
+
+  /** Compose the SDK signer shape from viem clients. */
+  private signerFromClients(): X402FacilitatorSigner {
+    const read = this.readClient;
+    const write = this.walletClient;
+    const addresses = write?.account ? [write.account.address] : [];
+    const requireWrite = () => {
+      if (!write) throw new Error('No facilitator wallet configured');
+      return write;
+    };
+    return {
+      getAddresses: () => addresses,
+      readContract: (args) => read.readContract(args as never),
+      verifyTypedData: (args) => read.verifyTypedData(args as never),
+      getCode: (args) => read.getCode({ address: args.address }),
+      writeContract: (args) => requireWrite().writeContract(args as never),
+      sendTransaction: (args) => requireWrite().sendTransaction(args as never),
+      waitForTransactionReceipt: (args) =>
+        read.waitForTransactionReceipt({ hash: args.hash }) as Promise<{
+          status: string;
+          logs?: readonly unknown[];
+        }>,
+    };
+  }
+}
+
+/**
+ * Build the facilitator wallet from `X402_FACILITATOR_PRIVATE_KEY`.
+ *
+ * Without it the treasury can verify a V2 authorization but cannot sponsor gas,
+ * so settlement is refused instead of credited against nothing.
+ */
+function facilitatorWalletFromEnv(chain: ChainConfig): WalletClient | undefined {
+  const privateKey = process.env.X402_FACILITATOR_PRIVATE_KEY;
+  if (!privateKey) return undefined;
+  const account = privateKeyToAccount(privateKey as Hex);
+  return createWalletClient({
+    account,
+    chain: toViemChain(chain),
+    transport: http(resolveRpcUrl(chain)),
+  });
+}
+
+const defaultChain = getChain(process.env.X402_NETWORK ?? DEFAULT_CHAIN_KEY);
+
+/** Default adapter for the treasury's configured settlement chain. */
+export const x402V2 = new X402V2Adapter({
+  chain: defaultChain.key,
+  walletClient: facilitatorWalletFromEnv(defaultChain),
+});
