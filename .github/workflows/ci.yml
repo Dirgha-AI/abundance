@@ -6,32 +6,22 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  NODE_VERSION: 20.x
+# Runs on the project's own self-hosted runner (`dirgha-server`), because
+# hosted minutes are exhausted. Self-hosted runners are unmetered.
+# The runner is labelled self-hosted + linux + x64; see docs/CI.md.
+#
+# Only run this on branches you trust: a self-hosted runner executes whatever
+# the workflow says on a machine you control.
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  lint:
-    name: TypeScript Type Check & Lint
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Run TypeScript type check
-        run: npm run lint
-
-  test:
-    name: Run Test Suite
-    runs-on: ubuntu-latest
+  gate:
+    name: Release gate
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18-alpine
@@ -39,59 +29,30 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: abundance_protocol
-        ports: ['5432:5432']
+        ports:
+          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/abundance_protocol
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+      - uses: actions/checkout@v4
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Wait for PostgreSQL to be ready
+      - name: Release gates (typecheck, tests, contracts, build, audit)
         run: |
-          for i in $(seq 1 30); do
-            pg_isready -h localhost -p 5432 -U postgres && exit 0
-            sleep 2
-          done
-          exit 1
+          export PATH="$HOME/.foundry/bin:$PATH"
+          node scripts/ci-local.mjs
 
-      - name: Create database if not exists
-        run: |
-          PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -c "CREATE DATABASE abundance_protocol;" 2>/dev/null || true
-
-      - name: Run test suite
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/abundance_protocol
-        run: npm test
-
-  foundry:
-    name: Foundry Smart Contract Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+      - name: Upload gate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          version: nightly
-
-      - name: Install forge-std
-        run: forge install foundry-rs/forge-std --no-commit
-
-      - name: Build contracts
-        run: forge build
-
-      - name: Run fuzz tests
-        run: forge test --runs 10000
+          name: ci-local
+          path: artifacts/ci-local.json
+          if-no-files-found: warn

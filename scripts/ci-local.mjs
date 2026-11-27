@@ -15,7 +15,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -121,6 +121,19 @@ function buildGates(options) {
       run: () => {
         const forge = resolveForge();
         if (!forge) return skipped(FOUNDRY_INSTALL_HINT);
+        // lib/ is gitignored, so a fresh checkout has no forge-std and every
+        // test file fails on its import. Bootstrap it here, once.
+        if (!existsSync(join(ROOT, 'lib', 'forge-std', 'src', 'Test.sol'))) {
+          rmSync(join(ROOT, 'lib', 'forge-std'), { recursive: true, force: true });
+          const installed = spawnSync(forge, ['install', 'foundry-rs/forge-std', '--no-commit'], {
+            cwd: ROOT,
+            stdio: 'ignore',
+            shell: IS_WINDOWS,
+          });
+          if (installed.status !== 0) {
+            return skipped('forge-std missing and "forge install foundry-rs/forge-std" failed');
+          }
+        }
         return { command: forge, args: ['test'] };
       },
     },
