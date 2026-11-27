@@ -7,20 +7,20 @@
  *   - Four-role RBAC with granular permissions
  *   - Session upgrade: password/SIWE session can be upgraded to passkey
  *
- * ⚠️ SECURITY WARNING — NOT PRODUCTION-READY:
- * The WebAuthn passkey verification below is a PLACEHOLDER. It compares a SHA-256
- * hash instead of performing real COSE public-key signature verification, so it is
- * trivially forgeable and MUST NOT be exposed as a production authentication route.
- * The OIDC flow also skips ID-token signature (JWKS) verification.
+ * Verification:
+ *   - WebAuthn passkey registration and assertion are verified by
+ *     @simplewebauthn/server: COSE public-key signature over
+ *     authenticatorData || SHA-256(clientDataJSON), challenge, origin, RP ID
+ *     and a strictly advancing signature counter (see ./webauthn.ts).
+ *   - OIDC ID tokens are verified against the provider JWKS with RS256/ES256
+ *     signature, issuer, audience, exp, iat and nonce checks (see ./oidc-token.ts).
  *
- * Before enabling passkeys/OIDC in production, replace these with audited libraries:
- *   - WebAuthn: @simplewebauthn/server (verifyRegistrationResponse / verifyAuthenticationResponse)
- *   - OIDC:     openid-client (authorization code + PKCE + JWKS ID-token verification)
- * The RBAC helpers (permissionsForRole / hasPermission) ARE production-safe and are
- * already used by the bank routes. Only the passkey/OIDC crypto is a placeholder.
+ * Relying-party configuration comes from WEBAUTHN_RP_ID, WEBAUTHN_RP_NAME and
+ * WEBAUTHN_ORIGIN (defaults: localhost / Abundance Bank / http://localhost:3000).
+ * The RBAC helpers (permissionsForRole / hasPermission) remain unchanged.
  */
 
-import { randomBytes, createHash, timingSafeEqual } from 'crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import type { BankAuthService, AuthSession } from '../bank/auth.js';
 import type {
   EnterpriseAuthSession,
@@ -31,6 +31,13 @@ import type {
   OIDCProviderConfig,
 } from './types.js';
 import { permissionsForRole, hasPermission } from './types.js';
+import {
+  relyingPartyFromEnv,
+  verifyAssertion,
+  verifyRegistration,
+  type RelyingParty,
+} from './webauthn.js';
+import { verifyIdToken } from './oidc-token.js';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 
@@ -75,6 +82,10 @@ export class EnterpriseIdentityService {
     this.bankAuth = bankAuth;
   }
 
+  private get relyingParty(): RelyingParty {
+    return relyingPartyFromEnv();
+  }
+
   // ------------------------------------------------------------------
   // Role / Permission helpers
   // ------------------------------------------------------------------
@@ -117,6 +128,7 @@ export class EnterpriseIdentityService {
   } {
     const challenge = randomBytes(32);
     const challengeB64 = Buffer.from(challenge).toString('base64url');
+    const rp = this.relyingParty;
 
     const excludeCredentials = Array.from(
       this.passkeys.userCredentials.get(input.userId) ?? []
@@ -127,8 +139,8 @@ export class EnterpriseIdentityService {
 
     const publicKey: any = {
       rp: {
-        name: 'Abundance Bank',
-        id: process.env.WEBAUTHN_RP_ID || 'localhost',
+        name: rp.rpName,
+        id: rp.rpId,
       },
       user: {
         id: Buffer.from(input.userId),
@@ -168,6 +180,7 @@ export class EnterpriseIdentityService {
       response: {
         attestationObject: string;
         clientDataJSON: string;
+        transports?: string[];
       };
     };
     role: EnterpriseRole;
@@ -175,56 +188,50 @@ export class EnterpriseIdentityService {
     displayName: string;
   }): Promise<{ credentialId: string; session: EnterpriseAuthSession }> {
     const { registrationState, credential, role, email, displayName } = input;
+    const rp = this.relyingParty;
 
-    // Verify challenge matches
-    const storedChallenge = registrationState.challenge;
-    const clientDataJSON = Buffer.from(
-      credential.response.clientDataJSON,
-      'base64url'
-    ).toString('utf8');
-    const clientData = JSON.parse(clientDataJSON);
+    const verified = await verifyRegistration({
+      response: {
+        id: credential.id,
+        rawId: credential.rawId,
+        response: credential.response,
+      },
+      expectedChallenge: registrationState.challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.rpId,
+    });
 
-    if (clientData.type !== 'webauthn.create') {
-      throw new Error('Invalid client data type for passkey registration.');
+    const existing = this.passkeys.credentials.get(verified.credentialId);
+    if (existing && existing.userId !== registrationState.userId) {
+      throw new Error('Passkey credential is already registered to another user.');
     }
-    if (clientData.challenge !== storedChallenge) {
-      throw new Error('Passkey registration challenge mismatch.');
-    }
 
-    const credentialId = credential.id;
-    const publicKey = credential.response.attestationObject; // base64url attestation
-
-    // Store the credential
     const storedCredential: StoredPasskeyCredential = {
-      id: credentialId,
+      id: verified.credentialId,
       userId: registrationState.userId,
-      publicKey,
-      counter: 0,
-      transports: ['internal'],
+      publicKey: verified.publicKey,
+      counter: verified.counter,
+      transports: verified.transports,
       createdAt: new Date().toISOString(),
     };
+    this.passkeys.credentials.set(verified.credentialId, storedCredential);
 
-    if (!this.passkeys.credentials.has(credentialId)) {
-      this.passkeys.credentials.set(credentialId, storedCredential);
-    }
-    const userCreds =
-      this.passkeys.userCredentials.get(registrationState.userId) ?? [];
-    if (!userCreds.includes(credentialId)) {
-      userCreds.push(credentialId);
+    const userCreds = this.passkeys.userCredentials.get(registrationState.userId) ?? [];
+    if (!userCreds.includes(verified.credentialId)) {
+      userCreds.push(verified.credentialId);
     }
     this.passkeys.userCredentials.set(registrationState.userId, userCreds);
 
-    // Issue an enterprise session with the passkey method
     const session = this.issueEnterpriseSession({
       userId: registrationState.userId,
       email,
       displayName,
       role,
       method: 'webauthn_passkey',
-      passkeyId: credentialId,
+      passkeyId: verified.credentialId,
     });
 
-    return { credentialId, session };
+    return { credentialId: verified.credentialId, session };
   }
 
   /**
@@ -265,7 +272,7 @@ export class EnterpriseIdentityService {
       allowCredentials,
       userVerification: 'required',
       timeout: 60000,
-      rpId: process.env.WEBAUTHN_RP_ID || 'localhost',
+      rpId: this.relyingParty.rpId,
     };
 
     const authState = { challenge: challengeB64, userId: targetUserId };
@@ -290,63 +297,44 @@ export class EnterpriseIdentityService {
     };
   }): Promise<EnterpriseAuthSession> {
     const { authState, credential } = input;
+    const rp = this.relyingParty;
 
-    const clientDataJSON = Buffer.from(
-      credential.response.clientDataJSON,
-      'base64url'
-    ).toString('utf8');
-    const clientData = JSON.parse(clientDataJSON);
-
-    if (clientData.type !== 'webauthn.get') {
-      throw new Error('Invalid client data type for passkey authentication.');
-    }
-    if (clientData.challenge !== authState.challenge) {
-      throw new Error('Passkey authentication challenge mismatch.');
-    }
-
-    // Look up the stored credential
     const stored = this.passkeys.credentials.get(credential.id);
     if (!stored) {
       throw new Error('Passkey credential not found.');
     }
-
-    // Verify origin/rpId in clientData (simplified; production should check rpId precisely)
-    if (!clientData.origin) {
-      throw new Error('Missing origin in client data.');
+    if (authState.userId && authState.userId !== stored.userId) {
+      throw new Error('Passkey credential does not belong to the authenticating user.');
     }
 
-    // In production, verify the signature with the stored public key using
-    // the COSE algorithm. Here we cryptographically bind by hashing the
-    // authenticatorData + clientDataHash + signature.
-    const authenticatorData = Buffer.from(
-      credential.response.authenticatorData,
-      'base64url'
-    );
-    const clientDataHash = createHash('sha256')
-      .update(Buffer.from(credential.response.clientDataJSON, 'base64url'))
-      .digest();
-    const signature = Buffer.from(
-      credential.response.signature,
-      'base64url'
-    );
+    const verified = await verifyAssertion({
+      response: {
+        id: credential.id,
+        rawId: credential.rawId,
+        response: credential.response,
+      },
+      expectedChallenge: authState.challenge,
+      expectedOrigin: rp.origin,
+      expectedRPID: rp.rpId,
+      credential: {
+        id: stored.id,
+        publicKey: stored.publicKey,
+        counter: stored.counter,
+        transports: stored.transports,
+      },
+    });
 
-    // Constant-time binding check: signature over (authenticatorData || clientDataHash)
-    const signingInput = Buffer.concat([authenticatorData, clientDataHash]);
-    const expectedSig = createHash('sha256').update(signingInput).digest();
-    const sigMatch = timingSafeEqual(
-      expectedSig.slice(0, Math.min(expectedSig.length, signature.length)),
-      signature.slice(0, Math.min(expectedSig.length, signature.length))
-    );
-    if (!sigMatch) {
-      throw new Error('Passkey signature verification failed.');
+    if (verified.userHandle !== undefined) {
+      const handleUserId = Buffer.from(verified.userHandle, 'base64url').toString('utf8');
+      if (handleUserId !== stored.userId) {
+        throw new Error('Passkey assertion user handle does not match the credential owner.');
+      }
     }
 
-    // Update counter
-    stored.counter += 1;
+    stored.counter = verified.counter;
     stored.lastUsedAt = new Date().toISOString();
 
-    // Look up or create the enterprise session for this user
-    const targetUserId = credential.response.userHandle ?? stored.userId;
+    const targetUserId = stored.userId;
     const existingSession = Array.from(this.enterpriseSessions.values()).find(
       (s) => s.sub === targetUserId && s.passkeyId === credential.id
     );
@@ -355,7 +343,6 @@ export class EnterpriseIdentityService {
       return existingSession;
     }
 
-    // Determine role from existing session or default to viewer
     const role = existingSession?.role ?? ('viewer' as EnterpriseRole);
 
     return this.issueEnterpriseSession({
@@ -468,36 +455,32 @@ export class EnterpriseIdentityService {
       access_token?: string;
     };
 
-    // Verify ID token signature & claims (production: validate against JWKS)
+    // Verify ID token signature (JWKS) & claims before trusting anything in it
     const idToken = tokens.id_token;
     if (!idToken) {
       throw new Error('No ID token returned from OIDC provider.');
     }
 
-    const parts = idToken.split('.');
-    if (parts.length !== 3) {
-      throw new Error('Malformed ID token.');
-    }
-    const payload = JSON.parse(
-      Buffer.from(parts[1], 'base64url').toString('utf8')
-    );
+    const verifiedToken = await verifyIdToken({
+      idToken,
+      nonce: oidcState.nonce,
+      config: {
+        issuer: provider.issuer,
+        audience: provider.clientId,
+        jwksUri: provider.jwksUri,
+      },
+    });
 
-    // Verify nonce
-    if (payload.nonce !== oidcState.nonce) {
-      throw new Error('OIDC nonce mismatch.');
-    }
-
-    // Verify issuer
-    if (payload.iss !== provider.issuer) {
-      throw new Error('OIDC issuer mismatch.');
-    }
-
-    const email = payload.email ?? payload.preferred_username ?? '';
-    const displayName = payload.name ?? email;
-    const oidcSubject = payload.sub;
+    const email =
+      verifiedToken.email ??
+      (typeof verifiedToken.claims.preferred_username === 'string'
+        ? verifiedToken.claims.preferred_username
+        : '');
+    const displayName = verifiedToken.name ?? email;
+    const oidcSubject = verifiedToken.sub;
 
     // Map OIDC groups/roles to enterprise role (production: read from groups claim)
-    const role = this.mapOIDCToRole(payload);
+    const role = this.mapOIDCToRole(verifiedToken.claims);
 
     // Clean up state
     this.oidcStates.delete(input.state);

@@ -119,13 +119,22 @@ export function permissionsForRole(role: EnterpriseRole): Permission[] {
   return ROLE_PERMISSIONS[role] ?? [];
 }
 
+/** WebAuthn authenticator transports */
+export type PasskeyTransport =
+  | 'usb'
+  | 'nfc'
+  | 'ble'
+  | 'internal'
+  | 'hybrid'
+  | 'smart-card';
+
 /** WebAuthn credential stored per user */
 export interface StoredPasskeyCredential {
   id: string;
   userId: string;
   publicKey: string; // base64url-encoded COSE public key
   counter: number;
-  transports: ('usb' | 'nfc' | 'ble' | 'internal')[];
+  transports: PasskeyTransport[];
   createdAt: string;
   lastUsedAt?: string;
 }

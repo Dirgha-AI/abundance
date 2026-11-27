@@ -18,7 +18,8 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Security
+- **WebAuthn and OIDC verification are real** (`src/identity/`) — passkey registration and assertion now verify the COSE public-key signature over `authenticatorData || SHA-256(clientDataJSON)` using `@simplewebauthn/server`, checking the challenge, origin, RP ID, user verification and a strictly advancing signature counter (a counter that fails to advance is refused as a cloned authenticator). The previous placeholder compared a SHA-256 digest of the signing input to the signature, which any party could forge; it is deleted, not bypassed. OIDC ID tokens are verified against the provider JWKS with `jose` — RS256/ES256 signature, `iss`, `aud`, `exp`, `iat`, `nonce` and a present `sub` — with a TTL-cached JWKS that refetches when a token names an unknown `kid` and fails closed when the fetch fails. Pinned by `tests/identity/webauthn.test.ts` (13 tests) and `tests/identity/oidc.test.ts` (16 tests). Both remain unwired to routes.
 
 ---
 
