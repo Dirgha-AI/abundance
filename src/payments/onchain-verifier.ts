@@ -16,6 +16,7 @@ import {
   findChainByTokenAddress,
   type ChainConfig,
 } from '../config/chains.js';
+import { crossCheckOutcome, providerLabel, toComparableReceipt } from './receipt-crosscheck.js';
 
 /** Project a registry entry onto the viem chain shape. */
 export function toViemChain(config: ChainConfig): Chain {
@@ -44,6 +45,8 @@ export interface OnchainVerificationResult {
   receipt?: Awaited<ReturnType<PublicClient['getTransactionReceipt']>>;
   transferLog?: { topics: string[]; data: string; address: Hex };
   reason?: string;
+  /** Hosts of the independent RPCs that confirmed this transaction. */
+  confirmedBy?: string[];
 }
 
 /** Supported settlement tokens. */
@@ -92,13 +95,26 @@ export interface VerifierOptions {
   rpcUrl?: string;
   /** Override the default settlement token on the selected chain. */
   tokenContract?: Hex;
+  /**
+   * A second, independent RPC for the same chain. When set, every receipt must be
+   * reproduced by it before the payment counts.
+   */
+  secondaryRpcUrl?: string;
+  /**
+   * Independent providers that must agree before a payment is verified. Default 1
+   * (primary only). Set 2 in production: one RPC is one point of trust.
+   */
+  minConfirmations?: number;
 }
 
 export class OnchainPaymentVerifier {
   private readonly defaultChainKey: string;
   private readonly rpcOverride?: string;
+  private readonly secondaryRpcOverride?: string;
+  private readonly minConfirmations: number;
   private readonly tokenOverride?: Hex;
   private readonly clients = new Map<number, PublicClient>();
+  private readonly secondaryClients = new Map<number, PublicClient | null>();
   /** In-memory paymentId non-reuse registry. Backed by PostgreSQL idempotency keys in production. */
   private readonly confirmedPaymentIds = new Set<string>();
 
@@ -107,14 +123,38 @@ export class OnchainPaymentVerifier {
       // Legacy form: new OnchainPaymentVerifier(rpcUrl, tokenContract)
       this.defaultChainKey = DEFAULT_CHAIN_KEY;
       this.rpcOverride = options;
+      this.secondaryRpcOverride = undefined;
+      this.minConfirmations = 1;
       this.tokenOverride = legacyToken;
     } else {
       this.defaultChainKey = options?.chain ?? DEFAULT_CHAIN_KEY;
       this.rpcOverride = options?.rpcUrl;
+      this.secondaryRpcOverride = options?.secondaryRpcUrl;
+      this.minConfirmations = options?.minConfirmations ?? 1;
       this.tokenOverride = options?.tokenContract;
       // Fail on a typo at construction rather than at the first payment.
       getChain(this.defaultChainKey);
     }
+  }
+
+  /** The second, independent provider for a chain, or null when none is configured. */
+  private secondaryClientFor(config: ChainConfig): PublicClient | null {
+    if (this.secondaryClients.has(config.chainId)) {
+      return this.secondaryClients.get(config.chainId) ?? null;
+    }
+    const url =
+      this.secondaryRpcOverride ||
+      process.env[`${config.rpcEnv}_SECONDARY`];
+    if (!url) {
+      this.secondaryClients.set(config.chainId, null);
+      return null;
+    }
+    const client = createPublicClient({
+      chain: toViemChain(config),
+      transport: http(url),
+    });
+    this.secondaryClients.set(config.chainId, client);
+    return client;
   }
 
   /** One public client per chain, created on demand. */
@@ -249,6 +289,44 @@ export class OnchainPaymentVerifier {
       };
     }
 
+    // --- Independent provider cross-check ---
+    // One RPC is one point of trust. Ask a second provider for the same receipt
+    // and refuse when the answers differ.
+    const primaryHost = providerLabel(this.rpcOverride || resolveRpcUrl(chainConfig));
+    const secondary = this.secondaryClientFor(chainConfig);
+    const secondaryLabel = secondary
+      ? providerLabel(
+          this.secondaryRpcOverride ||
+            process.env[`${chainConfig.rpcEnv}_SECONDARY`] ||
+            'secondary'
+        )
+      : undefined;
+
+    let secondaryInput: Parameters<typeof crossCheckOutcome>[0]['secondary'];
+    if (secondary) {
+      try {
+        const secondaryReceipt = await secondary.getTransactionReceipt({ hash: txHash });
+        secondaryInput = { receipt: toComparableReceipt(secondaryReceipt as never) };
+      } catch (err) {
+        secondaryInput = { error: (err as Error).message };
+      }
+    }
+
+    const policy = crossCheckOutcome({
+      primary: toComparableReceipt(receipt as never),
+      secondary: secondaryInput,
+      labels: { primary: primaryHost, secondary: secondaryLabel },
+      minConfirmations: this.minConfirmations,
+    });
+    if (!policy.ok) {
+      return {
+        verified: false,
+        receipt,
+        reason: `${policy.reason} (configure ${chainConfig.rpcEnv}_SECONDARY)`,
+      };
+    }
+    const confirmedBy = policy.confirmedBy;
+
     // --- ERC-20 Transfer event matching ---
     const transferLogs = receipt.logs.filter(
       (log) =>
@@ -292,6 +370,7 @@ export class OnchainPaymentVerifier {
         topics: matchingTransfer.topics,
         data: matchingTransfer.data,
       },
+      confirmedBy,
     };
   }
 
