@@ -30,6 +30,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Fixed
 
+- **A USDC chain could not quote a payment at all** (`src/payments/x402-v2.ts`). The adapter resolved
+  its advertised `accepts` symbol per chain, but `settlementToken()` hardcoded `tUSD8`, so
+  `assertSupported()` and `requirementsFor()` threw on Base and Base Sepolia ("requires tUSD8 on
+  base-sepolia; configured tokens: USDC") and the A2.4 proof never reached the chain. The own-chain
+  requirement now uses the chain's settlement token for the asset as well as the EIP-712 domain
+  (previously the domain came from the token while `asset` came from the challenge's `tokenContract`).
+  `tests/payments/base-facilitator.test.ts` drives the probe and requirements on Base Sepolia and
+  asserts the USDC address and domain; on a live run against chain 84532 the adapter reported 1798
+  bytes of USDC bytecode, an `ECRecover` revert for the EIP-3009 probe, and USDC `0x036C…CF7e`
+  requirements, exiting 2 only for the two unfunded keys.
+
 - **`npm start` could not boot.** `tsconfig.json` maps the `@x402/*` subpaths onto `.d.ts` files so
   the legacy `node` moduleResolution can type-check them, and `tsx` followed those mappings at
   runtime — `import { ExactEvmScheme } from '@x402/evm/exact/facilitator'` died with "does not
@@ -44,7 +55,9 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   (chain id, USDC bytecode, EIP-3009 probe, balances) before it spends anything. Without a funded
   payer and facilitator it names each missing item and exits 2. No settlement is claimed: the payer
   needs Base Sepolia USDC (faucet.circle.com) and the facilitator needs Base Sepolia ETH
-  (portal.cdp.coinbase.com); `sepolia.base.org` is also outside this workspace's egress allowlist.
+  (portal.cdp.coinbase.com). The harness reaches `sepolia.base.org` and, on a live run, printed
+  chain id 84532, 1798 bytes of USDC bytecode, the EIP-3009 probe, and requirements for USDC
+  `0x036C…CF7e` with domain `{name: "USDC", version: "2"}` before exiting 2 on the two keys.
   The tests pin the advertised requirements instead: `eip155:84532` with Base Sepolia USDC, real
   EIP-712 domain, and Base mainnet `eip155:8453` alongside it in one accepts list.
 

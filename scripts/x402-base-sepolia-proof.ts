@@ -104,7 +104,7 @@ async function main() {
     resourceTitle: 'A2.4 Base Sepolia settlement proof',
     chainId: chain.chainId,
     network: chain.caip2,
-    tokenSymbol: 'tUSD8',
+    tokenSymbol: 'USDC',
     tokenContract: usdc,
     decimals: chain.tokens.USDC.decimals,
     amountMicro: Number(amount),

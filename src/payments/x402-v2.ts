@@ -63,6 +63,13 @@ export const PAYMENT_RESPONSE_HEADER = 'PAYMENT-RESPONSE';
 /** Settlement token symbol the treasury prices V2 payments in. */
 const X402_SETTLEMENT_SYMBOL = 'tUSD8';
 
+/** The token a chain settles in: tUSD8 where deployed, its USDC deployment otherwise. */
+type SettlementSymbol = 'tUSD8' | 'USDC';
+
+function ownSettlementSymbol(chain: ChainConfig): SettlementSymbol {
+  return chain.tokens.tUSD8 ? X402_SETTLEMENT_SYMBOL : 'USDC';
+}
+
 /**
  * EIP-712 domain defaults for a token that does not answer `name()`/`version()`.
  * The treasury always reads the deployed values first; these only cover a token
@@ -319,6 +326,8 @@ export class X402V2Adapter {
   private readonly injectedClients: Record<string, PublicClient>;
   /** Payment options advertised in `accepts`, the adapter's own chain first. */
   private readonly acceptedOptions: AcceptOption[];
+  /** Symbol of the token this chain settles in: tUSD8 where deployed, USDC otherwise. */
+  private readonly settlementSymbol: SettlementSymbol;
   private capabilityCache?: Eip3009Capability;
 
   constructor(options: X402V2Options = {}) {
@@ -335,9 +344,10 @@ export class X402V2Adapter {
     this.facilitatorScheme = new ExactEvmFacilitatorScheme(this.facilitatorSigner as never);
     this.injectedClients = options.publicClients ?? {};
     const advertised = options.accepts ?? parseAcceptChains(process.env.X402_ACCEPT_CHAINS);
+    this.settlementSymbol = ownSettlementSymbol(this.chain);
     const own: AcceptOption = {
       chain: this.chain.key,
-      symbol: this.chain.tokens.tUSD8 ? 'tUSD8' : 'USDC',
+      symbol: this.settlementSymbol,
     };
     this.acceptedOptions = [
       own,
@@ -387,7 +397,7 @@ export class X402V2Adapter {
       {
         scheme: 'exact',
         network: this.network,
-        asset: challenge.tokenContract,
+        asset: token.address,
         amount: String(challenge.amountMicro),
         payTo: challenge.payeeAddress,
         maxTimeoutSeconds: this.maxTimeoutSeconds,
@@ -484,10 +494,10 @@ export class X402V2Adapter {
   }
 
   private settlementToken() {
-    const token = this.chain.tokens[X402_SETTLEMENT_SYMBOL];
+    const token = this.chain.tokens[this.settlementSymbol];
     if (!token) {
       throw new Error(
-        `x402 V2 requires ${X402_SETTLEMENT_SYMBOL} on ${this.chain.key}; configured tokens: ${Object.keys(this.chain.tokens).join(', ')}`
+        `x402 V2 requires ${this.settlementSymbol} on ${this.chain.key}; configured tokens: ${Object.keys(this.chain.tokens).join(', ')}`
       );
     }
     return token;

@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { encodeErrorResult, parseAbi } from 'viem';
 import type { PublicClient } from 'viem';
 import { CHAINS } from '../../src/config/chains.js';
 import { X402V2Adapter } from '../../src/payments/x402-v2.js';
@@ -95,5 +96,36 @@ describe('Base Sepolia as a settlement chain', () => {
   it('keeps Base Sepolia out of production settlement', () => {
     expect(CHAINS['base-sepolia'].testnet).toBe(true);
     expect(CHAINS.base.testnet).toBe(false);
+  });
+
+  it('probes and settles the chain USDC, not a tUSD8 that Base does not have', async () => {
+    const calls: Array<{ address: string; functionName: string }> = [];
+    const client = {
+      readContract: async (args: { address: string; functionName: string }) => {
+        calls.push({ address: args.address, functionName: args.functionName });
+        if (args.functionName === 'name') return 'USDC';
+        if (args.functionName === 'version') return '2';
+        throw new Error(`stub: unexpected read ${args.functionName}`);
+      },
+      request: async (args: { method: string; params?: Array<{ to?: string }> }) => {
+        calls.push({ address: args.params?.[0]?.to ?? '', functionName: args.method });
+        throw {
+          data: encodeErrorResult({
+            abi: parseAbi(['error Error(string)']),
+            errorName: 'Error',
+            args: ['ECRecover: invalid signature'],
+          }),
+        };
+      },
+    } as unknown as PublicClient;
+    const adapter = new X402V2Adapter({ chain: 'base-sepolia', publicClient: client });
+
+    const capability = await adapter.assertSupported();
+    expect(capability.supported).toBe(true);
+    expect(calls[0]?.address.toLowerCase()).toBe(BASE_SEPOLIA_USDC.toLowerCase());
+
+    const requirement = await adapter.requirementsFor(challengeOn(84532, 'eip155:84532'));
+    expect(requirement.asset.toLowerCase()).toBe(BASE_SEPOLIA_USDC.toLowerCase());
+    expect(requirement.extra).toMatchObject({ name: 'USDC', version: '2' });
   });
 });
