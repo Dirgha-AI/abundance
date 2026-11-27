@@ -20,6 +20,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "ci": "node scripts/ci-local.mjs",
+    "sbom": "npm sbom --sbom-format cyclonedx",
+    "verify:signatures": "npm audit signatures",
     "mcp": "tsx src/mcp/server.ts"
   },
   "dependencies": {

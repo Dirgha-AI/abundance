@@ -1,0 +1,252 @@
+import type { Hex } from 'viem';
+import { AEVUM_NETWORK } from '../bank/types.js';
+
+/**
+ * Canonical chain registry.
+ *
+ * Everything that touches a chain — payment verification, x402 network
+ * advertisement, escrow deployment — resolves its parameters here instead of
+ * hardcoding one network. Addresses are Circle's published USDC deployments
+ * (developers.circle.com/stablecoins/usdc-contract-addresses) plus QDay's own
+ * tUSD8 on Aevum testnet.
+ *
+ * Adding a chain is one entry, not a code change scattered across modules.
+ */
+
+export interface SettlementTokenConfig {
+  symbol: string;
+  address: Hex;
+  decimals: number;
+}
+
+export interface ChainConfig {
+  /** Registry key, also the x402 network name. */
+  key: string;
+  /** CAIP-2 identifier used by x402 (`eip155:<chainId>`). */
+  caip2: string;
+  chainId: number;
+  name: string;
+  testnet: boolean;
+  nativeCurrency: { name: string; symbol: string; decimals: number };
+  /** Environment variable that overrides the RPC endpoint. */
+  rpcEnv: string;
+  defaultRpcUrl: string;
+  explorer?: string;
+  /**
+   * Confirmations required before a transfer is treated as final. Roughly the
+   * depth at which the chain's own finality guarantee holds: low for rollups
+   * with a sequencer, high for proof-of-work-era or checkpoint-based chains.
+   */
+  confirmations: number;
+  /** Settlement tokens available on this chain, keyed by symbol. */
+  tokens: Record<string, SettlementTokenConfig>;
+  /** Escrow address once deployed here, so the same treasury is addressable per chain. */
+  escrow?: Hex;
+}
+
+const USDC_DECIMALS = 6;
+
+export const CHAINS: Record<string, ChainConfig> = {
+  ethereum: {
+    key: 'ethereum',
+    caip2: 'eip155:1',
+    chainId: 1,
+    name: 'Ethereum',
+    testnet: false,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'ETHEREUM_RPC_URL',
+    defaultRpcUrl: 'https://ethereum-rpc.publicnode.com',
+    explorer: 'https://etherscan.io',
+    confirmations: 12,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  base: {
+    key: 'base',
+    caip2: 'eip155:8453',
+    chainId: 8453,
+    name: 'Base',
+    testnet: false,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'BASE_RPC_URL',
+    defaultRpcUrl: 'https://mainnet.base.org',
+    explorer: 'https://basescan.org',
+    confirmations: 10,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  arbitrum: {
+    key: 'arbitrum',
+    caip2: 'eip155:42161',
+    chainId: 42161,
+    name: 'Arbitrum One',
+    testnet: false,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'ARBITRUM_RPC_URL',
+    defaultRpcUrl: 'https://arb1.arbitrum.io/rpc',
+    explorer: 'https://arbiscan.io',
+    confirmations: 1,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  optimism: {
+    key: 'optimism',
+    caip2: 'eip155:10',
+    chainId: 10,
+    name: 'OP Mainnet',
+    testnet: false,
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'OPTIMISM_RPC_URL',
+    defaultRpcUrl: 'https://mainnet.optimism.io',
+    explorer: 'https://optimistic.etherscan.io',
+    confirmations: 1,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  polygon: {
+    key: 'polygon',
+    caip2: 'eip155:137',
+    chainId: 137,
+    name: 'Polygon PoS',
+    testnet: false,
+    nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 },
+    rpcEnv: 'POLYGON_RPC_URL',
+    defaultRpcUrl: 'https://polygon-rpc.com',
+    explorer: 'https://polygonscan.com',
+    confirmations: 128,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  'qday-aevum': {
+    key: 'qday-aevum',
+    caip2: `eip155:${AEVUM_NETWORK.chainId}`,
+    chainId: AEVUM_NETWORK.chainId,
+    name: AEVUM_NETWORK.name,
+    testnet: true,
+    nativeCurrency: {
+      name: AEVUM_NETWORK.nativeCurrency.name,
+      symbol: AEVUM_NETWORK.nativeCurrency.symbol,
+      decimals: AEVUM_NETWORK.nativeCurrency.decimals,
+    },
+    rpcEnv: 'QDAY_AEVUM_RPC_URL',
+    defaultRpcUrl: AEVUM_NETWORK.rpcUrl,
+    explorer: 'https://explorer-test.qday.info',
+    confirmations: 1,
+    tokens: {
+      tUSD8: {
+        symbol: 'tUSD8',
+        address: AEVUM_NETWORK.tusd8Contract as Hex,
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  sepolia: {
+    key: 'sepolia',
+    caip2: 'eip155:11155111',
+    chainId: 11155111,
+    name: 'Ethereum Sepolia',
+    testnet: true,
+    nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'SEPOLIA_RPC_URL',
+    defaultRpcUrl: 'https://ethereum-sepolia-rpc.publicnode.com',
+    explorer: 'https://sepolia.etherscan.io',
+    confirmations: 3,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  'base-sepolia': {
+    key: 'base-sepolia',
+    caip2: 'eip155:84532',
+    chainId: 84532,
+    name: 'Base Sepolia',
+    testnet: true,
+    nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+    rpcEnv: 'BASE_SEPOLIA_RPC_URL',
+    defaultRpcUrl: 'https://sepolia.base.org',
+    explorer: 'https://base-sepolia.blockscout.com',
+    confirmations: 2,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+};
+
+/** The chain the treasury settles on unless an operator says otherwise. */
+export const DEFAULT_CHAIN_KEY = 'qday-aevum';
+
+export function listChains(): ChainConfig[] {
+  return Object.values(CHAINS);
+}
+
+/** Look a chain up by registry key or CAIP-2 identifier. */
+export function getChain(keyOrCaip2: string): ChainConfig {
+  const direct = CHAINS[keyOrCaip2];
+  if (direct) return direct;
+  const byCaip2 = Object.values(CHAINS).find((c) => c.caip2 === keyOrCaip2);
+  if (byCaip2) return byCaip2;
+  throw new Error(`Unknown chain: ${keyOrCaip2}`);
+}
+
+/** Look a chain up by numeric chain id. */
+export function getChainById(chainId: number): ChainConfig {
+  const match = Object.values(CHAINS).find((c) => c.chainId === chainId);
+  if (!match) throw new Error(`Unknown chain id: ${chainId}`);
+  return match;
+}
+
+/** RPC endpoint for a chain: operator override first, published default second. */
+export function resolveRpcUrl(chain: ChainConfig): string {
+  return process.env[chain.rpcEnv] || chain.defaultRpcUrl;
+}
+
+/** Settlement token on a chain, or a throw — never a silent fallback. */
+export function getSettlementToken(chain: ChainConfig, symbol: string): SettlementTokenConfig {
+  const token = chain.tokens[symbol];
+  if (!token) {
+    const available = Object.keys(chain.tokens).join(', ') || 'none';
+    throw new Error(`Token ${symbol} is not configured on ${chain.key} (available: ${available})`);
+  }
+  return token;
+}
+
+/** Exploit-proof lookup for a token contract address: which chain does it live on? */
+export function findChainByTokenAddress(address: string): ChainConfig | undefined {
+  const needle = address.toLowerCase();
+  return Object.values(CHAINS).find((chain) =>
+    Object.values(chain.tokens).some((token) => token.address.toLowerCase() === needle)
+  );
+}

@@ -21,6 +21,7 @@
 
 import type { Hex } from 'viem';
 import { onchainVerifier } from './onchain-verifier.js';
+import { getChain, listChains } from '../config/chains.js';
 
 /** x402 payment requirements (subset the treasury enforces). */
 export interface X402PaymentRequirements {
@@ -128,12 +129,18 @@ export class AbundanceX402Facilitator {
     };
   }
 
-  /** Supported payment schemes / networks (x402 `supported`). */
+  /**
+   * Supported payment schemes / networks (x402 `supported`).
+   *
+   * Every chain in the registry is advertised, by registry key and CAIP-2 id, so
+   * a client can pick a settlement network it already trusts. X402_NETWORK
+   * narrows the advertisement to one chain when an operator wants that.
+   */
   supported(): { schemes: string[]; networks: string[] } {
-    return {
-      schemes: ['exact'],
-      networks: [process.env.X402_NETWORK || 'qday-aevum'],
-    };
+    const pinned = process.env.X402_NETWORK;
+    const chains = pinned ? [getChain(pinned)] : listChains();
+    const networks = chains.flatMap((chain) => [chain.key, chain.caip2]);
+    return { schemes: ['exact'], networks: Array.from(new Set(networks)) };
   }
 
   // ------------------------------------------------------------------

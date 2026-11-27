@@ -1,0 +1,163 @@
+/**
+ * Multi-chain settlement registry.
+ *
+ * These tests pin the properties a treasury actually depends on: one chain id per
+ * chain, a settlement token that belongs to the chain it is claimed for, fail-closed
+ * behaviour when the chain and token disagree, and x402 advertising every chain an
+ * operator can settle on.
+ */
+
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  CHAINS,
+  DEFAULT_CHAIN_KEY,
+  findChainByTokenAddress,
+  getChain,
+  getChainById,
+  getSettlementToken,
+  listChains,
+  resolveRpcUrl,
+} from '../../src/config/chains.js';
+import { OnchainPaymentVerifier } from '../../src/payments/onchain-verifier.js';
+import { AbundanceX402Facilitator } from '../../src/payments/x402-facilitator.js';
+
+const ORIGINAL_ENV = { ...process.env };
+
+describe('chain registry', () => {
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it('has a unique key and chain id for every chain', () => {
+    const keys = listChains().map((c) => c.key);
+    const ids = listChains().map((c) => c.chainId);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('keeps CAIP-2 identifiers consistent with chain ids', () => {
+    for (const chain of listChains()) {
+      expect(chain.caip2).toBe(`eip155:${chain.chainId}`);
+    }
+  });
+
+  it('gives every chain a reachable-by-default rpc and an override variable', () => {
+    for (const chain of listChains()) {
+      expect(chain.rpcEnv).toMatch(/^[A-Z0-9_]+_RPC_URL$/);
+      expect(chain.defaultRpcUrl.startsWith('https://')).toBe(true);
+      expect(chain.confirmations).toBeGreaterThan(0);
+    }
+  });
+
+  it('configures every settlement token with a real address and 6 decimals', () => {
+    for (const chain of listChains()) {
+      const tokens = Object.values(chain.tokens);
+      expect(tokens.length).toBeGreaterThan(0);
+      for (const token of tokens) {
+        expect(token.address).toMatch(/^0x[0-9a-fA-F]{40}$/);
+        expect(token.decimals).toBe(6);
+      }
+    }
+  });
+
+  it('resolves a chain by key, by CAIP-2 id, and by numeric id', () => {
+    expect(getChain('base').chainId).toBe(8453);
+    expect(getChain('eip155:8453').key).toBe('base');
+    expect(getChainById(8453).key).toBe('base');
+  });
+
+  it('refuses an unknown chain instead of guessing', () => {
+    expect(() => getChain('solana')).toThrow(/Unknown chain/);
+    expect(() => getChainById(999999)).toThrow(/Unknown chain id/);
+  });
+
+  it('refuses a token that the chain does not configure, and names what it has', () => {
+    expect(() => getSettlementToken(CHAINS.base, 'DAI')).toThrow(/available: USDC/);
+    expect(getSettlementToken(CHAINS['qday-aevum'], 'tUSD8').decimals).toBe(6);
+  });
+
+  it('maps a token address back to the chain that issued it', () => {
+    expect(findChainByTokenAddress(CHAINS.base.tokens.USDC.address)?.key).toBe('base');
+    expect(findChainByTokenAddress(CHAINS['qday-aevum'].tokens.tUSD8.address)?.key).toBe(
+      'qday-aevum'
+    );
+    expect(findChainByTokenAddress('0x0000000000000000000000000000000000000001')).toBeUndefined();
+  });
+
+  it('honours an operator RPC override', () => {
+    process.env.BASE_RPC_URL = 'https://base.example.invalid';
+    expect(resolveRpcUrl(CHAINS.base)).toBe('https://base.example.invalid');
+  });
+
+  it('defaults settlement to the Aevum testnet', () => {
+    expect(DEFAULT_CHAIN_KEY).toBe('qday-aevum');
+  });
+});
+
+describe('payment verifier — cross-chain safety', () => {
+  it('refuses a token that belongs to a different chain, before touching an RPC', async () => {
+    const verifier = new OnchainPaymentVerifier({ chain: 'qday-aevum' });
+    const result = await verifier.verifyPayment({
+      txHash: '0x01',
+      expectedFrom: '0x0000000000000000000000000000000000000001',
+      expectedTo: '0x0000000000000000000000000000000000000002',
+      expectedValueMicro: 1,
+      paymentId: 'pay-cross-chain',
+      tokenContract: CHAINS.base.tokens.USDC.address,
+    });
+
+    expect(result.verified).toBe(false);
+    expect(result.reason).toContain('is on base, not qday-aevum');
+    expect(verifier.isPaymentIdUsed('pay-cross-chain')).toBe(false);
+  });
+
+  it('refuses a settlement token the chain does not carry', async () => {
+    const verifier = new OnchainPaymentVerifier({ chain: 'arbitrum' });
+    const result = await verifier.verifyPayment({
+      txHash: '0x01',
+      expectedFrom: '0x0000000000000000000000000000000000000001',
+      expectedTo: '0x0000000000000000000000000000000000000002',
+      expectedValueMicro: 1,
+      paymentId: 'pay-unknown-token',
+      settlementToken: 'tUSD8',
+    });
+
+    expect(result.verified).toBe(false);
+    expect(result.reason).toContain('not configured on arbitrum');
+  });
+
+  it('rejects an unknown chain at construction', () => {
+    expect(() => new OnchainPaymentVerifier({ chain: 'not-a-chain' })).toThrow(/Unknown chain/);
+  });
+
+  it('accepts the legacy (rpcUrl, tokenContract) constructor form', () => {
+    const verifier = new OnchainPaymentVerifier(
+      'https://rpc-test.qday.info',
+      CHAINS['qday-aevum'].tokens.tUSD8.address
+    );
+    expect(verifier).toBeInstanceOf(OnchainPaymentVerifier);
+  });
+});
+
+describe('x402 facilitator — advertised networks', () => {
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it('advertises every registry chain by key and CAIP-2 id', () => {
+    delete process.env.X402_NETWORK;
+    const { schemes, networks } = new AbundanceX402Facilitator().supported();
+    expect(schemes).toContain('exact');
+    for (const chain of listChains()) {
+      expect(networks).toContain(chain.key);
+      expect(networks).toContain(chain.caip2);
+    }
+  });
+
+  it('narrows to one chain when X402_NETWORK pins it', () => {
+    process.env.X402_NETWORK = 'base';
+    const { networks } = new AbundanceX402Facilitator().supported();
+    expect(networks).toContain('eip155:8453');
+    expect(networks).not.toContain('eip155:137');
+  });
+});

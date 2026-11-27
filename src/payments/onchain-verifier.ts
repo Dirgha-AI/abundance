@@ -8,21 +8,31 @@ import {
   type Hex,
   type PublicClient,
 } from 'viem';
-import { AEVUM_NETWORK } from '../bank/types.js';
+import {
+  CHAINS,
+  DEFAULT_CHAIN_KEY,
+  getChain,
+  resolveRpcUrl,
+  findChainByTokenAddress,
+  type ChainConfig,
+} from '../config/chains.js';
 
-const qdayAevumChain: Chain = defineChain({
-  id: AEVUM_NETWORK.chainId,
-  name: AEVUM_NETWORK.name,
-  nativeCurrency: {
-    name: AEVUM_NETWORK.nativeCurrency.name,
-    symbol: AEVUM_NETWORK.nativeCurrency.symbol,
-    decimals: AEVUM_NETWORK.nativeCurrency.decimals,
-  },
-  rpcUrls: {
-    default: { http: [AEVUM_NETWORK.rpcUrl] },
-  },
-  testnet: true,
-});
+/** Project a registry entry onto the viem chain shape. */
+export function toViemChain(config: ChainConfig): Chain {
+  return defineChain({
+    id: config.chainId,
+    name: config.name,
+    nativeCurrency: config.nativeCurrency,
+    rpcUrls: {
+      default: { http: [resolveRpcUrl(config)] },
+    },
+    blockExplorers: config.explorer
+      ? { default: { name: config.name, url: config.explorer } }
+      : undefined,
+    testnet: config.testnet,
+  });
+}
+
 
 /** ERC-20 Transfer event topic: keccak256("Transfer(address,address,uint256)") */
 export const ERC20_TRANSFER_TOPIC: Hex = keccak256(
@@ -43,18 +53,25 @@ export interface SettlementToken {
   decimals: number;
 }
 
-/** Built-in token registry (tUSD8 on QDay Aevum + USDC). */
+/**
+ * Default settlement tokens, keyed by symbol.
+ *
+ * These are the tokens on {@link DEFAULT_CHAIN_KEY}. A token address is only
+ * meaningful together with its chain — passing a Base USDC address to an Aevum
+ * RPC silently verifies against the wrong ledger — so verification resolves the
+ * pair through the chain registry rather than from this table alone.
+ */
 export const SETTLEMENT_TOKENS: Record<string, SettlementToken> = {
   tUSD8: {
     symbol: 'tUSD8',
-    contract: AEVUM_NETWORK.tusd8Contract as Hex,
-    decimals: 6,
+    contract: CHAINS[DEFAULT_CHAIN_KEY].tokens.tUSD8.address,
+    decimals: CHAINS[DEFAULT_CHAIN_KEY].tokens.tUSD8.decimals,
   },
   USDC: {
     symbol: 'USDC',
-    contract: (process.env.USDC_CONTRACT_ADDRESS as Hex) ||
-      ('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex), // Base USDC
-    decimals: 6,
+    contract:
+      (process.env.USDC_CONTRACT_ADDRESS as Hex) || CHAINS.base.tokens.USDC.address,
+    decimals: CHAINS.base.tokens.USDC.decimals,
   },
 };
 
@@ -68,19 +85,48 @@ export const SETTLEMENT_TOKENS: Record<string, SettlementToken> = {
  *
  * Falls back gracefully when the RPC is unreachable (returns unverified).
  */
+export interface VerifierOptions {
+  /** Registry key or CAIP-2 id of the chain to verify against. Defaults to qday-aevum. */
+  chain?: string;
+  /** Override the RPC endpoint for the selected chain. */
+  rpcUrl?: string;
+  /** Override the default settlement token on the selected chain. */
+  tokenContract?: Hex;
+}
+
 export class OnchainPaymentVerifier {
-  private readonly client: PublicClient;
-  private readonly tusd8Contract: Hex;
+  private readonly defaultChainKey: string;
+  private readonly rpcOverride?: string;
+  private readonly tokenOverride?: Hex;
+  private readonly clients = new Map<number, PublicClient>();
   /** In-memory paymentId non-reuse registry. Backed by PostgreSQL idempotency keys in production. */
   private readonly confirmedPaymentIds = new Set<string>();
 
-  constructor(rpcUrl?: string, tusd8Contract?: Hex) {
-    this.client = createPublicClient({
-      chain: qdayAevumChain,
-      transport: http(rpcUrl || process.env.QDAY_AEVUM_RPC_URL || AEVUM_NETWORK.rpcUrl),
+  constructor(options?: string | VerifierOptions, legacyToken?: Hex) {
+    if (typeof options === 'string') {
+      // Legacy form: new OnchainPaymentVerifier(rpcUrl, tokenContract)
+      this.defaultChainKey = DEFAULT_CHAIN_KEY;
+      this.rpcOverride = options;
+      this.tokenOverride = legacyToken;
+    } else {
+      this.defaultChainKey = options?.chain ?? DEFAULT_CHAIN_KEY;
+      this.rpcOverride = options?.rpcUrl;
+      this.tokenOverride = options?.tokenContract;
+      // Fail on a typo at construction rather than at the first payment.
+      getChain(this.defaultChainKey);
+    }
+  }
+
+  /** One public client per chain, created on demand. */
+  private clientFor(config: ChainConfig): PublicClient {
+    const existing = this.clients.get(config.chainId);
+    if (existing) return existing;
+    const client = createPublicClient({
+      chain: toViemChain(config),
+      transport: http(this.rpcOverride || resolveRpcUrl(config)),
     });
-    this.tusd8Contract =
-      tusd8Contract || (AEVUM_NETWORK.tusd8Contract as Hex);
+    this.clients.set(config.chainId, client);
+    return client;
   }
 
   /**
@@ -98,12 +144,51 @@ export class OnchainPaymentVerifier {
     expectedTo: Hex;
     expectedValueMicro: number;
     paymentId: string;
-    /** ERC-20 token contract to match against (defaults to tUSD8). */
+    /** Registry key or CAIP-2 id of the chain this transaction is on. */
+    chain?: string;
+    /** Settlement token symbol on that chain (e.g. "USDC", "tUSD8"). */
+    settlementToken?: string;
+    /** ERC-20 token contract to match against, overriding the chain default. */
     tokenContract?: Hex;
   }): Promise<OnchainVerificationResult> {
     const { txHash, expectedFrom, expectedTo, expectedValueMicro, paymentId } =
       input;
-    const tokenContract = (input.tokenContract || this.tusd8Contract).toLowerCase();
+
+    const chainConfig = getChain(input.chain ?? this.defaultChainKey);
+    const client = this.clientFor(chainConfig);
+
+    const namedToken = input.settlementToken ? chainConfig.tokens[input.settlementToken] : undefined;
+    if (input.settlementToken && !namedToken) {
+      return {
+        verified: false,
+        reason: `Token ${input.settlementToken} is not configured on ${chainConfig.key}`,
+      };
+    }
+
+    const tokenContract = (
+      input.tokenContract ||
+      namedToken?.address ||
+      this.tokenOverride ||
+      Object.values(chainConfig.tokens)[0]?.address ||
+      ''
+    ).toLowerCase();
+
+    if (!tokenContract) {
+      return {
+        verified: false,
+        reason: `No settlement token configured for ${chainConfig.key}`,
+      };
+    }
+
+    // A token address only means something on its own chain. Verifying Base USDC
+    // against Aevum's RPC would silently "succeed" against the wrong ledger.
+    const tokenChain = findChainByTokenAddress(tokenContract);
+    if (tokenChain && tokenChain.chainId !== chainConfig.chainId) {
+      return {
+        verified: false,
+        reason: `Token ${tokenContract} is on ${tokenChain.key}, not ${chainConfig.key}`,
+      };
+    }
 
     // --- Non-reuse check ---
     if (this.confirmedPaymentIds.has(paymentId)) {
@@ -116,7 +201,7 @@ export class OnchainPaymentVerifier {
     // --- Receipt lookup ---
     let receipt: Awaited<ReturnType<PublicClient['getTransactionReceipt']>>;
     try {
-      receipt = await this.client.getTransactionReceipt({
+      receipt = await client.getTransactionReceipt({
         hash: txHash,
       });
     } catch (err) {
@@ -140,6 +225,27 @@ export class OnchainPaymentVerifier {
         verified: false,
         reason: `Transaction failed on-chain (status: ${receipt.status})`,
         receipt,
+      };
+    }
+
+    // --- Finality depth ---
+    // A receipt at the tip can still be reorganised away. Check the chain's
+    // required depth before treating the transfer as settled.
+    try {
+      const head = await client.getBlockNumber();
+      const depth = Number(head - receipt.blockNumber) + 1;
+      if (depth < chainConfig.confirmations) {
+        return {
+          verified: false,
+          receipt,
+          reason: `Only ${depth} confirmation(s) on ${chainConfig.key}; ${chainConfig.confirmations} required. Retry once buried.`,
+        };
+      }
+    } catch (err) {
+      return {
+        verified: false,
+        receipt,
+        reason: `Could not read head block for ${chainConfig.key}: ${(err as Error).message}`,
       };
     }
 
