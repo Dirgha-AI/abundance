@@ -8,6 +8,7 @@ import type { LNDClient } from './client.js';
 import { createInvoiceCore, payInvoiceCore, getBalanceCore } from './core.js';
 import { createHodlInvoiceCore, settleHodlInvoiceCore, cancelHodlInvoiceCore } from './hodl.js';
 import { executePaymentSplitCore } from './split.js';
+import { hashFromPreimage } from '../hodl/crypto.js';
 import type { InvoiceResponse, PaymentResponse } from './types.js';
 
 export class LightningService {
@@ -55,16 +56,16 @@ export class LightningService {
 
   async createHodlInvoice(
     amountSats: number,
-    paymentHash: string,
+    preimage: string,
     memo: string
   ): Promise<string | null> {
     if (!this.lnd) {
       console.log('[Lightning] LND not configured, HODL unavailable');
       return null;
     }
-    const result = await createHodlInvoiceCore(this.lnd, amountSats, paymentHash, memo);
+    const result = await createHodlInvoiceCore(this.lnd, amountSats, preimage, memo);
     if (result) {
-      console.log(`[Lightning] HODL invoice ${amountSats} sats (hash: ${paymentHash.slice(0, 10)}...)`);
+      console.log(`[Lightning] HODL invoice ${amountSats} sats (hash: ${hashFromPreimage(preimage).slice(0, 10)}...)`);
     }
     return result;
   }

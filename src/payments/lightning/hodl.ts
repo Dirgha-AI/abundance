@@ -8,7 +8,7 @@ import type { LNDClient } from './client.js';
 export async function createHodlInvoiceCore(
   lnd: LNDClient,
   amountSats: number,
-  paymentHash: string,
+  preimage: string,
   memo: string
 ): Promise<string | null> {
   try {
@@ -16,7 +16,7 @@ export async function createHodlInvoiceCore(
       lnd,
       tokens: amountSats,
       description: memo,
-      id: paymentHash,
+      secret: preimage,
     });
     return result.request;
   } catch (error) {
@@ -31,7 +31,7 @@ export async function settleHodlInvoiceCore(
 ): Promise<boolean> {
   try {
     const lnService = await import('ln-service');
-    await (lnService as any).settleInvoice({ lnd, preimage });
+    await (lnService as any).settleHodlInvoice({ lnd, secret: preimage });
     return true;
   } catch (error) {
     console.error('[Lightning] Failed to settle HODL invoice:', error);

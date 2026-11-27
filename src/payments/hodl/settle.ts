@@ -22,7 +22,7 @@ export async function settleHodlInvoice(
 
   try {
     const lnService = await import('ln-service');
-    await (lnService as any).settleInvoice({ lnd, preimage });
+    await (lnService as any).settleHodlInvoice({ lnd, secret: preimage });
 
     hodlStore.updateStatus(paymentHash, 'settled');
     console.log(`[HODL] Settled ${paymentHash.slice(0, 16)}... 70/20/10 split triggered`);
