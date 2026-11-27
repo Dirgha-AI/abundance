@@ -47,6 +47,15 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   `ERC20: transfer amount exceeds balance`), but implements neither `cancelAuthorization` nor
   `authorizationState`. Its bytecode contains no literal selectors at all, so capability had to be
   established behaviourally.
+- **Custody decision** in [`docs/research/CUSTODY_DECISION.md`](./docs/research/CUSTODY_DECISION.md),
+  backed by [`SIGNER_DECISION.md`](./docs/research/SIGNER_DECISION.md) and
+  [`SAFE_DECISION.md`](./docs/research/SAFE_DECISION.md): Turnkey signs the agent's unattended
+  payments (any EVM chain, EIP-712-aware policy inside the enclave), a Safe owned 2-of-3 holds
+  authority with hardware-held owner keys, and Zodiac Roles v2.1.1 grants the agent a bounded role, so
+  no human is needed per payment. Records that Turnkey's policy language is stateless (a rolling cap
+  therefore stays ours), that nothing of Safe's stack is deployed on Aevum (probed: `eth_getCode` is
+  `0x` at every canonical address), that the escrow's daily cap is a UTC-day bucket rather than a
+  rolling window, and that it has no setter for `managerAgent`.
 
 ---
 
