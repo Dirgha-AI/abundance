@@ -2,6 +2,24 @@
 
 > **Purpose:** Transform this repository from a localhost prototype into an enterprise-grade codebase that passes inspection by any CTO, security auditor, compliance officer, or institutional investor.
 
+> **Read this as a plan, not a status page.** Every item below is future work unless the status table says otherwise. Current verified state lives in [`STATUS_AND_REMAINING.md`](STATUS_AND_REMAINING.md) and [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md).
+
+## Current state against this roadmap (2026-11-27)
+
+| Roadmap item | State today | Evidence in the repo |
+|---|---|---|
+| Deployment platform (Coolify/Dokploy) | **Not adopted** | `Dockerfile` + `docker-compose.yml` exist; no Coolify/Dokploy config |
+| Secrets management (Infisical) | **Not adopted** | `.env` equivalents still used; `src/security/secrets.ts` is an in-process vault |
+| CI/CD (Woodpecker) | **Config only** | `.woodpecker.yml` (tsc, vitest, forge, Slither `|| true`) and `.github/workflows/ci.yml` (lint, test with Postgres service, Foundry); neither pipeline was executed for 0.2.0 |
+| Observability (SigNoz / OTel) | **Not adopted** | Structured JSON logs (`src/utils/logger.ts`) and Prometheus metrics (`/metrics`); no tracing, no SigNoz |
+| Static analysis (Slither/Echidna) | **Partial** | Slither is a non-blocking step in `.woodpecker.yml`; Echidna is absent; no report is archived |
+| API gateway (Tyk/Traefik) | **Not adopted** | In-app rate limiting and WAF middleware only |
+| Developer portal (Zudoku/Scalar) | **Not started** | Markdown docs in `docs/` only; no OpenAPI spec exists to generate from |
+| SDK generation | **Not started** | — |
+| Sanctions screening (yente) | **Not adopted** | Simulated screener; no provider calls |
+| Real MPC custody | **Not adopted** | `src/mpc/lit-client.ts` is a simulation |
+| Bug bounty / disclosure tooling | **Partial** | `SECURITY.md` has a disclosure policy and response targets; no bounty program |
+
 ---
 
 ## Philosophy: Why Integrate vs. Build?
@@ -311,14 +329,14 @@ After Phases 1–4, any inspector (CTO, auditor, investor) will find:
 |------|--------|-------|
 | **Deploy** | `npm start` | `docker compose up` or Coolify one-click |
 | **Secrets** | `.env` file | Infisical with rotation and audit |
-| **CI** | Manual `npm test` | Woodpecker: typecheck + test + Slither + build on every PR |
+| **CI** | Local runs of tsc/vitest/forge; two CI configs, neither executed for 0.2.0 | Woodpecker: typecheck + test + Slither + build on every PR |
 | **Observability** | `console.log` | SigNoz: traces, metrics, logs, alerts |
-| **Contracts** | "Tested manually" | Slither + Echidna in CI, reports archived |
+| **Contracts** | 9 Foundry tests, no third-party audit | Slither + Echidna in CI, reports archived |
 | **Edge** | Custom middleware only | Tyk/Traefik gateway with per-key quotas |
 | **Docs** | README | Zudoku/Scalar portal + SDKs |
 | **Compliance** | `screenedBy: 'none'` | OpenSanctions yente, 40+ lists |
 | **Custody** | Simulation MPC | Real threshold signatures (mpcium/guardian-wallet) |
-| **Disclosure** | None | Bug bounty + SECURITY.md + SLA |
+| **Disclosure** | `SECURITY.md` policy with 24h acknowledgement target; no bounty | Bug bounty + SECURITY.md + SLA |
 
 ---
 

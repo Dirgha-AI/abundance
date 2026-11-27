@@ -16,7 +16,24 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ---
 
-## [Unreleased] — Abundance Protocol 2.0
+## [Unreleased]
+
+_No unreleased changes yet._
+
+---
+
+## [0.2.0] — 2026-11-27
+
+### Security
+- **Arniko pre-spend gate is now fail-closed** (`src/bridge/arniko-bridge.ts`) — an unreachable scanner, a request timeout (`ARNIKO_TIMEOUT_MS`, default 5000 ms), a non-2xx response, or a body that is not JSON now refuses the spend instead of authorizing it. Previously a scan that could not complete returned `passed: true`. `ARNIKO_FAIL_OPEN=true` restores the old behaviour for local development only and is ignored under `NODE_ENV=production`. Pinned by `tests/security/arniko-gate.test.ts` (6 tests).
+- **Production requires a reachable PostgreSQL** (`src/daemon/index.ts`) — startup exits non-zero when `NODE_ENV=production` and `DATABASE_URL`/`NEON_DATABASE_URL` is unset or unreachable, instead of falling back to a non-durable in-memory ledger.
+- **MCP server restored** — `@modelcontextprotocol/sdk` added as a dependency, so `src/mcp/server.ts` (6 tools: `get_state`, `get_entity`, `list_listings`, `create_escrow`, `propose_kill_switch`, `list_proposals`) typechecks again under `tsc --noEmit` and `npm run mcp` has an entry point to start it.
+
+### Documentation
+- New [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md): what shipped, a verification matrix (gate → command → observed result), known limitations, and operator upgrade notes.
+- Corrected overstated test claims: `STATUS_AND_REMAINING.md` reported "all 23 invariant fuzz tests pass" for a 9-test Foundry suite, and `README.md` quoted 253 tests across 17 files against a larger suite. Both now match a re-run made on this branch: `tsc --noEmit` clean, vitest 268 tests across 19 files, `forge test` 9/9, `npm run build` succeeds.
+- Labelled simulated and unbuilt subsystems wherever they are claimed: Lit MPC (simulation), WebAuthn/OIDC (placeholder crypto, not wired to routes), Android (never compiled), KYB/sanctions (simulated screening), SOC 2 (logging primitives only, not certified), smart contracts (no third-party audit).
+- The "Upgrading" link pointed at a `UPGRADING.md` that does not exist; it now points at the release notes.
 
 ### Grant Integrations (funding eligibility)
 - **x402 facilitator adapter** (`src/payments/x402-facilitator.ts`) — bridges native on-chain verifier with canonical Coinbase `x402` interface (verify/settle/supported); local + remote (X402_FACILITATOR_URL) modes. Bazaar manifest at `public/x402-bazaar.json`.
@@ -54,17 +71,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 - **`aevum_live` vs `sandbox`** — live mode requires a real on-chain txHash; sandbox retains synthetic hashes.
 
 ### Enterprise Identity, Compliance & Ops
-- **OIDC / SAML SSO** (Keycloak / Casdoor / Logto; Okta, Google Workspace).
-- **WebAuthn passkeys** — passwordless where possible.
+- **OIDC / SAML SSO** (Keycloak / Casdoor / Logto; Okta, Google Workspace) — *placeholder crypto: ID-token JWKS verification is skipped and the path is not wired to routes.*
+- **WebAuthn passkeys** — passwordless where possible — *placeholder crypto: verification is a SHA-256 comparison and the path is not wired to routes.*
 - **RBAC, 4 roles** — Viewer, Fleet Operator, Treasury Approver, Sponsoring Member, with granular permissions and **entity scoping** (a credential bound to one entity cannot act on another).
 - **Rate limiting** — per-identifier windows; temporary blocks survive window rollover.
 - **WAF** — SQLi, path traversal, XSS, bot detection.
-- **KYB/KYC + sanctions** — Chainalysis / TRM integration with risk scoring.
-- **SOC 2 Type II logging** — immutable events streamable to WORM storage.
+- **KYB/KYC + sanctions** — Chainalysis / TRM integration with risk scoring — *simulated screening: no live provider credentials, `screenedBy` stays synthetic.*
+- **SOC 2-style logging** — immutable events streamable to WORM storage — *logging primitives only; not a SOC 2 certification and no evidence has been collected.*
 - **CSRF** — double-submit cookie on all state-changing endpoints.
 - **CORS** — strict allowlist, no origin reflection, no wildcard with credentials.
 
-### Android (Native Kotlin / Compose)
+### Android (Native Kotlin / Compose) — *written, never compiled; no Android SDK, no `.aab`, nothing device-tested*
 - **StrongBox / Android Keystore** — hardware-backed operator keys and MPC shares.
 - **BiometricPrompt** — fingerprint/face before kill-switch disarm, cap raise, escrow release.
 - **Play Integrity API** — blocks rooted/tampered devices.
@@ -72,7 +89,7 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 - `settleX402Payment`, `createEscrowJob`, `runPayrollCycle`, `incorporateEntity`, `updateEntityPolicy`, `fulfillBounty` now write to the durable PostgreSQL ledger (in-memory fallback when `DATABASE_URL` unset).
-- `updateEntityPolicy` kill-switch changes require 2-of-3 MPC custody approval, not direct execution.
+- `updateEntityPolicy` kill-switch changes require 2-of-3 custody approval through the custody policy rather than direct execution *(the signing client behind it is a Lit simulation — the policy gate is real, the threshold cryptography is not)*.
 - Entity-scoped credentials enforced across all `/api/bank/*` operations and the engine layer.
 
 ### Fixed (from adversarial security audit)
@@ -100,7 +117,7 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 ---
 
 ## Upgrading
-See [UPGRADING.md](UPGRADING.md) for migration steps between versions.
+See the operator upgrade notes in [docs/RELEASE_0.2.0.md](docs/RELEASE_0.2.0.md) for the behaviour changes in 0.2.0 (`DATABASE_URL` mandatory under `NODE_ENV=production`, `ARNIKO_URL` must be reachable, `ARNIKO_FAIL_OPEN=true` ignored in production).
 
 ## Security
 See [SECURITY.md](SECURITY.md) for the disclosure policy.
