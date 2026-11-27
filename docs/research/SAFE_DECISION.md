@@ -45,7 +45,7 @@ Method, so the reader knows what is measured and what is researched:
 | Caps (`perTxCap`, `dailyCap`) | Set once in `incorporateEntity`, no setter anywhere. Changing a cap requires a redeploy. | `:137-161` |
 | Kill switch | Genuinely dual-controlled: two distinct signers, action must match, 24h expiry. | `:163-191` |
 | `managerAgent`, `windDownBeneficiary` | Immutable after incorporation; no rotation. | `:139-160` (no setter) |
-| 2-of-3 request/approval engine | TypeScript, EIP-191 over prose, consulted only for kill-switch and wind-down. Nothing consumes an executed proposal. | `src/custody/two-of-three.ts`; `docs/research/CUSTODY.md` §2 |
+| 2-of-3 request/approval engine | TypeScript, EIP-712 `Approval` typed data (chain id, escrow, nonce, deadline), consulted only for kill-switch and wind-down. Nothing consumes an executed proposal. | `src/custody/two-of-three.ts`; `docs/research/CUSTODY.md` §2 |
 
 So the treasury is, precisely, a **single-key hot wallet with on-chain caps and a payee list the
 same key can edit**. Two properties follow that matter for every option below: caps are frozen

@@ -42,6 +42,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **Custody approvals are EIP-712 typed data** (`src/custody/two-of-three.ts`, `src/routes/bank.ts`).
+  A proposal now signs an `Approval {chainId, escrow, entityId, action, nonce, deadline}` under the
+  domain `{name: 'Abundance 2-of-3 Custody', version: '1', chainId, verifyingContract: escrow}` and is
+  checked with `verifyTypedData` instead of an EIP-191 signature over a prose string. An approval signed
+  for another chain id or another escrow deployment is rejected, as is one presented after its
+  `deadline`. The propose endpoints return `typedData` (ready for `signTypedData`) and accept optional
+  `chainId`, `escrow` and `deadline` fields; a chain with no recorded escrow fails closed. Breaking for
+  clients that signed `proposal.signingMessage`, which no longer exists. See
+  [`docs/guides/custody.md`](./docs/guides/custody.md).
+
 - `engine.settleX402Payment` accepts an optional `payerAddress`, used as the on-chain `expectedFrom`.
   A V2 payer is the agent's wallet (`authorization.from`), not the entity treasury.
 

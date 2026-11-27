@@ -18,13 +18,42 @@ import { AbundanceBankEngine } from '../../src/bank/engine.js';
 import { BankAuthService } from '../../src/bank/auth.js';
 import { ComplianceService } from '../../src/compliance/service.js';
 import { createBankRouter } from '../../src/routes/bank.js';
-import { privateKeyToAccount, signMessage, type Hex } from 'viem/accounts';
+import { privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
 
 const sponsorPrivateKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80' as Hex;
 const thirdPartyPrivateKey = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as Hex;
 
-function signCustodyMessage(privateKey: Hex, message: string): Promise<string> {
-  return signMessage({ message, privateKey });
+const CUSTODY_APPROVAL_TYPES = {
+  Approval: [
+    { name: 'chainId', type: 'uint256' },
+    { name: 'escrow', type: 'address' },
+    { name: 'entityId', type: 'string' },
+    { name: 'action', type: 'string' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+} as const;
+
+type CustodyTypedData = {
+  domain: { name: string; version: string; chainId: number; verifyingContract: Hex };
+  message: {
+    chainId: number;
+    escrow: Hex;
+    entityId: string;
+    action: string;
+    nonce: number;
+    deadline: number;
+  };
+};
+
+function signCustodyApproval(privateKey: Hex, typedData: CustodyTypedData): Promise<string> {
+  return signTypedData({
+    privateKey,
+    domain: typedData.domain,
+    types: CUSTODY_APPROVAL_TYPES as unknown as TypedData,
+    primaryType: 'Approval',
+    message: typedData.message,
+  } as any) as Promise<string>;
 }
 
 describe('Bank Routes — Integration (middleware → engine → contract)', () => {
@@ -217,10 +246,10 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
         }),
       });
       expect(proposeRes.status).toBe(201);
-      const proposeBody = (await proposeRes.json()) as { proposalId: string; proposal: { signingMessage: string } };
+      const proposeBody = (await proposeRes.json()) as { proposalId: string; typedData: CustodyTypedData };
 
       // Sign as sponsor
-      const sponsorSig = await signCustodyMessage(sponsorPrivateKey, proposeBody.proposal.signingMessage);
+      const sponsorSig = await signCustodyApproval(sponsorPrivateKey, proposeBody.typedData);
       const sign1Res = await app.request('/api/bank/custody/sign', {
         method: 'POST',
         headers: bearerHeaders({ 'content-type': 'application/json' }),
@@ -234,7 +263,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
       expect(sign1Res.status).toBe(200);
 
       // Sign as third party
-      const thirdPartySig = await signCustodyMessage(thirdPartyPrivateKey, proposeBody.proposal.signingMessage);
+      const thirdPartySig = await signCustodyApproval(thirdPartyPrivateKey, proposeBody.typedData);
       const sign2Res = await app.request('/api/bank/custody/sign', {
         method: 'POST',
         headers: bearerHeaders({ 'content-type': 'application/json' }),
@@ -272,7 +301,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
           proposedBy: sponsorWallet,
         }),
       });
-      const proposeBody = (await proposeRes.json()) as { proposalId: string; signingMessage: string };
+      const proposeBody = (await proposeRes.json()) as { proposalId: string; typedData: CustodyTypedData };
 
       const signRes = await app.request('/api/bank/custody/sign', {
         method: 'POST',

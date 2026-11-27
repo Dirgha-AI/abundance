@@ -47,7 +47,7 @@ current than any other document here. When it disagrees with a README, the audit
 | `src/bank/auth.ts` | Auth, MFA/TOTP, lockout, JWT, sessions |
 | `src/routes/bank.ts` | HTTP routes + RBAC/entity-scope middleware |
 | `src/routes/identity.ts` | WebAuthn registration/assertion and OIDC start/callback routes |
-| `src/custody/two-of-three.ts` | 2-of-3 proposals for the kill switch and wind-down (EIP-191 verified) |
+| `src/custody/two-of-three.ts` | 2-of-3 proposals for the kill switch and wind-down (EIP-712 verified) |
 | `src/mpc/lit-client.ts` | Threshold signing — **simulation**; Lit's threshold network was sunset 2026-04-01 |
 | `src/account-abstraction/` | ERC-4337 session keys |
 | `src/payments/x402-v2.ts` | x402 V2 challenge and settlement (`@x402/*` SDK, Apache-2.0) |
@@ -68,8 +68,8 @@ current than any other document here. When it disagrees with a README, the audit
    route middleware *and* in the engine.
 2. **Dual-control kill switch** — independent sponsor + manager approval; one party cannot toggle it.
    Enforced in the contract, covered by Foundry tests.
-3. **Custody signatures** — every signature is verified against the signer's wallet (EIP-191). No
-   string is trusted.
+3. **Custody signatures** — every signature is verified against the signer's wallet (EIP-712 typed
+   data binding chain id, escrow, entity, action, nonce and deadline). No string is trusted.
 4. **Lockout accumulation** — failed logins accumulate; correct credentials do not bypass a lock.
 5. **MFA one-time challenge** — password login with MFA enrolled returns an opaque `challengeId`,
    never a token, until TOTP succeeds.

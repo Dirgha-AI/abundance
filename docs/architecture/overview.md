@@ -14,7 +14,7 @@ Abundance Bank is built around a single source of truth: the treasury engine. Th
 | Treasury engine | `src/bank/engine.ts` | Balances, policy evaluation, ledger writes, audit |
 | Auth | `src/bank/auth.ts` | Login, MFA/TOTP, lockout, JWT, sessions |
 | HTTP routes | `src/routes/bank.ts` | Endpoints + RBAC/entity-scope middleware |
-| Custody | `src/custody/two-of-three.ts` | 2-of-3 multisig with EIP-191 verification |
+| Custody | `src/custody/two-of-three.ts` | 2-of-3 multisig with EIP-712 verification |
 | MPC | `src/mpc/lit-client.ts` | Threshold signing client |
 | Session keys | `src/account-abstraction/` | ERC-4337 scoped keys |
 | Payments | `src/payments/onchain-verifier.ts` | x402 on-chain finality |

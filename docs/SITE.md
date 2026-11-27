@@ -195,8 +195,8 @@ channel fails that test. A control that requires a second party who is not in th
 ## What is true today, and what is not
 
 Enforced in code now: the kill switch and the caps above, the optional allowlist, entity scoping,
-EIP-191 verification of custody approvals, escrow caps and the 70/20/10 split, the ledger and the audit
-chain.
+EIP-712 verification of custody approvals (bound to chain id, escrow, nonce and deadline), escrow caps
+and the 70/20/10 split, the ledger and the audit chain.
 
 Not yet: cap and allowlist changes still take one authorized approver; the on-chain payment entry point
 is guarded by a single sponsor-or-manager key, so two-party control is on the freeze and not yet on the
@@ -455,7 +455,7 @@ and entity scoping. It cannot raise the entity's caps either: policy updates req
 `entity:update_policy` permission, which is not granted to an agent wallet.
 
 It cannot unfreeze the entity alone. The kill switch is a two-party action — in the engine, a proposal
-carrying EIP-191 signatures from distinct registered signers; in the contract, two separate transactions
+carrying EIP-712 approvals from distinct registered signers; in the contract, two separate transactions
 from the sponsor and the manager within one day. One key cannot do it.
 
 It cannot reach another entity's money. A credential bound to entity A is refused at the middleware and
@@ -491,7 +491,7 @@ it.
 **Proof points**
 - Session-key scope: `src/account-abstraction/session-key-store.ts`, engine checks in `src/bank/engine.ts`.
 - Policy-update permission: `updateEntityPolicy` in `src/bank/engine.ts` (`entity:update_policy`; kill switch requires custody approval).
-- EIP-191 custody signatures: `src/custody/two-of-three.ts`.
+- EIP-712 custody signatures: `src/custody/two-of-three.ts`.
 - Contract dual control: `contracts/AbundanceTreasuryEscrow.sol` (`setKillSwitch`), `testKillSwitchRequiresBothSponsorAndManager`.
 - Study: `docs/research/MARKET_POSITION.md` §2.2, The Defiant 2026-10-27. Researched externally.
 
@@ -700,7 +700,7 @@ no SOC 2 observation window started. Do not use this software with funds you can
 | Payee allowlist | Optional per entity, enforced in the engine and in the contract | same; `contracts/AbundanceTreasuryEscrow.sol` |
 | Kill switch | Engine refuses outbound flow while engaged | same |
 | Dual-control freeze | Sponsor and manager each submit an approval; both are required within a one-day window | `contracts/AbundanceTreasuryEscrow.sol` `setKillSwitch`; `testKillSwitchRequiresBothSponsorAndManager` |
-| Custody approvals | EIP-191 signature verified against the signer's registered address, distinct signers, TTL | `src/custody/two-of-three.ts` |
+| Custody approvals | EIP-712 `Approval` typed data (chain id, escrow, entity, action, nonce, deadline) verified against the signer's registered address, distinct signers, hard deadline | `src/custody/two-of-three.ts` |
 | Entity scoping | Credential bound to entity A refused for entity B, in middleware and in the engine | `src/routes/bank.ts`, `src/bank/engine.ts` |
 | Escrow caps and split | Per-tx, daily, allowlist, 70/20/10 with micro-unit conservation under 1000 fuzz runs | contract; `testFuzzSplitConservation` |
 | Auth | TOTP MFA with a one-time challenge, accumulating lockout, server-side session revocation | `src/bank/auth.ts` |
@@ -747,7 +747,7 @@ and the contract keeps no per-entity accounting, so it cannot produce a solvency
 tenants. *Status: open. Fix: state-machine repair, a permissionless claim after `deadline`, and
 per-entity balances.*
 
-**6. Custody execution is synthetic.** A proposal is signed with real EIP-191 signatures, and the engine
+**6. Custody execution is synthetic.** A proposal is signed with real EIP-712 approvals, and the engine
 applies an approved decision to its own state — but `executeProposal` writes
 `sha256(proposalId + now)` as a transaction hash and broadcasts nothing. The MPC layer behind it is a
 simulation; Lit's threshold network was sunset on 2026-04-01, and the file describes an architecture
@@ -1208,7 +1208,7 @@ research file named beside it.
 | 17 | Escrow refunds the principal on a dispute or after the deadline | H, P, R | contract `refundEscrow` | verified-shipped (behaviour exists; defect #37) |
 | 18 | The contract enforces per-tx, daily, allowlist and kill-switch checks on chain | P, S | contract `_enforcePolicyAndTrackSpend`, `settleX402Payment`, `lockTaskEscrow` | verified-shipped |
 | 19 | The kill switch requires sponsor and manager approvals in separate transactions within one day | H, A, S | contract `setKillSwitch`; `testKillSwitchRequiresBothSponsorAndManager`, `testSponsorAloneCannotActivateKillSwitch` | verified-shipped |
-| 20 | Custody proposals carry EIP-191 signatures verified against the signer's registered address, with distinct signers and a TTL | A, S | `src/custody/two-of-three.ts` | verified-shipped |
+| 20 | Custody proposals carry EIP-712 `Approval` typed data (chain id, escrow, nonce, deadline) verified against the signer's registered address, with distinct signers and a deadline | A, S | `src/custody/two-of-three.ts`; `tests/security/security.test.ts` | verified-shipped |
 | 21 | An approved custody decision is applied to the entity's state by the engine | S | `src/bank/engine.ts` `executeCustodyProposal` | verified-shipped |
 | 22 | The audit chain detects an edited row and a deleted row, reported as `content_valid` and `link_valid` | H, P, S, L | `src/db/migrations/004_audit_chain.sql`; `test/fixtures/audit_chain_check.sql` | verified-shipped |
 | 23 | Audit appends allocate `seq` under an advisory lock, with a unique index on `seq` | P, S, L | `src/db/ledger.ts`; `004_audit_chain.sql` | verified-shipped |
@@ -1283,8 +1283,9 @@ These appear in the repository's own material (README, CHANGELOG, status documen
 publishable in the form they took there.
 
 **1. "2-of-3 custody" — cut as a product claim, replaced by "dual-control freeze".**
-The approval workflow is real: three roles, distinct signers, EIP-191 signatures verified against
-registered addresses, a TTL and a bound message. The money path is not covered by it.
+The approval workflow is real: three roles, distinct signers, EIP-712 approvals verified against
+registered addresses, a hard deadline and typed data bound to chain id, escrow and nonce. The money
+path is not covered by it.
 `settleX402Payment` and `lockTaskEscrow` are gated by `onlySponsorOrManager`, one EOA, and no contract
 in the tree calls `ecrecover`. The threshold signing behind the workflow is a simulation, and execution
 writes a synthetic hash. The site therefore says two independent approvals are required for the freeze

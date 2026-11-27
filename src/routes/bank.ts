@@ -1325,6 +1325,9 @@ export function createBankRouter(
           killSwitchActive: Boolean(body.killSwitchActive),
           proposedBy: body.proposedBy,
           ttlMs: body.ttlMs,
+          chainId: body.chainId,
+          escrow: body.escrow,
+          deadline: body.deadline,
         },
         c.get('enterpriseSession')
       );
@@ -1343,6 +1346,9 @@ export function createBankRouter(
           newBeneficiary: body.newBeneficiary,
           proposedBy: body.proposedBy,
           ttlMs: body.ttlMs,
+          chainId: body.chainId,
+          escrow: body.escrow,
+          deadline: body.deadline,
         },
         c.get('enterpriseSession')
       );

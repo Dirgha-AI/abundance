@@ -27,8 +27,8 @@ grep -rn "ecrecover\|ECDSA\|isValidSignature\|MessageHashUtils" contracts/   →
 ```
 
 The escrow verifies no signature of any kind. The 2-of-3 lives in `src/custody/two-of-three.ts`
-(TypeScript, EIP-191 over prose) and is consulted by `engine.ts` for kill-switch and wind-down
-approvals only. The money path does not touch it:
+(TypeScript, EIP-712 `Approval` typed data since A0.4) and is consulted by `engine.ts` for kill-switch
+and wind-down approvals only. The money path does not touch it:
 
 ```solidity
 // contracts/AbundanceTreasuryEscrow.sol:217-228

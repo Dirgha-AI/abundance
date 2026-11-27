@@ -7,7 +7,7 @@ import type { SessionKey, SessionKeyInput, SessionKeyValidationResult } from '..
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession, Permission } from '../identity/types.js';
 import { hasPermission } from '../identity/types.js';
-import { TwoOfThreeCustody, defaultSigners } from '../custody/two-of-three.js';
+import { TwoOfThreeCustody, defaultSigners, custodyApprovalTypedData } from '../custody/two-of-three.js';
 import { LitMPCClient } from '../mpc/lit-client.js';
 import type { MultisigPolicy, MultisigProposal } from '../custody/two-of-three.js';
 import type { TaskManager } from '../tasks/manager.js';
@@ -2064,8 +2064,12 @@ export class AbundanceBankEngine {
     killSwitchActive: boolean;
     proposedBy: string;
     ttlMs?: number;
+    chainId?: number;
+    escrow?: `0x${string}`;
+    deadline?: number;
   }, authSession?: EnterpriseAuthSession | null): Promise<{
     proposalId: string;
+    typedData: ReturnType<typeof custodyApprovalTypedData>;
     proposal: import('../custody/two-of-three.js').MultisigProposal;
   }> {
     this.requirePermission(authSession, 'kill_switch:toggle');
@@ -2076,8 +2080,11 @@ export class AbundanceBankEngine {
       payload: { killSwitchActive: input.killSwitchActive },
       proposedBy: input.proposedBy,
       ttlMs: input.ttlMs,
+      chainId: input.chainId,
+      escrow: input.escrow,
+      deadline: input.deadline,
     });
-    return { proposalId: proposal.id, proposal };
+    return { proposalId: proposal.id, typedData: custodyApprovalTypedData(proposal), proposal };
   }
 
   /**
@@ -2088,8 +2095,12 @@ export class AbundanceBankEngine {
     newBeneficiary: `0x${string}`;
     proposedBy: string;
     ttlMs?: number;
+    chainId?: number;
+    escrow?: `0x${string}`;
+    deadline?: number;
   }, authSession?: EnterpriseAuthSession | null): Promise<{
     proposalId: string;
+    typedData: ReturnType<typeof custodyApprovalTypedData>;
     proposal: import('../custody/two-of-three.js').MultisigProposal;
   }> {
     this.requirePermission(authSession, 'kill_switch:toggle');
@@ -2100,8 +2111,11 @@ export class AbundanceBankEngine {
       payload: { newBeneficiary: input.newBeneficiary },
       proposedBy: input.proposedBy,
       ttlMs: input.ttlMs,
+      chainId: input.chainId,
+      escrow: input.escrow,
+      deadline: input.deadline,
     });
-    return { proposalId: proposal.id, proposal };
+    return { proposalId: proposal.id, typedData: custodyApprovalTypedData(proposal), proposal };
   }
 
   /**

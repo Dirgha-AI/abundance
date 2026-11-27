@@ -17,7 +17,8 @@
 
 import { LitMPCClient, MPCOperationType } from '../mpc/lit-client.js';
 import { createHash } from 'crypto';
-import { isAddress, verifyMessage, type Hex } from 'viem';
+import { isAddress, verifyTypedData, type Hex, type TypedData } from 'viem';
+import { CHAINS, DEFAULT_CHAIN_KEY } from '../config/chains.js';
 
 export type MultisigSigner = {
   id: string;
@@ -38,6 +39,34 @@ export type MultisigPolicy = {
   active: boolean;
 };
 
+export type MultisigApprovalDomain = {
+  name: string;
+  version: string;
+  chainId: number;
+  verifyingContract: `0x${string}`;
+};
+
+/** EIP-712 typed Approval struct every signer signs (A0.4). */
+export type MultisigApprovalMessage = {
+  chainId: number;
+  escrow: `0x${string}`;
+  entityId: string;
+  action: string;
+  nonce: number;
+  deadline: number;
+};
+
+export const MULTISIG_APPROVAL_TYPES: TypedData = {
+  Approval: [
+    { name: 'chainId', type: 'uint256' },
+    { name: 'escrow', type: 'address' },
+    { name: 'entityId', type: 'string' },
+    { name: 'action', type: 'string' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'deadline', type: 'uint256' },
+  ],
+} as const;
+
 export type MultisigProposal = {
   id: string;
   policyId: string;
@@ -48,43 +77,62 @@ export type MultisigProposal = {
   proposedAt: number;
   expiresAt: number;
   signatures: Map<string, { signerId: string; signature: string; signedAt: number }>;
-  /** Canonical EIP-191 message every signer must sign. */
-  signingMessage: string;
+  /** EIP-712 domain binding signatures to this chain and escrow deployment. */
+  approvalDomain: MultisigApprovalDomain;
+  /** The typed Approval message signers sign. */
+  approval: MultisigApprovalMessage;
   /** Underlying MPC operation collecting threshold signature shares. */
   mpcOperationId: string;
   status: 'pending' | 'approved' | 'rejected' | 'executed' | 'expired';
   executionResult?: { success: boolean; txHash?: string; reason?: string };
 };
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(',')}]`;
+/** EIP-712 domain name and version for custody approvals. */
+export const CUSTODY_DOMAIN_NAME = 'Abundance 2-of-3 Custody';
+export const CUSTODY_DOMAIN_VERSION = '1';
+
+/**
+ * Resolve the chain id and escrow contract a proposal's approvals bind to.
+ * The chain registry is the only source of truth: a chain without a deployed
+ * escrow cannot host custody operations, and the escrow address is the EIP-712
+ * verifying contract, so a signature for another deployment cannot be replayed.
+ */
+export function resolveCustodyTarget(input?: {
+  chainId?: number;
+  escrow?: `0x${string}`;
+}): { chainId: number; escrow: `0x${string}` } {
+  const requestedChainId = input?.chainId;
+  const chain =
+    requestedChainId === undefined
+      ? CHAINS[DEFAULT_CHAIN_KEY]
+      : Object.values(CHAINS).find((c) => c.chainId === requestedChainId);
+
+  if (!chain) {
+    throw new Error(`Unknown custody chain id: ${requestedChainId}`);
   }
-  if (value !== null && typeof value === 'object') {
-    return `{${Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
-      .join(',')}}`;
+
+  const escrow = input?.escrow ?? chain.escrow;
+  if (!escrow || !isAddress(escrow)) {
+    throw new Error(
+      `No escrow contract configured for chain ${chain.chainId} (${chain.key}); ` +
+        'deploy the escrow and record it in src/config/chains.ts'
+    );
   }
-  return JSON.stringify(value);
+
+  return { chainId: chain.chainId, escrow };
 }
 
-/** Canonical message bound to the proposal's immutable fields. */
-export function proposalSigningMessage(input: {
-  id: string;
-  entityId: string;
-  action: MultisigProposal['action'];
-  payload: Record<string, unknown>;
-  expiresAt: number;
-}): string {
-  return [
-    'Abundance Bank 2-of-3 Custody Approval',
-    `Proposal: ${input.id}`,
-    `Entity: ${input.entityId}`,
-    `Action: ${input.action}`,
-    `Payload: ${canonicalJson(input.payload)}`,
-    `Expires At: ${new Date(input.expiresAt).toISOString()}`,
-  ].join('\n');
+/** Typed-data payload (domain, types, message) a signer hands to their wallet. */
+export function custodyApprovalTypedData(proposal: {
+  approvalDomain: MultisigApprovalDomain;
+  approval: MultisigApprovalMessage;
+}) {
+  return {
+    domain: proposal.approvalDomain,
+    types: MULTISIG_APPROVAL_TYPES,
+    primaryType: 'Approval' as const,
+    message: proposal.approval,
+  };
 }
 
 /**
@@ -99,6 +147,7 @@ export class TwoOfThreeCustody {
   private policies = new Map<string, MultisigPolicy>();
   private proposals = new Map<string, MultisigProposal>();
   private policyByEntity = new Map<string, string>(); // entityId -> policyId
+  private nonces = new Map<string, number>(); // entityId -> next Approval.nonce
 
   constructor(mpcClient: LitMPCClient) {
     this.mpcClient = mpcClient;
@@ -191,6 +240,12 @@ export class TwoOfThreeCustody {
     payload: Record<string, unknown>;
     proposedBy: string;
     ttlMs?: number;
+    /** Chain the escrow lives on; defaults to the registry's settlement chain. */
+    chainId?: number;
+    /** Escrow contract (the EIP-712 verifying contract); defaults to the chain's registry entry. */
+    escrow?: `0x${string}`;
+    /** Unix-seconds deadline for approvals; defaults to the proposal expiry. */
+    deadline?: number;
   }): Promise<MultisigProposal> {
     const policy = this.getPolicyByEntity(input.entityId);
     if (!policy || !policy.active) {
@@ -207,8 +262,15 @@ export class TwoOfThreeCustody {
       throw new Error(`Proposer ${input.proposedBy} is not a signer on this policy`);
     }
 
+    const { chainId, escrow } = resolveCustodyTarget(input);
+
     const id = `proposal-${this.entityIdHash(input.entityId)}-${Date.now()}`;
     const now = Date.now();
+    const expiresAt = now + (input.ttlMs ?? 1000 * 60 * 60 * 24);
+    const deadline = input.deadline ?? Math.floor(expiresAt / 1000);
+    if (!Number.isInteger(deadline) || deadline <= Math.floor(now / 1000)) {
+      throw new Error('Approval deadline must be an integer unix timestamp in the future');
+    }
 
     // Create the underlying MPC operation
     const mpcOp = await this.mpcClient.createOperation({
@@ -220,7 +282,9 @@ export class TwoOfThreeCustody {
       ttlMs: input.ttlMs,
     });
 
-    const expiresAt = now + (input.ttlMs ?? 1000 * 60 * 60 * 24);
+    const nonce = this.nonces.get(input.entityId) ?? 0;
+    this.nonces.set(input.entityId, nonce + 1);
+
     const proposal: MultisigProposal = {
       id,
       policyId: policy.id,
@@ -230,13 +294,20 @@ export class TwoOfThreeCustody {
       proposedBy: input.proposedBy,
       proposedAt: now,
       expiresAt,
-      signingMessage: proposalSigningMessage({
-        id,
+      approvalDomain: {
+        name: CUSTODY_DOMAIN_NAME,
+        version: CUSTODY_DOMAIN_VERSION,
+        chainId,
+        verifyingContract: escrow,
+      },
+      approval: {
+        chainId,
+        escrow,
         entityId: input.entityId,
         action: input.action,
-        payload: input.payload,
-        expiresAt,
-      }),
+        nonce,
+        deadline,
+      },
       mpcOperationId: mpcOp.id,
       signatures: new Map(),
       status: 'pending',
@@ -270,6 +341,11 @@ export class TwoOfThreeCustody {
       throw new Error(`Proposal ${input.proposalId} has expired`);
     }
 
+    if (Math.floor(Date.now() / 1000) > proposal.approval.deadline) {
+      proposal.status = 'expired';
+      throw new Error(`Proposal ${input.proposalId} approval deadline has passed`);
+    }
+
     // Verify the signer is part of the policy
     const policy = this.policies.get(proposal.policyId);
     if (!policy) {
@@ -291,16 +367,16 @@ export class TwoOfThreeCustody {
 
     let signatureValid = false;
     try {
-      signatureValid = await verifyMessage({
+      signatureValid = await verifyTypedData({
         address: signer.walletAddress,
-        message: proposal.signingMessage,
+        ...custodyApprovalTypedData(proposal),
         signature: input.signature as Hex,
       });
     } catch {
       signatureValid = false;
     }
     if (!signatureValid) {
-      throw new Error('Invalid signer signature');
+      throw new Error('Invalid signer signature for this chain, escrow and approval');
     }
 
     // Prevent double-signing

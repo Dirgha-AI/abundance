@@ -11,7 +11,7 @@ Abundance Bank is engineered so that the treasury's rules cannot be bypassed by 
 
 1. **Entity scoping** — a credential bound to `entityId=X` never acts on `entityId=Y` (enforced in route middleware and engine).
 2. **Dual-control kill switch** — requires independent sponsor + manager approval.
-3. **Custody signatures** — every signature verified via EIP-191; no string trusted.
+3. **Custody signatures** — every signature verified via EIP-712 typed data bound to chain id, escrow, entity, action, nonce and deadline; no string trusted.
 4. **Lockout accumulation** — failed logins accumulate; correct credentials don't bypass an active lock.
 5. **MFA one-time challenge** — password login with MFA returns an opaque `challengeId`, never a token, until TOTP succeeds.
 6. **Rate-limit blocks** — survive request-window rollover.

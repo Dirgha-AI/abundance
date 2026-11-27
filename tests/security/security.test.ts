@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { generatePrivateKey, privateKeyToAccount, signMessage, type Hex } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
 
 // ============================================================================
 // TEST 1: BankAuthService — Authentication & Session Security
@@ -763,12 +763,36 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
     },
   ];
 
-  /** Sign a proposal's canonical message as a given signer private key. */
-  async function signAs(privateKey: Hex, proposal: any): Promise<string> {
-    const sig = await signMessage({
-      message: proposal.signingMessage,
+  // The canonical Approval struct, written out here rather than imported so the
+  // test pins the wire format independently of the implementation.
+  const APPROVAL_TYPES = {
+    Approval: [
+      { name: 'chainId', type: 'uint256' },
+      { name: 'escrow', type: 'address' },
+      { name: 'entityId', type: 'string' },
+      { name: 'action', type: 'string' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'deadline', type: 'uint256' },
+    ],
+  } as const;
+
+  /**
+   * Sign a proposal's EIP-712 approval as a given signer private key. The domain
+   * may be overridden to prove that an approval signed for another chain or
+   * escrow deployment is rejected.
+   */
+  async function signAs(
+    privateKey: Hex,
+    proposal: any,
+    domainOverride?: Record<string, unknown>
+  ): Promise<string> {
+    const sig = await signTypedData({
       privateKey,
-    });
+      domain: (domainOverride ?? proposal.approvalDomain) as any,
+      types: APPROVAL_TYPES as unknown as TypedData,
+      primaryType: 'Approval',
+      message: proposal.approval,
+    } as any);
     return sig as string;
   }
 
@@ -882,6 +906,124 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
 
       const p2 = custody.proposals.get(proposal.id);
       expect(p2!.status).toBe('approved');
+    });
+
+    it('binds approvals to the custody chain and escrow', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: sponsorAccount.address,
+      });
+
+      // Defaults come from the chain registry: Aevum testnet and its escrow.
+      expect(proposal.approvalDomain).toEqual({
+        name: 'Abundance 2-of-3 Custody',
+        version: '1',
+        chainId: 44005,
+        verifyingContract: '0xbE681B9d70bf6E1cD6623D869714A49845DA3fFa',
+      });
+      expect(proposal.approval.chainId).toBe(44005);
+      expect(proposal.approval.deadline).toBe(Math.floor(proposal.expiresAt / 1000));
+
+      // A signature produced for chain 8453 must not verify against chain 44005.
+      const crossChainSig = await signAs(sponsorPrivateKey, proposal, {
+        ...proposal.approvalDomain,
+        chainId: 8453,
+      });
+      await expect(
+        custody.signProposal({
+          proposalId: proposal.id,
+          signerId: 's1',
+          signerWalletAddress: sponsorAccount.address,
+          signature: crossChainSig,
+        })
+      ).rejects.toThrow(/Invalid signer signature/);
+      expect(custody.proposals.get(proposal.id)!.signatures.size).toBe(0);
+    });
+
+    it('rejects an approval signed for a different escrow deployment', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: sponsorAccount.address,
+      });
+
+      const otherEscrowSig = await signAs(sponsorPrivateKey, proposal, {
+        ...proposal.approvalDomain,
+        verifyingContract: '0x000000000000000000000000000000000000dEaD',
+      });
+      await expect(
+        custody.signProposal({
+          proposalId: proposal.id,
+          signerId: 's1',
+          signerWalletAddress: sponsorAccount.address,
+          signature: otherEscrowSig,
+        })
+      ).rejects.toThrow(/Invalid signer signature/);
+    });
+
+    it('refuses to propose with a deadline in the past', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      await expect(
+        custody.proposeAction({
+          entityId: 'ent-1',
+          action: 'kill_switch_toggle',
+          payload: { killSwitchActive: true },
+          proposedBy: sponsorAccount.address,
+          deadline: Math.floor(Date.now() / 1000) - 1,
+        })
+      ).rejects.toThrow(/deadline must be an integer unix timestamp in the future/);
+    });
+
+    it('rejects approvals after the EIP-712 deadline but before proposal expiry', async () => {
+      const custody = new TwoOfThreeCustody(new LitMPCClient());
+      custody.createPolicy({
+        entityId: 'ent-1',
+        signers: makeSigners(),
+      });
+
+      const proposal = await custody.proposeAction({
+        entityId: 'ent-1',
+        action: 'kill_switch_toggle',
+        payload: { killSwitchActive: true },
+        proposedBy: sponsorAccount.address,
+        deadline: Math.floor(Date.now() / 1000) + 600,
+      });
+
+      // Age the stored proposal past its deadline without touching the proposal
+      // expiry: the signature below is valid for the message it covers, so the
+      // deadline gate alone must reject it.
+      const stored = custody.proposals.get(proposal.id)!;
+      stored.approval.deadline = Math.floor(Date.now() / 1000) - 1;
+      expect(Date.now()).toBeLessThan(stored.expiresAt);
+
+      await expect(
+        custody.signProposal({
+          proposalId: proposal.id,
+          signerId: 's1',
+          signerWalletAddress: sponsorAccount.address,
+          signature: await signAs(sponsorPrivateKey, stored),
+        })
+      ).rejects.toThrow(/deadline has passed/);
     });
 
     it('rejects double-signing by same signer', async () => {

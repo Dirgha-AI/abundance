@@ -7,7 +7,7 @@ Files read for grounding (all of them, end to end):
 
 | File | Lines | What it actually does |
 |---|---|---|
-| `src/custody/two-of-three.ts` | 463 | In-memory 2-of-3 policy/proposal engine; EIP-191 `verifyMessage` over a canonical string |
+| `src/custody/two-of-three.ts` | 539 | In-memory 2-of-3 policy/proposal engine; EIP-712 `Approval` typed data verified with `verifyTypedData` (bound to chain id, escrow, nonce, deadline) |
 | `src/mpc/lit-client.ts` | 216 | In-memory signature counter named "Lit"; no network call in any code path |
 | `src/account-abstraction/smart-account.ts` | 232 | Fake UserOperation sender; returns `success: true` with a random tx hash |
 | `src/account-abstraction/session-key-store.ts` | 385 | Postgres/in-memory session key table with pre-trade checks |
@@ -137,9 +137,10 @@ after signing loses all confidence in the controls that *are* real.
 ### What we built (verified)
 
 `TwoOfThreeCustody` is a real, careful *approval workflow*: three roles, distinct-address and distinct-id
-checks (`:129-146`), EIP-191 verification against the signer's registered address (`:293-304`),
-double-sign prevention (`:307`), TTL expiry, and a canonical message that binds id, entity, action, payload
-and expiry (`:73-88`). That is better than most prototypes.
+checks (`:129-146`), EIP-712 verification against the signer's registered address (`verifyTypedData`,
+bound to chain id, escrow, nonce and deadline — A0.4), double-sign prevention, a hard approval deadline,
+and typed data that binds chain, escrow, entity, action, nonce and deadline. That is better than most
+prototypes.
 
 Three structural facts undo it:
 
@@ -318,12 +319,13 @@ The holes:
 - **The daily total is client-side only.** `spentTodayMicro` lives in the `AgentWallet` instance (`:128`).
   A restarted wallet resets it; a second wallet instance for the same key starts at zero. The verifier
   accepts a `maxPerPaymentMicro` but has no notion of a daily aggregate (`:256-258`).
-- **`TwoOfThreeCustody` verifies EIP-191 over a string, not EIP-712.** `proposalSigningMessage` (`:73-88`)
-  builds multi-line prose including a `canonicalJson(payload)`. No `chainId`, no verifying contract, no
-  `primaryType`. Hardware wallets render it as opaque TLV; nothing prevents the same message being replayed
-  against a different Abundance deployment with the same prefix; and the invariant in `AGENTS.md`
-  ("every signature is verified against the signer's wallet via EIP-191") is actively holding us to the
-  weaker standard.
+- **~~`TwoOfThreeCustody` verifies EIP-191 over a string, not EIP-712.~~ Fixed in A0.4.** Proposals
+  now carry a typed `Approval` `{chainId, escrow, entityId, action, nonce, deadline}` under the domain
+  `{name: 'Abundance 2-of-3 Custody', version: '1', chainId, verifyingContract: escrow}` and are
+  verified with `verifyTypedData`; an approval signed for another chain id, another escrow, or after
+  its `deadline` is rejected (`tests/security/security.test.ts`, "binds approvals to the custody chain
+  and escrow"). Still open: the nonce is server-side only and nothing binds it on chain, so replay
+  *within* one deployment remains possible until `deadline`; the on-chain nonce belongs to A1.2.
 
 ### Where this model breaks first, in order
 
@@ -360,9 +362,10 @@ The holes:
 
 ### Verdict — **CHANGE**, keeping the EIP-712 design
 
-1. **Promote EIP-712 to the approval signature too** (`Payment`-style struct for kill switch, beneficiary,
-   session-key rotation) and amend the `AGENTS.md` invariant to "EIP-712 typed data; EIP-191 only where a
-   hardware signer cannot render 712". Include `chainId`, verifying contract, and a per-signer nonce.
+1. **~~Promote EIP-712 to the approval signature too~~ — done in A0.4.** Proposals now carry a typed
+   `Approval` struct for kill switch and wind-down, with `chainId`, verifying contract (the escrow) and a
+   per-entity nonce, and the `AGENTS.md` invariant says EIP-712. The server-side nonce registry below is
+   still open.
 2. **Server-side nonce registry, mandatory.** A `used_authorizations(payer, nonce)` unique constraint is a
    two-hour change and closes the replay hole completely.
 3. **Make the daily aggregate a server-side reservation, not a client counter.** Same table, one atomic
