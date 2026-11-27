@@ -29,15 +29,16 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: abundance_protocol
+        # 5432 is already taken on the runner host, so publish on 5433.
         ports:
-          - 5432:5432
+          - 5433:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/abundance_protocol
+      DATABASE_URL: postgres://postgres:postgres@localhost:5433/abundance_protocol
     steps:
       - uses: actions/checkout@v4
 
