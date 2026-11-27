@@ -1,7 +1,12 @@
 import { createHmac, createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { verifyMessage, getAddress, isAddress } from 'viem';
 
-export type AuthMethod = 'password' | 'siwe_wallet' | 'sandbox';
+export type AuthMethod =
+  | 'password'
+  | 'siwe_wallet'
+  | 'sandbox'
+  | 'webauthn_passkey'
+  | 'oidc_sso';
 export type OperatorRole = 'sponsoring_admin' | 'wallet_operator' | 'sandbox_operator';
 
 export interface AuthSession {
@@ -749,6 +754,23 @@ export class BankAuthService {
     return { token: `${encoded}.${sig}`, session };
   }
 
+  /**
+   * Issue the same session token as password login for a subject whose identity
+   * was already verified by another authenticator (WebAuthn assertion, verified
+   * OIDC ID token). The caller owns verification — this method only signs.
+   */
+  issueVerifiedSession(
+    claims: Omit<AuthSession, 'jti' | 'issuedAt' | 'expiresAt'>
+  ): { token: string; session: AuthSession } {
+    if (!claims.sub) {
+      throw new Error('Verified session requires a subject.');
+    }
+    if (!['sponsoring_admin', 'wallet_operator', 'sandbox_operator'].includes(claims.role)) {
+      throw new Error('Invalid authentication role.');
+    }
+    return this.issueToken(claims);
+  }
+
   verifyBearerToken(authHeader: string | undefined): AuthSession | null {
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     const token = authHeader.slice('Bearer '.length).trim();
@@ -953,7 +975,7 @@ export class BankAuthService {
     if (!['sponsoring_admin', 'wallet_operator', 'sandbox_operator'].includes(role)) {
       throw new Error('Invalid authentication role.');
     }
-    if (!['password', 'siwe_wallet', 'sandbox'].includes(method)) {
+    if (!['password', 'siwe_wallet', 'sandbox', 'webauthn_passkey', 'oidc_sso'].includes(method)) {
       throw new Error('Invalid authentication method.');
     }
   }

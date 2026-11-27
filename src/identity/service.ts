@@ -63,6 +63,45 @@ interface OIDCAuthState {
 }
 
 /**
+ * WebAuthn ceremonies complete within a single browser interaction, so a
+ * challenge lives for minutes, not hours, and is consumed on first use.
+ */
+const PASSKEY_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const OIDC_STATE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * A challenge bound server-side to one ceremony attempt. The client never sees
+ * the record, only the opaque id it must present back with the credential.
+ */
+interface PendingPasskeyCeremony {
+  kind: 'registration' | 'login';
+  challenge: string;
+  /** Registration: the session it was issued to. Login: the user, when known. */
+  userId?: string;
+  /** Registration only: who the credential will be enrolled for. */
+  profile?: PasskeyUserProfile;
+  expiresAt: number;
+}
+
+interface PasskeyUserProfile {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: EnterpriseRole;
+}
+
+/** Locally provisioned OIDC subject, matched by (issuer, sub) on later logins. */
+interface OIDCUserRecord {
+  userId: string;
+  email?: string;
+  displayName: string;
+  role: EnterpriseRole;
+  provider: string;
+  subject: string;
+  createdAt: number;
+}
+
+/**
  * Enterprise identity service. Extends BankAuthService with passkey + OIDC + RBAC.
  */
 export class EnterpriseIdentityService {
@@ -72,6 +111,9 @@ export class EnterpriseIdentityService {
     userCredentials: new Map(),
   };
   private readonly oidcStates = new Map<string, OIDCAuthState>();
+  private readonly passkeyCeremonies = new Map<string, PendingPasskeyCeremony>();
+  private readonly passkeyProfiles = new Map<string, PasskeyUserProfile>();
+  private readonly oidcUsers = new Map<string, OIDCUserRecord>();
   private readonly oidcProviders = new Map<string, OIDCProviderConfig>();
   private readonly samlProviders = new Map<string, any>();
 
@@ -221,6 +263,12 @@ export class EnterpriseIdentityService {
       userCreds.push(verified.credentialId);
     }
     this.passkeys.userCredentials.set(registrationState.userId, userCreds);
+    this.passkeyProfiles.set(registrationState.userId, {
+      userId: registrationState.userId,
+      email,
+      displayName,
+      role,
+    });
 
     const session = this.issueEnterpriseSession({
       userId: registrationState.userId,
@@ -232,6 +280,190 @@ export class EnterpriseIdentityService {
     });
 
     return { credentialId: verified.credentialId, session };
+  }
+
+  /**
+   * Begin an enrolment ceremony for an already-authenticated session.
+   *
+   * The challenge is generated and stored here, bound to the session's user;
+   * the caller only receives an opaque ceremony id. Rotation of the challenge
+   * therefore cannot be driven from the client.
+   */
+  beginPasskeyRegistrationForSession(input: {
+    userId: string;
+    email: string;
+    displayName: string;
+    role: EnterpriseRole;
+  }): {
+    registrationId: string;
+    publicKey: ReturnType<EnterpriseIdentityService['beginPasskeyRegistration']>['publicKey'];
+  } {
+    if (!input.userId) {
+      throw new Error('Passkey registration requires an authenticated session.');
+    }
+
+    const { publicKey } = this.beginPasskeyRegistration({
+      userId: input.userId,
+      email: input.email,
+      displayName: input.displayName,
+      role: input.role,
+    });
+
+    const registrationId = this.storePasskeyCeremony({
+      kind: 'registration',
+      challenge: Buffer.from(publicKey.challenge).toString('base64url'),
+      userId: input.userId,
+      profile: {
+        userId: input.userId,
+        email: input.email,
+        displayName: input.displayName,
+        role: input.role,
+      },
+    });
+
+    return { registrationId, publicKey };
+  }
+
+  /**
+   * Complete an enrolment ceremony started by beginPasskeyRegistrationForSession.
+   * The challenge is consumed before the attestation is verified, so a replayed
+   * registration id is refused even when the first attempt failed.
+   */
+  async completePasskeyRegistrationForSession(input: {
+    registrationId: string;
+    userId: string;
+    credential: {
+      id: string;
+      rawId: string;
+      response: {
+        attestationObject: string;
+        clientDataJSON: string;
+        transports?: string[];
+      };
+    };
+  }): Promise<{ credentialId: string }> {
+    const ceremony = this.consumePasskeyCeremony(input.registrationId, 'registration');
+    if (!ceremony.userId || ceremony.userId !== input.userId) {
+      throw new Error('Passkey registration challenge belongs to another session.');
+    }
+    const profile = ceremony.profile;
+    if (!profile) {
+      throw new Error('Passkey registration challenge has no enrolling user.');
+    }
+
+    const { credentialId } = await this.completePasskeyRegistration({
+      registrationState: { userId: ceremony.userId, challenge: ceremony.challenge },
+      credential: input.credential,
+      role: profile.role,
+      email: profile.email,
+      displayName: profile.displayName,
+    });
+
+    return { credentialId };
+  }
+
+  /**
+   * Begin a login ceremony. Pass the user's email to scope the allow-list to
+   * that user's credentials; omit it for a discoverable-credential login.
+   */
+  beginPasskeyLoginForUser(input: { email?: string } = {}): {
+    loginId: string;
+    publicKey: ReturnType<EnterpriseIdentityService['beginPasskeyAuthentication']>['publicKey'];
+  } {
+    const email = input.email?.trim().toLowerCase();
+    const userId = email ? this.userIdForEmail(email) : undefined;
+
+    const { publicKey } = this.beginPasskeyAuthentication(userId ? { userId } : {});
+    const loginId = this.storePasskeyCeremony({
+      kind: 'login',
+      challenge: Buffer.from(publicKey.challenge).toString('base64url'),
+      userId,
+    });
+
+    return { loginId, publicKey };
+  }
+
+  /**
+   * Complete a login ceremony: verify the assertion against the stored
+   * credential, enforce the advancing counter, and consume the challenge.
+   */
+  async completePasskeyLogin(input: {
+    loginId: string;
+    credential: {
+      id: string;
+      rawId: string;
+      response: {
+        authenticatorData: string;
+        clientDataJSON: string;
+        signature: string;
+        userHandle?: string;
+      };
+    };
+  }): Promise<{
+    userId: string;
+    credentialId: string;
+    role: EnterpriseRole;
+    email?: string;
+    displayName: string;
+  }> {
+    const ceremony = this.consumePasskeyCeremony(input.loginId, 'login');
+    const authState: { challenge: string; userId?: string } = { challenge: ceremony.challenge };
+    if (ceremony.userId) authState.userId = ceremony.userId;
+
+    const session = await this.completePasskeyAuthentication({
+      authState,
+      credential: input.credential,
+    });
+
+    const profile = this.passkeyProfiles.get(session.sub);
+    const result = {
+      userId: session.sub,
+      credentialId: input.credential.id,
+      role: profile?.role ?? session.role,
+      displayName: profile?.displayName ?? session.displayName,
+    };
+    const email = profile?.email ?? session.email;
+    return email ? { ...result, email } : result;
+  }
+
+  private storePasskeyCeremony(record: Omit<PendingPasskeyCeremony, 'expiresAt'>): string {
+    const now = Date.now();
+    for (const [id, pending] of this.passkeyCeremonies) {
+      if (pending.expiresAt <= now) this.passkeyCeremonies.delete(id);
+    }
+    const ceremonyId = randomBytes(24).toString('base64url');
+    this.passkeyCeremonies.set(ceremonyId, {
+      ...record,
+      expiresAt: now + PASSKEY_CHALLENGE_TTL_MS,
+    });
+    return ceremonyId;
+  }
+
+  /**
+   * Single-use consumption: the id is dropped whatever happens next, so a
+   * challenge can never be answered twice. Missing, mismatched-kind, reused and
+   * expired ids all throw.
+   */
+  private consumePasskeyCeremony(
+    ceremonyId: string,
+    kind: PendingPasskeyCeremony['kind']
+  ): PendingPasskeyCeremony {
+    const pending = this.passkeyCeremonies.get(ceremonyId);
+    if (pending) this.passkeyCeremonies.delete(ceremonyId);
+    if (!pending || pending.kind !== kind) {
+      throw new Error('Unknown or already used passkey challenge.');
+    }
+    if (pending.expiresAt <= Date.now()) {
+      throw new Error('Passkey challenge has expired.');
+    }
+    return pending;
+  }
+
+  private userIdForEmail(email: string): string | undefined {
+    for (const [userId, profile] of this.passkeyProfiles) {
+      if (profile.email.toLowerCase() === email) return userId;
+    }
+    return undefined;
   }
 
   /**
@@ -389,7 +621,7 @@ export class EnterpriseIdentityService {
     this.oidcStates.set(state, oidcState);
 
     // Clean up old states (>10 min)
-    const cutoff = Date.now() - 10 * 60 * 1000;
+    const cutoff = Date.now() - OIDC_STATE_TTL_MS;
     for (const [s, st] of this.oidcStates) {
       if (st.createdAt < cutoff) this.oidcStates.delete(s);
     }
@@ -421,10 +653,16 @@ export class EnterpriseIdentityService {
   async completeOIDCCallback(input: {
     state: string;
     code: string;
-  }): Promise<EnterpriseAuthSession> {
+  }): Promise<EnterpriseAuthSession & { provisioned: boolean }> {
+    // Single use: the state is dropped as soon as the callback presents it, so a
+    // replayed state (or a failed attempt) can never start a second exchange.
     const oidcState = this.oidcStates.get(input.state);
+    this.oidcStates.delete(input.state);
     if (!oidcState) {
       throw new Error('Invalid or expired OIDC state.');
+    }
+    if (Date.now() - oidcState.createdAt > OIDC_STATE_TTL_MS) {
+      throw new Error('OIDC state has expired.');
     }
 
     const provider = this.oidcProviders.get(oidcState.provider);
@@ -444,6 +682,7 @@ export class EnterpriseIdentityService {
         redirect_uri: provider.redirectUri,
         code_verifier: oidcState.codeVerifier,
       }),
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!tokenRes.ok) {
@@ -482,18 +721,39 @@ export class EnterpriseIdentityService {
     // Map OIDC groups/roles to enterprise role (production: read from groups claim)
     const role = this.mapOIDCToRole(verifiedToken.claims);
 
-    // Clean up state
-    this.oidcStates.delete(input.state);
-
-    return this.issueEnterpriseSession({
-      userId: oidcSubject,
+    // Match a previously provisioned subject, or provision this one. The local
+    // user id is derived from the (issuer, subject) pair only — never from the
+    // email — so an IdP that reassigns addresses cannot move a user's identity.
+    const identityKey = `${provider.issuer}|${oidcSubject}`;
+    const existing = this.oidcUsers.get(identityKey);
+    const localUser: OIDCUserRecord = existing ?? {
+      userId: `oidc:${oidcSubject}`,
       email,
       displayName,
       role,
+      provider: provider.issuer,
+      subject: oidcSubject,
+      createdAt: Date.now(),
+    };
+    if (existing) {
+      // Profiles change at the IdP; the locally assigned role does not.
+      if (email) existing.email = email;
+      if (displayName) existing.displayName = displayName;
+    } else {
+      this.oidcUsers.set(identityKey, localUser);
+    }
+
+    const session = this.issueEnterpriseSession({
+      userId: localUser.userId,
+      email: localUser.email,
+      displayName: localUser.displayName,
+      role: localUser.role,
       method: 'oidc_sso',
       oidcProvider: provider.issuer,
       oidcSubject,
     });
+
+    return { ...session, provisioned: !existing };
   }
 
   /** Map OIDC token claims to an enterprise role (production: read from groups claim). */
