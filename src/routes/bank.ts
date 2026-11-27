@@ -4,6 +4,7 @@ import { BankAuthService, type AuthSession } from '../bank/auth.js';
 import { EnterpriseIdentityService } from '../identity/service.js';
 import type { EnterpriseAuthSession } from '../identity/types.js';
 import { hasPermission, type Permission } from '../identity/types.js';
+import { createIdentityRouter } from './identity.js';
 import {
   ComplianceService,
   complianceMiddleware,
@@ -350,6 +351,9 @@ export function createBankRouter(
       return c.json({ error: (err as Error).message }, 400);
     }
   });
+
+  // --- Passkey (WebAuthn) enrolment/login and OIDC SSO ---
+  app.route('/', createIdentityRouter(auth, entIdentity));
 
   // --- Server-Side Bearer Auth Middleware for Protected Treasury API ---
   app.use('/api/bank/*', async (c, next) => {
