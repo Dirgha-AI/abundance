@@ -42,6 +42,8 @@ export interface ChainConfig {
   tokens: Record<string, SettlementTokenConfig>;
   /** Escrow address once deployed here, so the same treasury is addressable per chain. */
   escrow?: Hex;
+  /** ERC-8004 reputation registry, where one is deployed alongside the escrow. */
+  reputationRegistry?: Hex;
 }
 
 const USDC_DECIMALS = 6;
@@ -164,6 +166,9 @@ export const CHAINS: Record<string, ChainConfig> = {
         decimals: USDC_DECIMALS,
       },
     },
+    // Deployed 2026-11-27 from script/Deploy.s.sol at commit e9218b0.
+    escrow: '0xbE681B9d70bf6E1cD6623D869714A49845DA3fFa',
+    reputationRegistry: '0xa47f827E4177935C63213361fd91DF3f379a30AC',
   },
   sepolia: {
     key: 'sepolia',

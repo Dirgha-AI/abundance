@@ -92,6 +92,14 @@ describe('chain registry', () => {
   it('defaults settlement to the Aevum testnet', () => {
     expect(DEFAULT_CHAIN_KEY).toBe('qday-aevum');
   });
+
+  it('records the deployed escrow on the chain it was deployed to', () => {
+    const aevum = CHAINS['qday-aevum'];
+    expect(aevum.escrow).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(aevum.reputationRegistry).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    // Chains with no deployment stay explicitly empty rather than guessed.
+    expect(CHAINS.base.escrow).toBeUndefined();
+  });
 });
 
 describe('payment verifier — cross-chain safety', () => {
