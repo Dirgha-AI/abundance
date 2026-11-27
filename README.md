@@ -7,7 +7,7 @@
 **Programmable, zero-human treasury for autonomous AI companies and robotics fleets. Spend caps, 2-of-3 custody, and on-chain settlement — enforced by code, not by trusting an operator.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
-[![Tests: 253 passing](https://img.shields.io/badge/tests-253%20passing-brightgreen?style=flat-square)](#proof)
+[![Tests: 268 passing](https://img.shields.io/badge/tests-268%20passing-brightgreen?style=flat-square)](#proof)
 [![Contracts: 9 Foundry tests](https://img.shields.io/badge/contracts-9%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
 [![Type Check: clean](https://img.shields.io/badge/tsc--noEmit-clean-brightgreen?style=flat-square)](#proof)
 
@@ -25,7 +25,7 @@ But you cannot hand an AI agent a bank account.
 - Keep a human in the loop, and you lose the entire point: autonomy. A robot fleet that needs a manager to approve every $0.10 payment is not autonomous.
 - Use a normal corporate card, and there is no per-transaction cap, no daily limit, no kill switch, no cryptographic approval threshold, and no audit trail a regulator will accept.
 
-The industry is converging on **agentic payments** — Coinbase's x402, Google's AP2, Visa's Trusted Agent Protocol — and on **stablecoins** as the settlement rail (x402 alone processed ~35M transactions on Solana by March 2026). But the rails move money. **Nobody ships the treasury that governs it.** That is the gap Abundance Bank fills.
+The industry is converging on **agentic payments** — Coinbase's x402, Google's AP2, Visa's Trusted Agent Protocol — and on **stablecoins** as the settlement rail. But the rails move money. **Nobody ships the treasury that governs it.** That is the gap Abundance Bank fills.
 
 ## The solution
 
@@ -34,12 +34,12 @@ Abundance Bank is a **zero-human treasury**: an institutional account for an aut
 | Guardrail | How it works |
 |-----------|--------------|
 | **Per-transaction & daily caps** | Every outbound payment is checked against per-tx and daily spend limits before a single unit moves. |
-| **Emergency kill switch** | One call freezes all outbound flow. Toggling it requires **2-of-3 MPC custody** — no single party (not even the sponsor) can flip it alone. |
+| **Emergency kill switch** | One call freezes all outbound flow. Toggling it requires **2-of-3 custody approval** — no single party (not even the sponsor) can flip it alone. The Solidity contract enforces the dual control natively; the MPC custody path that backed the engine is a **simulation** (see [status](#status)). |
 | **Payee allowlist** | Funds only move to pre-approved addresses. Unknown payees are rejected by policy and by the smart contract. |
 | **70/20/10 escrow** | Every settlement splits 70% worker · 20% protocol · 10% treasury with exact 6-decimal conservation — zero dust loss. |
 | **x402 machine payments** | Genuine HTTP `402 Payment Required` with on-chain finality verification (receipt + ERC-20 Transfer log + paymentId non-reuse) before HTTP 200. |
 | **Scoped session keys** | Robots and agents sign with ERC-4337 session keys bounded by per-tx cap, daily limit, expiry, and approved targets. |
-| **Immutable audit** | Hash-chained, double-entry ledger with row-level tenant isolation and WORM export for SOC 2 evidence. |
+| **Immutable audit** | Hash-chained, double-entry ledger with row-level tenant isolation and WORM export — SOC 2-style evidence primitives, not a SOC 2 certification. |
 
 The thesis, in one line: **the treasury's rules are a program, not a policy document — so they cannot disagree with reality, and they cannot be bypassed by the entity they govern.**
 
@@ -57,25 +57,30 @@ The thesis, in one line: **the treasury's rules are a program, not a policy docu
 
 Safe gives you a multisig for humans. A corporate card gives you autonomy without guardrails. Abundance Bank is the only one built for an entity that has no humans to hold the keys.
 
+The on-chain dual-control row is the Solidity escrow's own enforcement (two distinct signers required in the contract, covered by Foundry tests). The engine-side custody path that feeds that contract runs on a **simulated** Lit client, so it is not yet cryptographic 2-of-3 — see [status](#status).
+
 ## Proof
 
-Everything in this README is backed by executable tests, not claims.
+The checks below were run on `main` at release 0.2.0. Passing tests here means the named gates are green; it does not mean the treasury is production-safe — the simulated and unbuilt subsystems are listed in [docs/RELEASE_0.2.0.md](docs/RELEASE_0.2.0.md#known-limitations).
 
 | Check | Result |
 |-------|--------|
 | `tsc --noEmit` | ✅ Clean — 0 errors |
-| `vitest run` | ✅ **253 tests passing** across 17 files |
-| `forge test` (Solidity) | ✅ **9 tests passing** (caps, kill-switch dual-control, split conservation, dispute/refund) |
+| `vitest run` | ✅ **268 tests passing** across 19 files |
+| `forge test` (Solidity) | ✅ **9 tests passing** (caps, kill-switch dual-control, split conservation at 1000 fuzz runs, dispute/refund, allowlist) |
 | Security suite | ✅ 82 tests: auth, lockout, MFA/TOTP, custody signatures, rate limiting |
 | Route integration | ✅ 12 tests: middleware → engine → contract, entity scoping, RBAC |
+| MCP server | ✅ Compiles and exposes 6 tools (not exercised end-to-end over stdio) |
+| `npm audit` | ⚠️ Tracked in [docs/SECURITY_ADVISORIES.md](docs/SECURITY_ADVISORIES.md) — counts shift as the advisory database changes, so they are not quoted here |
 
 Run them yourself:
 
 ```bash
 npm install
-npx tsc --noEmit          # 0 errors
-npx vitest run            # 253 passing
-forge test                # 9 passing
+npx tsc --noEmit                                        # 0 errors
+npx vitest run --maxWorkers=1 --minWorkers=1            # 268 passing (lower the workers on a small machine)
+forge test                                              # 9 passing (Foundry lives at D:\programs\foundry on the maintainer's Windows box)
+npm run build                                           # vite build && tsc
 ```
 
 ## How it works
@@ -102,24 +107,29 @@ If consensus fails or the node doesn't deliver, funds return to the client. No i
 ## Quick start
 
 ```bash
-npm install @dirgha/abundance-protocol
+git clone https://github.com/salikshah/abundance-2.0.git
+cd abundance-2.0
+npm install
 
 # Operator authentication
 export ABUNDANCE_ADMIN_EMAIL=treasury@company.ai
 export ABUNDANCE_ADMIN_PASSWORD=strong-password
 
+# Database — mandatory when NODE_ENV=production (startup fails without a reachable
+# PostgreSQL there); otherwise the ledger runs in memory and is not durable
+export DATABASE_URL=postgres://user:pass@host:5432/db
+
+# Pre-spend security scanner — the gate fails closed when it is unreachable
+export ARNIKO_URL=http://localhost:3010
+
 # QDay Aevum RPC (required for aevum_live on-chain finality)
 export QDAY_AEVUM_RPC_URL=https://rpc-test.qday.info
 
-# MPC custody (2-of-3 threshold signing)
-export LIT_API_KEY=your-lit-api-key
-export LIT_HUB_URL=https://cayenne.litprotocol.io
-
-# Database (optional — in-memory fallback if unset)
-export DATABASE_URL=postgres://user:pass@host:5432/db
-
-npx tsx src/daemon/index.ts
+npm run dev        # vite build, then tsx watch src/daemon/index.ts
+npm run build      # production build: vite build && tsc
 ```
+
+The HTTP API listens on `PORT` (default **3000**) and binds `0.0.0.0`; the libp2p mesh uses `BUCKY_PORT - 1` (default 3001). `LIT_API_KEY` and `LIT_HUB_URL` are read by the MPC client, which is still a **simulation** — setting them does not produce real threshold signatures yet (see [status](#status)).
 
 Full configuration reference: see [Configuration](#configuration).
 
@@ -129,16 +139,16 @@ Full configuration reference: see [Configuration](#configuration).
 src/
 ├── bank/                 # Treasury engine + auth (the core)
 ├── routes/               # Hono HTTP routes + RBAC middleware
-├── custody/              # 2-of-3 multisig custody (kill switch, beneficiary)
-├── mpc/                  # Threshold signing client
+├── custody/              # 2-of-3 custody proposals (kill switch, beneficiary)
+├── mpc/                  # Threshold signing client — SIMULATION, no Lit network
 ├── account-abstraction/  # ERC-4337 smart accounts + session keys
 ├── payments/             # On-chain x402 finality verification
-├── compliance/           # Rate limiting, WAF, KYB/KYC, sanctions, SOC 2 logging
-├── identity/             # OIDC/SAML SSO, WebAuthn passkeys, RBAC
+├── compliance/           # Rate limiting, WAF, KYB + sanctions (SIMULATED screening), SOC 2-style logging
+├── identity/             # RBAC (used) + OIDC/SAML and WebAuthn (PLACEHOLDER crypto, not routed)
 ├── db/                   # PostgreSQL double-entry ledger + hash-chained audit
 ├── mesh/                 # libp2p node, gossipsub, discovery, routing
 ├── consensus/            # Commit-reveal verification engine
-└── ...                   # See full tree in README
+└── ...                   # services/, mcp/ (MCP tool server), audit WORM export
 ```
 
 The treasury engine (`src/bank/engine.ts`) is the single source of truth: the physics, the policy, the ledger, and the audit all derive from it, so they cannot disagree.
@@ -162,15 +172,22 @@ DATABASE_URL=postgres://user:pass@host:5432/db
 # Abundance Bank operator auth
 ABUNDANCE_ADMIN_EMAIL=treasury@company.ai
 ABUNDANCE_ADMIN_PASSWORD=strong-password
+# Required in production: at least 32 bytes, or the bank service refuses to construct
+ABUNDANCE_SESSION_SECRET=<32+ random bytes>
 
 # QDay Aevum RPC (aevum_live finality)
 QDAY_AEVUM_RPC_URL=https://rpc-test.qday.info
 
-# MPC custody
+# Pre-spend security scanner — the gate fails closed when unreachable
+ARNIKO_URL=http://localhost:3010
+ARNIKO_TIMEOUT_MS=5000
+# ARNIKO_FAIL_OPEN=true   # honoured outside production only
+
+# MPC custody — read by the simulated client; no real threshold signatures yet
 LIT_API_KEY=your-lit-api-key
 LIT_HUB_URL=https://cayenne.litprotocol.io
 
-# Sanctions screening
+# Sanctions screening — read by the simulated screener; no live provider calls
 CHAINALYSIS_API_KEY=your-chainalysis-key
 TRM_API_KEY=your-trm-key
 ```
@@ -183,14 +200,20 @@ cd abundance-2.0
 npm install
 
 npm run typecheck    # 0 errors
-npm test             # vitest (253 tests)
-npm run dev          # tsx watch src/daemon/index.ts
+npm test             # vitest (268 tests, 19 files)
+npm run dev          # vite build, then tsx watch src/daemon/index.ts
 npm run build        # vite build && tsc
 ```
 
+## Status
+
+Current release: **0.2.0 (2026-11-27)** — a hardening release. The Arniko pre-spend gate is fail-closed, production refuses to boot without a reachable PostgreSQL, and the MCP server compiles again.
+
+What is verified, what is still simulated, and the operator upgrade notes are in [`docs/RELEASE_0.2.0.md`](./docs/RELEASE_0.2.0.md). The short version: the treasury engine, the Solidity escrow, auth/RBAC and the ledger are tested; Lit MPC custody, WebAuthn/OIDC, sanctions screening and the Android app are **not** production-ready; there is no third-party smart-contract audit and no SOC 2 certification. Do not run real funds on this release.
+
 ## Roadmap
 
-This repo is engineered to be **enterprise-grade for any inspector**. The path from localhost prototype to production is documented in [`ENTERPRISE_ROADMAP.md`](./ENTERPRISE_ROADMAP.md): deployment (Coolify), secrets (Infisical), CI (Woodpecker), observability (SigNoz), contract analysis (Slither/Echidna), real MPC custody, and sanctions screening (OpenSanctions) — each mapped to a mature open-source tool with a clear "integrate, don't reinvent" rationale.
+The path from this prototype to an enterprise deployment is documented in [`ENTERPRISE_ROADMAP.md`](./ENTERPRISE_ROADMAP.md): deployment (Coolify), secrets (Infisical), CI (Woodpecker), observability (SigNoz), contract analysis (Slither/Echidna), real MPC custody, and sanctions screening (OpenSanctions) — each mapped to a mature open-source tool with a clear "integrate, don't reinvent" rationale. Those are plans, not shipped features; the roadmap marks each item's current state.
 
 ## Contributing
 

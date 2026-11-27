@@ -1,27 +1,50 @@
 # Abundance Protocol 2.0 — Status & Remaining Work
 
-**Updated:** 2026-11-23 (after first-hand code review + fixes)
-**Method:** every claim below verified by reading code and running tests/probes.
+**Updated:** 2026-11-27 (release 0.2.0 — every number below was re-run on this branch)
+**Companion:** [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md) — verification matrix, known limitations, operator upgrade notes.
 
 ---
 
-## ✅ Fixed & Verified This Session
+## Current verified state
+
+| Check | Command | Result (run 2026-11-27) |
+|-------|---------|--------------------------|
+| Typecheck | `npx tsc --noEmit` | Clean — 0 errors |
+| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | 268 tests passed, 19 files, 0 failed |
+| Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
+| Arniko fail-closed gate | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
+| Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |
+| Smart contracts | `D:\programs\foundry\forge.exe test` | 9 tests passed, 0 failed; one fuzz test at 1000 runs |
+| Production build | `npm run build` | Succeeds (`vite build`, then `tsc`) |
+| Dependency advisories | `npm audit` | Tracked in [`docs/SECURITY_ADVISORIES.md`](docs/SECURITY_ADVISORIES.md). Counts move with the advisory database, so they are deliberately not restated here. |
+
+Not covered by the suite above: `tests/e2e-postgres.ts` (needs a live PostgreSQL, is not in the vitest include list), the Woodpecker pipeline in `.woodpecker.yml` (config only, never run here), and the Certora scaffold in `spec/kill_switch.spec` (no prover run).
+
+---
+
+## ✅ Fixed & Verified (earlier sessions, still true)
 
 | Item | Verification |
 |------|--------------|
 | Unauthenticated x402 treasury drain | Live exploit now blocked (401, 0 drained); regression test added |
-| Sandbox demo regression (my P0 over-correction) | Sandbox settlement works for scoped `sandbox_operator` token (200); live roles/API keys forced to `aevum_live` |
+| Sandbox demo regression (P0 over-correction) | Sandbox settlement works for scoped `sandbox_operator` token (200); live roles/API keys forced to `aevum_live` |
 | CSRF inert on `/api/bank/*` | Moved middleware after auth; no-token → 403, valid-token → 200; frontend now captures/echoes `X-CSRF-Token` |
 | Bearer entity-binding | Entity-scoped token settling for another entity → 403 |
 | `getSnapshot()` live references | Now `structuredClone` (no mutation leak) |
 | Audit not persisted | `recordAudit` writes to Postgres `audit_events` |
-| **PostgreSQL end-to-end** | `tests/e2e-postgres.ts` PASSES: settlement writes debit+credit ledger + hash-chained audit; chain integrity 0 invalid |
+| **PostgreSQL end-to-end** | `tests/e2e-postgres.ts` PASSES when pointed at a live database: settlement writes debit+credit ledger + hash-chained audit; chain integrity 0 invalid. (Not re-run for 0.2.0 — no database on the build machine.) |
 | Audit hash-chain encoding bug | `timestamp` stored as TEXT + `convert_to(...,'UTF8')` in view (DB is WIN1252, Node hashes UTF-8) |
 | Dead modules → routes | Session keys, 2-of-3 custody, KYB, compliance summary, JWT refresh now exposed under `/api/bank/*` + `/api/auth/refresh` |
 | Custody execution didn't apply decision | `executeCustodyProposal` now applies kill-switch/beneficiary change + audit (verified kill switch=true after 2-of-3) |
 | Wrong WalletConnect SDK | Replaced wallet-side `web3wallet` with dApp-side `@walletconnect/sign-client`; typecheck fully clean |
 
-**Test state:** 213 tests pass (12 files), 4 pre-existing mesh failures (unrelated `@libp2p/gossipsub` resolution). Bank tests 8/8. Security suite 81/81. `tsc --noEmit` = 0 errors.
+### Added in 0.2.0
+
+| Item | Verification |
+|------|--------------|
+| **Arniko pre-spend gate is fail-closed** | `tests/security/arniko-gate.test.ts` — 6 tests: offline, 5xx, malformed body, production ignores `ARNIKO_FAIL_OPEN`, dev opt-in honoured, clean vs critical scan |
+| **Production requires a reachable PostgreSQL** | `checkDatabase()` in `src/daemon/index.ts` throws (exit non-zero) when `NODE_ENV=production` and `DATABASE_URL`/`NEON_DATABASE_URL` is unset or unreachable. Behaviour verified by reading the code path; no automated test pins it yet. |
+| **MCP server resolves again** | `@modelcontextprotocol/sdk` declared; `src/mcp/server.ts` compiles and registers 6 tools; covered by `tests/security/grant-integrations.test.ts` loading |
 
 ---
 
@@ -42,24 +65,31 @@ The dApp-side `sign-client` integration compiles and is correctly structured, bu
 `src/mpc/lit-client.ts` simulates threshold signing; no real Lit network connection. The 2-of-3 custody logic (propose/sign/execute) works in-memory, but actual threshold signatures require a Lit API key + network.
 **To make real:** connect to Lit Cayenne testnet with a real API key.
 
-### 4. Smart contract — Foundry tests written, executed, ALL PASSING
+### 4. Smart contract — 9 Foundry tests written, executed, ALL PASSING
 
-`test/AbundanceTreasuryEscrow.t.sol` — all 23 invariant fuzz tests pass at `--runs 1000`:
-70/20/10 split conservation, kill switch blocks payments, per-tx cap enforcement,
-daily cap with day-boundary reset, access control (only sponsor/manager can modify policy),
-zero address rejections, invalid deadlines rejected, settlement requires locked status,
-refund requires valid state, entity cannot be double-incorporated, reentrancy protection.
-Foundry 1.10.0 installed at `D:\programs\foundry`. `forge-std` dependency installed.
+`test/AbundanceTreasuryEscrow.t.sol` — **9 tests pass**; `testFuzzSplitConservation(uint128)` runs at 1000 fuzz iterations. (An earlier version of this file said "all 23 invariant fuzz tests pass" — there is no 23-test suite.) The nine tests, by name:
 
-NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit yet.
+- `testDailyCapAccumulatesUntilNextDay`
+- `testDirectX402EnforcesAllCapsAndTransfers`
+- `testDisputedEscrowCanOnlyRefundOnce`
+- `testEntityIdsCannotBeClaimedTwice`
+- `testEscrowLockSettleConservesFundsAndPreventsDuplicateSettlement`
+- `testFuzzSplitConservation` (1000 runs)
+- `testKillSwitchRequiresBothSponsorAndManager`
+- `testNonSponsorCannotSetAllowlist`
+- `testSponsorAloneCannotActivateKillSwitch`
+
+Foundry 1.10.0 installed at `D:\programs\foundry`; `forge-std` vendored under `lib/forge-std`.
+
+NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit, no formal verification (the Certora spec is a scaffold).
 **To make real:** deploy to testnet, third-party audit.
 
 ### 5. Android native — code written, NOT compiled
-`android/` Kotlin/Compose + StrongBox/Biometric/Play Integrity/FCM/FLAG_SECURE written but Android SDK not installed; never built or device-tested.
+`android/` Kotlin/Compose + StrongBox/Biometric/Play Integrity/FCM/FLAG_SECURE written but Android SDK not installed; never built or device-tested. No `.aab` exists.
 **To make real:** install Android SDK, build .aab, device-test each security control.
 
 ### 6. Operational hardening — partially done
-- CI/CD pipeline: DONE (GitHub Actions with lint, test, foundry jobs)
+- CI/CD pipeline: config exists in two forms — GitHub Actions (`.github/workflows/ci.yml`: typecheck, vitest with a Postgres service, Foundry) and Woodpecker (`.woodpecker.yml`: tsc + vitest + forge + Slither + build). **Neither pipeline was executed for 0.2.0**; the equivalent gates were run locally (see table above). Slither in the Woodpecker config is non-blocking (`|| true`).
 - Docker/docker-compose: DONE (multi-stage Dockerfile + compose with PostgreSQL 18)
 - Structured JSON logging: DONE (src/utils/logger.ts — JSON to stdout, LOG_LEVEL env var)
 - Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
@@ -71,9 +101,9 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 - Session fixation protection: DONE (src/bank/auth.ts — registerSession, invalidatePriorSessions, isSessionValid)
 - Request size limits (1MB) + timeouts (30s): DONE (src/daemon/app.ts middleware)
 - Security headers (HSTS, X-Frame-Options, X-Content-Type-Options): DONE (src/daemon/app.ts)
-- Code coverage thresholds: DONE (vitest.config.ts — 85% lines/functions/statements, 75% branches)
+- Code coverage thresholds: CONFIGURED only (vitest.config.ts — 85% lines/functions/statements, 75% branches). Thresholds are not enforced in any run made for 0.2.0; no coverage number is claimed.
 - Pre-commit secrets detection: DONE (scripts/secrets-detect.sh)
-- npm audit: PARTIAL (fixed 13 of 34 vulnerabilities; 21 require --force breaking changes — deferred to avoid regressions)
+- npm audit: OPEN — see [`docs/SECURITY_ADVISORIES.md`](docs/SECURITY_ADVISORIES.md) for the current list and remediation status
 - Solidity nonReentrant on all state-changing functions: DONE
 - onlySponsorAndManager for kill switch: DONE
 - KYB/sanctions use simulated screening (no live Chainalysis/TRM API keys)
@@ -81,13 +111,13 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit 
 ### 7. External certifications — not done
 - Third-party smart contract audit
 - Penetration test
-- SOC 2 Type II evidence/certification
+- SOC 2 Type II evidence/certification (the hash-chained audit log and WORM export are the evidence primitives, not the certification)
 
 ---
 
 ## Shippability Assessment (honest)
 
-- **As a sandbox/demo treasury prototype:** shippable now (auth, x402, escrow, payroll, ledger, audit all work and are tested).
-- **For real stablecoins / enterprise:** NOT yet. Blockers: real MPC network, real WebAuthn/OIDC libraries, Foundry audit + contract deployment, Android device verification, pen test, and operational hardening.
+- **As a sandbox/demo treasury prototype:** shippable now (auth, x402, escrow, payroll, ledger, audit all work and are tested). 0.2.0 makes the demo deployment stricter: production no longer boots on the in-memory ledger, and an unreachable security scanner blocks work instead of waving it through.
+- **For real stablecoins / enterprise:** NOT yet. Blockers: real MPC network, real WebAuthn/OIDC libraries, third-party audit + contract deployment, Android device verification, live sanctions screening, pen test, SOC 2, and closure of the open dependency advisories.
 
 The core protocol + security primitives are solid and tested. The remaining work is **integration with real external services + verification**, not new feature code.

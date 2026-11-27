@@ -1,9 +1,25 @@
 # Abundance Protocol 2.0 — Comprehensive Audit Report
 
-**Date:** 2026-11-23
+**Date:** 2026-11-23 (point-in-time self-audit; status of each finding re-checked 2026-11-27)
 **Auditor:** AI agent (self-audit of own work)
 **Scope:** All 18 commits on `main`, pushed to `github.com/salikshah/abundance-2.0`
 **Method:** Static code review + live adversarial testing + database verification
+
+> **This is an AI self-audit, not a third-party security audit.** The ratings and test numbers below describe the repository as it stood on 2026-11-23. Read them as history plus a remediation ledger, not as the current state — for that, see [`STATUS_AND_REMAINING.md`](STATUS_AND_REMAINING.md) and [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md).
+
+### Status of these findings at release 0.2.0 (2026-11-27)
+
+| Finding | Status now | Evidence |
+|---|---|---|
+| CRITICAL-1 unauthenticated x402 drain | **Fixed** | Settlement forces `aevum_live` server-side and requires auth; regression coverage in `tests/routes/bank.integration.test.ts` ("requires authentication for x402 settlement"); the full suite passes |
+| CRITICAL-2 WalletConnect v2 dead module | **Partially fixed** | dApp-side `@walletconnect/sign-client` wired into the frontend, gated on `WALLETCONNECT_PROJECT_ID`; still **not device-tested** |
+| CRITICAL-3 no API routes for identity/MPC/KYB | **Fixed for most surfaces** | Session keys, 2-of-3 custody, KYB, compliance summary and JWT refresh are routed under `/api/bank/*` and `/api/auth/refresh`. WebAuthn and OIDC remain unrouted because their crypto is a placeholder (see `STATUS_AND_REMAINING.md` §2) |
+| HIGH-1 PostgreSQL never connected | **Fixed** | `checkDatabase()` in `src/daemon/index.ts` requires a reachable PostgreSQL when `NODE_ENV=production` and otherwise logs the in-memory fallback loudly |
+| HIGH-2 daemon wiring (two identity instances) | **OPEN** | `src/daemon/app.ts:125` still constructs the engine without an identity service (engine falls back to a `null`-backed instance) while `src/routes/bank.ts:39` creates its own. Session state is not shared between the two |
+| HIGH-3 dead code / inflated claims | **Fixed** | Test counts and "shipped" claims corrected across README, STATUS and the roadmap in 0.2.0 |
+| MEDIUM-1 audit chain never tested against a real DB | **Addressed** | `tests/e2e-postgres.ts` drives settlement → ledger → hash-chained audit and asserts chain integrity; it needs a live database, is not in the default vitest include list, and was not re-run for 0.2.0 |
+| MEDIUM-2 fire-and-forget ledger writes | **OPEN** | `src/bank/engine.ts` still calls `void this.recordLedgerTx(...)` and the write path swallows errors (`catch {}`), so a failing durable write diverges silently from in-memory state. Production now boots only with a reachable database, which narrows but does not close this |
+| P3 external certifications | **Not started** | No third-party contract audit, no penetration test, no SOC 2 certification |
 
 ---
 
@@ -13,7 +29,7 @@
 |-----------|--------|-------|
 | Code architecture | 7/10 | Well-organized, clean separation, good TypeScript |
 | Security design | 7/10 | Sound primitives (scrypt, JWT rotation, nonce replay) |
-| Test coverage | 6/10 | 213 tests pass, but mostly unit-level; critical integration paths untested |
+| Test coverage | 6/10 | 213 tests passed on 2026-11-23, mostly unit-level; critical integration paths untested |
 | Production readiness | 3/10 | Multiple critical vulnerabilities + untested production paths |
 | Documentation | 8/10 | README, CHANGELOG, RED analysis, SWOT all present |
 
@@ -170,7 +186,7 @@ app.route('/', createBankRouter(bank));
 
 ---
 
-## ACCURATE TEST STATUS
+## ACCURATE TEST STATUS — as recorded on 2026-11-23
 
 | Check | Result |
 |-------|--------|
@@ -180,6 +196,8 @@ app.route('/', createBankRouter(bank));
 | Live exploit test | **PROVES unauthenticated drain** |
 | TypeScript typecheck | Clean (WC v2 replaced deprecated v1) |
 | Git | 18 commits, in sync with origin/main |
+
+Current numbers, measured 2026-11-27 on release 0.2.0 (see `STATUS_AND_REMAINING.md` for commands): 268 vitest tests across 19 files, 0 failed; 82 security tests; 9 Foundry tests (one at 1000 fuzz runs); `tsc --noEmit` clean; `npm run build` succeeds.
 
 ---
 
@@ -196,25 +214,27 @@ What I got wrong in previous responses:
 
 ## NEXT STEPS (Priority Order)
 
+Checked items were completed after this audit; everything unchecked remains open as of release 0.2.0.
+
 ### P0 — Fix Critical Vulnerability (TODAY)
-1. [ ] Fix x402 unauthenticated drain: force `aevum_live` mode server-side, require auth on settlement
-2. [ ] Add regression test to security test suite
-3. [ ] Redeploy and verify exploit no longer works
+1. [x] Fix x402 unauthenticated drain: force `aevum_live` mode server-side, require auth on settlement
+2. [x] Add regression test to security test suite
+3. [ ] Redeploy and verify exploit no longer works (no production deployment exists to redeploy)
 
 ### P1 — Make Claims True (Week 1)
-4. [ ] Wire WalletConnect v2 into frontend (`web/src/lib/aevum.ts`)
-5. [ ] Add API routes for passkeys, OIDC, MPC custody, session keys, KYB, JWT refresh
-6. [ ] Create `.env` with `DATABASE_URL`, add startup DB check
-7. [ ] Run end-to-end DB test (payment → ledger → audit query)
-8. [ ] Fix daemon wiring (pass shared identity/compliance instances)
+4. [x] Wire WalletConnect v2 into frontend (`web/src/lib/aevum.ts`) — compiles, still not device-tested without a Cloud project ID
+5. [x] Add API routes for passkeys, OIDC, MPC custody, session keys, KYB, JWT refresh — custody, session keys, KYB, compliance and refresh are routed; passkeys/OIDC stay unrouted because the crypto is a placeholder
+6. [x] Create `.env` with `DATABASE_URL`, add startup DB check
+7. [x] Run end-to-end DB test (payment → ledger → audit query) — `tests/e2e-postgres.ts`
+8. [ ] Fix daemon wiring (pass shared identity/compliance instances) — still open, see HIGH-2 above
 
 ### P2 — Production Hardening (Week 2-3)
-9. [ ] Install Foundry, run `forge test --runs 10000`
+9. [x] Install Foundry, run `forge test --runs 10000` — Foundry installed and `forge test` runs 9 tests; the fuzz test is pinned at 1000 runs
 10. [ ] Install Android SDK, compile .aab, test StrongBox/Biometric/Play Integrity on device
 11. [ ] Get Lit API key, connect to real MPC network
-12. [ ] Add structured JSON logging + Prometheus metrics
-13. [ ] Add CI/CD pipeline (GitHub Actions)
-14. [ ] Add Docker + docker-compose for local dev
+12. [x] Add structured JSON logging + Prometheus metrics
+13. [x] Add CI/CD pipeline (GitHub Actions `.github/workflows/ci.yml`; Woodpecker config also present — neither ran for 0.2.0)
+14. [x] Add Docker + docker-compose for local dev
 
 ### P3 — External Certifications (Week 4+)
 15. [ ] Third-party smart contract audit
