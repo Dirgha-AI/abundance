@@ -111,6 +111,14 @@ contract AbundanceTreasuryEscrow is EIP712 {
     event PayeeAllowlistChanged(
         bytes32 indexed entityId, address indexed payee, bool allowed, uint256 nonce
     );
+    event RolesRotated(
+        bytes32 indexed entityId,
+        address oldManager,
+        address newManager,
+        address oldBeneficiary,
+        address newBeneficiary,
+        uint256 nonce
+    );
     event CapsChanged(
         bytes32 indexed entityId,
         uint256 perTxCap,
@@ -136,6 +144,10 @@ contract AbundanceTreasuryEscrow is EIP712 {
     /// EIP-712 type for a dual-signed allowlist change (A1.3).
     bytes32 public constant ALLOWLIST_CHANGE_TYPEHASH = keccak256(
         "PayeeAllowlistChange(bytes32 entityId,address payee,bool allowed,uint256 nonce,uint256 deadline)"
+    );
+    /// EIP-712 type for a dual-signed role rotation (A1.4).
+    bytes32 public constant ROLE_ROTATION_TYPEHASH = keccak256(
+        "RoleRotation(bytes32 entityId,address newManager,address newBeneficiary,uint256 nonce,uint256 deadline)"
     );
     /// EIP-712 type for a dual-signed cap change (A1.3).
     bytes32 public constant CAP_CHANGE_TYPEHASH = keccak256(
@@ -412,6 +424,28 @@ contract AbundanceTreasuryEscrow is EIP712 {
         );
     }
 
+    /// Digest the sponsor and manager sign to rotate the manager and beneficiary.
+    function roleRotationDigest(
+        bytes32 entityId,
+        address newManager,
+        address newBeneficiary,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    ROLE_ROTATION_TYPEHASH,
+                    entityId,
+                    newManager,
+                    newBeneficiary,
+                    nonce,
+                    deadline
+                )
+            )
+        );
+    }
+
     /// Digest the sponsor and manager sign to change the caps.
     function capChangeDigest(
         bytes32 entityId,
@@ -433,6 +467,46 @@ contract AbundanceTreasuryEscrow is EIP712 {
                     deadline
                 )
             )
+        );
+    }
+
+    /**
+     * @notice Replace the manager agent and the wind-down beneficiary, signed by
+     *         the current sponsor and the current manager.
+     * @dev A1.4. The old manager's signature is what authorises its own
+     *      replacement; once the call lands it no longer matches the policy and
+     *      cannot sign again. No redeploy, no lost funds.
+     */
+    function rotateRoles(
+        bytes32 entityId,
+        address newManager,
+        address newBeneficiary,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) external nonReentrant {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
+        require(newManager != address(0), "ZERO_MANAGER");
+        require(newBeneficiary != address(0), "ZERO_BENEFICIARY");
+        require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
+        require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+
+        _verifyApprovalSigners(
+            policy,
+            roleRotationDigest(entityId, newManager, newBeneficiary, nonce, deadline),
+            sponsorSignature,
+            managerSignature
+        );
+
+        approvalNonceUsed[entityId][nonce] = true;
+        address oldManager = policy.managerAgent;
+        address oldBeneficiary = policy.windDownBeneficiary;
+        policy.managerAgent = newManager;
+        policy.windDownBeneficiary = newBeneficiary;
+        emit RolesRotated(
+            entityId, oldManager, newManager, oldBeneficiary, newBeneficiary, nonce
         );
     }
 

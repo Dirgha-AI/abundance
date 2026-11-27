@@ -142,6 +142,65 @@ contract EscrowApprovalTest is Test {
         _settle(sponsorSig, managerSig, DEADLINE);
     }
 
+    function _rotate(address newManager, address newBeneficiary, uint256 nonce) internal {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest =
+            escrow.roleRotationDigest(ENTITY, newManager, newBeneficiary, nonce, deadline);
+        escrow.rotateRoles(
+            ENTITY,
+            newManager,
+            newBeneficiary,
+            nonce,
+            deadline,
+            _sig(SPONSOR_PK, digest),
+            _sig(MANAGER_PK, digest)
+        );
+    }
+
+    function testDualSignedRotationReplacesManagerAndBeneficiary() public {
+        address newManager = vm.addr(0xCA11);
+        address newBeneficiary = address(0xBEEF);
+
+        vm.expectEmit(true, true, true, true);
+        emit AbundanceTreasuryEscrow.RolesRotated(
+            ENTITY, manager, newManager, address(0xD00D), newBeneficiary, 100
+        );
+        _rotate(newManager, newBeneficiary, 100);
+
+        (,, address beneficiary,,,,,,,) = escrow.entities(ENTITY);
+        assertEq(beneficiary, newBeneficiary);
+    }
+
+    function testOldManagerKeyStopsWorkingImmediately() public {
+        address newManager = vm.addr(0xCA11);
+        _rotate(newManager, address(0xBEEF), 101);
+
+        // The old manager can no longer co-sign a settlement...
+        bytes32 digest = _digest(DEADLINE);
+        vm.expectRevert("UNAUTHORIZED");
+        _settle(_sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest), DEADLINE);
+
+        // ...and the new one can.
+        _settle(_sig(SPONSOR_PK, digest), _sig(0xCA11, digest), DEADLINE);
+        assertEq(token.balanceOf(worker), AMOUNT);
+    }
+
+    function testManagerAloneCannotRotateRoles() public {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest =
+            escrow.roleRotationDigest(ENTITY, address(0xCA11), address(0xBEEF), 102, deadline);
+        vm.expectRevert("UNAUTHORIZED");
+        escrow.rotateRoles(
+            ENTITY,
+            address(0xCA11),
+            address(0xBEEF),
+            102,
+            deadline,
+            _sig(MANAGER_PK, digest),
+            _sig(STRANGER_PK, digest)
+        );
+    }
+
     function testPayeeMustStillBeAllowlisted() public {
         token.mint(address(0xDEAD), 10_000 ether);
         bytes32 digest =

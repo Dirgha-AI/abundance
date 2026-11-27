@@ -60,7 +60,7 @@ current than any other document here. When it disagrees with a README, the audit
 | `src/identity/` | OIDC SSO (SAML is not supported), WebAuthn verification, RBAC roles |
 | `src/db/migrations/004_audit_chain.sql` | Cross-row audit chain verification + unique `seq` |
 | `src/db/migrations/005_payment_idempotency.sql` | Durable x402 settlement keys (`x402_payment_claims`) |
-| `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, dual-signed caps/allowlist, hot-path cap, EIP-712 sponsor+manager payment approval |
+| `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, dual-signed caps/allowlist, hot-path cap, EIP-712 sponsor+manager payment approval, dual-signed role rotation |
 | `test/AbundanceTreasuryEscrow.t.sol` | Foundry behavioural tests |
 | `test/EscrowApproval.t.sol` | Dual-signature path: signer set, order, deadline, nonce replay, chain id |
 | `docs/research/` | The decision audit and the market analysis behind it |
@@ -92,7 +92,7 @@ npm run lint            # must be clean (root + web tsconfigs)
 npx vitest run          # 415 tests, 30 files, 7 skipped without TEST_DATABASE_URL
 TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
   npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
-forge test              # 33 tests across 4 suites
+forge test              # 36 tests across 4 suites
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts
 ```
