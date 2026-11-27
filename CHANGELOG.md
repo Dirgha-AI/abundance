@@ -20,6 +20,13 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- [`ROADMAP.md`](./ROADMAP.md) — the executable development roadmap: seven milestones, twenty-five
+  task cards, each with the files to touch, the acceptance test that must fail without the change, and
+  a paste-ready instruction block for the agent doing the work. It also writes down the reference-only
+  rule for the two excluded repositories (`eth-infinitism/account-abstraction` GPL-3.0,
+  `pcaversaccio/createx` AGPL-3.0: read to get the interface right, never link, vendor or copy) and a
+  risk register.
+
 - **x402 V2 payment path.** `/api/x402/resource/:id` now emits a V2 `PAYMENT-REQUIRED` challenge and
   accepts a `PAYMENT-SIGNATURE` carrying a signed EIP-3009 `TransferWithAuthorization`, built and
   verified with the upstream Apache-2.0 `@x402/*` SDK (2.32.0). The payer no longer needs gas or a
