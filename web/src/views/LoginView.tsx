@@ -196,7 +196,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onAuthenticated }) => {
                   Agentic x402 Payments &amp; 70/20/10 Compute Escrow
                 </p>
                 <p className="mt-0.5 text-sm text-[#59636E]">
-                  Robots and AI brokers discover services, verify ERC-8004 payee trust, and
+                  Robots and AI brokers discover services, check payee settlement history, and
                   settle tUSD8 atomically after commit-reveal consensus.
                 </p>
               </div>

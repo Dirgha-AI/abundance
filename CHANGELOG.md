@@ -52,10 +52,34 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   clients that signed `proposal.signingMessage`, which no longer exists. See
   [`docs/guides/custody.md`](./docs/guides/custody.md).
 
+- **The payee rule asserts the ledger, not a score** (`src/bank/engine.ts`). The
+  `'ERC-8004 Payee Trust'` rule passed every payee on a literal `98/100`. It is replaced by
+  `Payee Settlement History`, computed from this entity's settled outbound ledger transactions: a payee
+  with at least one settled payment passes and reports the count and last settlement date; an unknown
+  payee fails closed. The API field `payeeReputation` is now `payeeSettlementCount` and
+  `MarketListing.erc8004Trust` is `fulfilledCount`; the web views that printed an ERC-8004 trust
+  threshold (Charter, Treasury, Login, X402 Lab) were corrected to match. See
+  [`docs/SITE.md`](./docs/SITE.md).
+
+- **The escrow cap is a UTC-day bucket, named as one** (`contracts/AbundanceTreasuryEscrow.sol`).
+  `dailyCap`/`dailySpent` were documented as a rolling 24-hour window while the contract buckets on
+  `block.timestamp / 1 days`; the state, constructor parameter and event field are renamed
+  `utcDayCap`/`utcDaySpent` and the copy says UTC day. `testUtcDayBucketBoundaryResetsCap` pins the
+  boundary: a cap exhausted at 23:59:59 UTC reverts, and a settlement at 00:00:01 UTC passes in the
+  fresh bucket.
+
 - `engine.settleX402Payment` accepts an optional `payerAddress`, used as the on-chain `expectedFrom`.
   A V2 payer is the agent's wallet (`authorization.from`), not the entity treasury.
 
-### Notes
+- **`web/` is typechecked** (`web/tsconfig.json`). The 17 TSX files under `web/src` were outside every
+  `tsc` run, which is how they kept reading removed `erc8004Trust` fields. `npm run lint` now runs the
+  root and web configs, and `npm run typecheck:web` runs the web one alone.
+
+### Removed
+
+- **The SAML stub** (`src/identity/service.ts`). `registerSAMLProvider(config: any)` stored configs in
+  a map and enforced nothing. The surface, the field and the `SAMLProviderConfig` type are deleted;
+  the service header states that SAML is not supported. OIDC and WebAuthn are unchanged.
 
 - `x402@1.2.0` and `x402-hono@1.2.0` are the **V1** generation (`x402Version = 1`, no
   `PAYMENT-SIGNATURE` anywhere); the V2 SDK is the scoped `@x402/core` + `@x402/evm` + `@x402/hono`

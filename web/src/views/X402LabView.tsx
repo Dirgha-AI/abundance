@@ -235,8 +235,8 @@ export const X402LabView: React.FC<X402LabViewProps> = ({
       detail: run.error
         ? run.error
         : run.challenge
-        ? `Payee ${run.challenge.payeeErc8004Id} · Trust ${run.challenge.payeeReputation}/100`
-        : 'Kill switch, caps & payee checksum',
+        ? `Payee ${run.challenge.payeeErc8004Id} · ${run.challenge.payeeSettlementCount} settled payment(s) on record`
+        : 'Kill switch, caps & payee settlement history',
     },
     {
       key: 'settlement',
@@ -344,10 +344,10 @@ export const X402LabView: React.FC<X402LabViewProps> = ({
             </span>
             <span>·</span>
             <span>
-              ERC-8004 Trust:{' '}
               <strong className="font-mono text-[#0F766E] tabular-nums">
-                {selectedListing.erc8004Trust}/100
-              </strong>
+                {selectedListing.fulfilledCount}
+              </strong>{' '}
+              fulfilments
             </span>
           </div>
         )}

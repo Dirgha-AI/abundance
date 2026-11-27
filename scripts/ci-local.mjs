@@ -108,7 +108,7 @@ function buildGates(options) {
     {
       name: 'typecheck',
       blocking: true,
-      run: () => ({ command: 'npx', args: ['tsc', '--noEmit'] }),
+      run: () => ({ command: 'npm', args: ['run', 'lint'] }),
     },
     {
       name: 'tests',

@@ -26,8 +26,9 @@ current than any other document here. When it disagrees with a README, the audit
 ## Ground rules
 
 - **Never push, publish, or open a PR without explicit human permission.** Local commits are fine.
-- **Verify before you claim.** Run `npx tsc --noEmit` and `npx vitest run` (and `forge test` if you
-  touched Solidity) before saying something works. Quote the counts you saw.
+- **Verify before you claim.** Run `npm run lint` and `npx vitest run` (and `forge test` if you
+  touched Solidity) before saying something works. Quote the counts you saw. `lint` runs both
+  `tsconfig.json` and `web/tsconfig.json`; a change under `web/src` needs `npm run typecheck:web`.
 - **A claim in a doc is a security artifact.** Five claims in this repo's docs once asserted
   invariants the code did not implement, and the audit is what happens when a claim outruns a test.
   If you add an invariant, add the test that fails when it breaks.
@@ -85,8 +86,8 @@ topology. Do not "fix" this table by deleting the caveat — fix the code.
 
 ```bash
 npm install
-npx tsc --noEmit        # must be clean
-npx vitest run          # 402 tests, 28 files (add --maxWorkers=1 on a small machine)
+npm run lint            # must be clean (root + web tsconfigs)
+npx vitest run          # 410 tests, 29 files (add --maxWorkers=1 on a small machine)
 forge test              # 20 tests across 3 suites
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts

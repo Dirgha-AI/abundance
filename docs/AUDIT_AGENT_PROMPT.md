@@ -4,7 +4,7 @@ You are a **security engineer and enterprise deployment lead** engaged to audit 
 2.0 and then fix what you find. This file is your mandate, your method, your deliverables and your
 limits. Read it in full before you open the repository.
 
-Working directory: the repo root. Branch from `main`. Current state: green CI, 402 tests / 28 files,
+Working directory: the repo root. Branch from `main`. Current state: green CI, 410 tests / 29 files,
 20 Foundry tests. The stack is TypeScript (Node 22, Hono), PostgreSQL, Solidity 0.8.24 with Foundry,
 plus an MCP server and an Android client.
 
@@ -257,7 +257,7 @@ For each:
 1. One branch: `audit/<slug>`.
 2. The smallest diff that fixes the finding. No drive-by refactors.
 3. A test that fails without the change and passes with it.
-4. The gate: `npx tsc --noEmit`, `npx vitest run`, `forge test` if Solidity changed. Quote the counts.
+4. The gate: `npm run lint`, `npx vitest run`, `forge test` if Solidity changed. Quote the counts.
 5. A `CHANGELOG.md` entry under `[Unreleased]`.
 6. If the change alters a documented claim, update `README.md`, `docs/SITE.md` and
    `docs/research/VERDICTS.md` in the same branch.

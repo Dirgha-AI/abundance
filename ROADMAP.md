@@ -5,7 +5,7 @@ card has the files to touch, the test that has to pass, and a paste-ready instru
 agent doing the work. Read [`docs/research/VERDICTS.md`](docs/research/VERDICTS.md) first for why the
 order is what it is.
 
-Current state: `main` green, 402 tests / 28 files, 20 Foundry tests, x402 V2 live, sanctions screening
+Current state: `main` green, 410 tests / 29 files, 20 Foundry tests, x402 V2 live, sanctions screening
 real and fail-closed, audit chain detects deletion. Not usable with real funds: the payment path has
 one signer, `paymentId` is process-local, and there is no client for the escrow.
 
@@ -18,7 +18,7 @@ one signer, `paymentId` is process-local, and there is no client for the escrow.
 - Work on a branch named `m<milestone>/<card-id>-<slug>` (e.g. `m1/A1-payment-id-durable`).
 - Do not commit to `main`. Do not push without permission. Leave the change on the branch with a
   report; the human merges.
-- **Definition of done for every card:** `npx tsc --noEmit` clean, `npx vitest run` green, `forge test`
+- **Definition of done for every card:** `npm run lint` clean, `npx vitest run` green, `forge test`
   green if Solidity changed, the card's acceptance test exists and would fail without the change, and
   `CHANGELOG.md` updated under `[Unreleased]`.
 - A card is **not done** because the tests pass. It is done when the acceptance behaviour can be
@@ -132,7 +132,7 @@ rejection (a real concurrency test against PostgreSQL); a restart does not re-op
 > one. Add `src/db/migrations/005_payment_idempotency.sql` with a primary-keyed `payment_id` table and
 > a runnable harness under `test/fixtures/`. Claim the id inside the same transaction that writes the
 > ledger entry. The acceptance test must launch two concurrent claims and prove exactly one succeeds,
-> and prove a daemon restart does not re-open a consumed id. Run `npx tsc --noEmit` and
+> and prove a daemon restart does not re-open a consumed id. Run `npm run lint` and
 > `npx vitest run`, and run the harness against a real PostgreSQL 16 container, quoting the output.
 
 ### A1.2 — Signature-verified payment approval
@@ -354,7 +354,7 @@ GOAL: <one sentence>
 FILES: <the files to touch; you may add tests and migrations>
 DO: <the numbered steps from the card>
 ACCEPTANCE: <the tests that must exist and fail without the change>
-GATE: npx tsc --noEmit && npx vitest run && forge test (if Solidity changed)
+GATE: npm run lint && npx vitest run && forge test (if Solidity changed)
 BRANCH: m<N>/<card-id>-<slug>
 REPORT: what changed, the gate output with counts, what you could not verify, and any licence you added
 ```

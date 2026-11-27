@@ -12,8 +12,8 @@ Windows box:
 
 | Check | Result |
 |---|---|
-| `npx tsc --noEmit` | clean |
-| `npx vitest run` | 402 tests, 28 files |
+| `npm run lint` | clean (root and `web/` tsconfigs) |
+| `npx vitest run` | 410 tests, 29 files |
 | `forge test` | 20 tests, 3 suites |
 | Deployed testnet | escrow `0xbE681B9d70bf6E1cD6623D869714A49845DA3fFa`, registry `0xa47f827E4177935C63213361fd91DF3f379a30AC` on QDay Aevum (44005) |
 
@@ -86,7 +86,7 @@ portal automation could not drive the create-key dialog reliably, so that step i
 ## How to verify any claim here
 
 ```bash
-npx tsc --noEmit && npx vitest run && forge test
+npm run lint && npx vitest run && forge test
 npm run ci                      # the local gate that also bootstraps forge-std
 ```
 

@@ -185,7 +185,7 @@ export const TreasuryView: React.FC<TreasuryViewProps> = ({
               {formatTusd8(entity.perTxLimitMicro)} <span className="text-xs font-normal text-[#59636E]">tUSD8</span>
             </p>
             <p className="mt-1 text-xs text-[#59636E]">
-              {entity.enforceAllowlist ? 'Allowlist strict mode' : 'Open ERC-8004 trust >= 80'}
+              {entity.enforceAllowlist ? 'Allowlist strict mode' : 'Open (allowlist or prior settlement)'}
             </p>
           </div>
 
@@ -246,7 +246,7 @@ export const TreasuryView: React.FC<TreasuryViewProps> = ({
                 <th className="px-5 py-3">Agent / Robot</th>
                 <th className="px-5 py-3">ERC-8004 Passport</th>
                 <th className="px-5 py-3">Wallet</th>
-                <th className="px-5 py-3 text-right">Trust</th>
+                <th className="px-5 py-3 text-right">Validation</th>
                 <th className="px-5 py-3 text-right">Spent Today</th>
                 <th className="px-5 py-3 text-right">Total Earned</th>
               </tr>

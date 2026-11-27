@@ -78,7 +78,7 @@ export const CharterView: React.FC<CharterViewProps> = ({
     try {
       await updateEntityPolicy(entity.id, { enforceAllowlist: next });
       toast.success(
-        next ? 'Strict payee allowlist enforced' : 'Allowlist relaxed (ERC-8004 trust >= 80)'
+        next ? 'Strict payee allowlist enforced' : 'Allowlist relaxed (allowlisted or previously settled payees)'
       );
       await onRefresh();
     } catch (err) {
