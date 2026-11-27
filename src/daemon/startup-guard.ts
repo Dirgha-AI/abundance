@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { info } from '../utils/logger.js';
+import { assertProductionChain } from '../config/chains.js';
 
 /**
  * Verify durable PostgreSQL storage at startup.
@@ -10,6 +11,15 @@ import { info } from '../utils/logger.js';
  * under NODE_ENV=production this refuses to return (and the daemon refuses to
  * boot) when there is no database or it cannot be reached.
  */
+/**
+ * Refuse a production boot that would settle on a testnet (A2.1), and say which
+ * chain the process will settle on either way.
+ */
+export function checkSettlementChain(): void {
+  const chain = assertProductionChain();
+  info('Settlement chain', { chain: chain.key, chainId: chain.chainId, testnet: chain.testnet });
+}
+
 export async function checkDatabase(): Promise<void> {
   const url = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
   const requireDurable = process.env.NODE_ENV === 'production';

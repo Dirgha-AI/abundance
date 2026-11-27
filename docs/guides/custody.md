@@ -87,9 +87,10 @@ await fetch('/api/bank/custody/sign', {
 ## Chain and escrow binding
 
 `propose` accepts optional `chainId`, `escrow` and `deadline` fields. Defaults come from the chain
-registry in `src/config/chains.ts` (`DEFAULT_CHAIN_KEY`, and the chain's deployed `escrow`). Proposing
-on a chain with no recorded escrow fails closed with a message naming the chain — custody operations
-cannot be created against a deployment that does not exist.
+registry in `src/config/chains.ts`: the settlement chain (`DEFAULT_CHAIN_KEY`, Base) when its escrow is
+deployed, otherwise the escrow-bearing chain (QDay Aevum). Proposing on a chain with no recorded escrow
+fails closed with a message naming the chain — custody operations cannot be created against a
+deployment that does not exist.
 
 ## Rules
 

@@ -18,7 +18,7 @@
 import { LitMPCClient, MPCOperationType } from '../mpc/lit-client.js';
 import { createHash } from 'crypto';
 import { isAddress, verifyTypedData, type Hex, type TypedData } from 'viem';
-import { CHAINS, DEFAULT_CHAIN_KEY } from '../config/chains.js';
+import { CHAINS, DEFAULT_CHAIN_KEY, type ChainConfig } from '../config/chains.js';
 
 export type MultisigSigner = {
   id: string;
@@ -92,6 +92,17 @@ export const CUSTODY_DOMAIN_NAME = 'Abundance 2-of-3 Custody';
 export const CUSTODY_DOMAIN_VERSION = '1';
 
 /**
+ * The chain a proposal binds to when the caller names none: the settlement
+ * chain if its escrow is deployed, otherwise the escrow-bearing chain. The
+ * guard in resolveCustodyTarget still refuses a chain without an escrow.
+ */
+function defaultCustodyChain(): ChainConfig | undefined {
+  const settlement = CHAINS[DEFAULT_CHAIN_KEY];
+  if (settlement?.escrow) return settlement;
+  return Object.values(CHAINS).find((c) => c.escrow && isAddress(c.escrow)) ?? settlement;
+}
+
+/**
  * Resolve the chain id and escrow contract a proposal's approvals bind to.
  * The chain registry is the only source of truth: a chain without a deployed
  * escrow cannot host custody operations, and the escrow address is the EIP-712
@@ -104,7 +115,7 @@ export function resolveCustodyTarget(input?: {
   const requestedChainId = input?.chainId;
   const chain =
     requestedChainId === undefined
-      ? CHAINS[DEFAULT_CHAIN_KEY]
+      ? defaultCustodyChain()
       : Object.values(CHAINS).find((c) => c.chainId === requestedChainId);
 
   if (!chain) {

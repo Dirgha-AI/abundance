@@ -210,8 +210,39 @@ export const CHAINS: Record<string, ChainConfig> = {
   },
 };
 
-/** The chain the treasury settles on unless an operator says otherwise. */
-export const DEFAULT_CHAIN_KEY = 'qday-aevum';
+/**
+ * The chain the treasury settles on unless an operator says otherwise.
+ *
+ * Base, not a testnet: a treasury that defaults to a test network is a demo,
+ * and shipping that default into production is how a demo becomes an incident.
+ * `DEFAULT_CHAIN_KEY` moves it; {@link assertProductionChain} refuses a testnet
+ * default when the process says it is production.
+ */
+export const DEFAULT_CHAIN_KEY = process.env.DEFAULT_CHAIN_KEY || 'base';
+
+if (!CHAINS[DEFAULT_CHAIN_KEY]) {
+  throw new Error(
+    `DEFAULT_CHAIN_KEY=${DEFAULT_CHAIN_KEY} is not a chain in the registry (${Object.keys(CHAINS).join(', ')})`
+  );
+}
+
+/**
+ * Refuse to start a production process on a testnet settlement chain.
+ *
+ * Called from the daemon at boot. Returns the resolved chain so a caller can log
+ * it; throws rather than warning, because a testnet default in production means
+ * payments that look settled and are worth nothing.
+ */
+export function assertProductionChain(env: NodeJS.ProcessEnv = process.env): ChainConfig {
+  const key = env.DEFAULT_CHAIN_KEY || DEFAULT_CHAIN_KEY;
+  const chain = getChain(key);
+  if (env.NODE_ENV === 'production' && chain.testnet) {
+    throw new Error(
+      `Refusing to boot: production settlement chain ${chain.key} is a testnet. Set DEFAULT_CHAIN_KEY to a mainnet chain.`
+    );
+  }
+  return chain;
+}
 
 export function listChains(): ChainConfig[] {
   return Object.values(CHAINS);

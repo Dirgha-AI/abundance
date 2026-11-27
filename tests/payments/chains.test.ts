@@ -11,6 +11,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   CHAINS,
   DEFAULT_CHAIN_KEY,
+  assertProductionChain,
   findChainByTokenAddress,
   getChain,
   getChainById,
@@ -89,8 +90,20 @@ describe('chain registry', () => {
     expect(resolveRpcUrl(CHAINS.base)).toBe('https://base.example.invalid');
   });
 
-  it('defaults settlement to the Aevum testnet', () => {
-    expect(DEFAULT_CHAIN_KEY).toBe('qday-aevum');
+  it('defaults settlement to Base mainnet, and lists Aevum as the alternate', () => {
+    expect(DEFAULT_CHAIN_KEY).toBe('base');
+    expect(getChain(DEFAULT_CHAIN_KEY).testnet).toBe(false);
+    expect(getChain('qday-aevum').testnet).toBe(true);
+  });
+
+  it('refuses to boot production on a testnet settlement chain', () => {
+    expect(() =>
+      assertProductionChain({ NODE_ENV: 'production', DEFAULT_CHAIN_KEY: 'qday-aevum' })
+    ).toThrow(/testnet/);
+    expect(assertProductionChain({ NODE_ENV: 'production' }).key).toBe('base');
+    // A testnet is fine outside production.
+    expect(assertProductionChain({ NODE_ENV: 'development', DEFAULT_CHAIN_KEY: 'qday-aevum' }).key)
+      .toBe('qday-aevum');
   });
 
   it('records the deployed escrow on the chain it was deployed to', () => {

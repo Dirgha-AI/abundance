@@ -67,8 +67,8 @@ export interface SettlementToken {
 export const SETTLEMENT_TOKENS: Record<string, SettlementToken> = {
   tUSD8: {
     symbol: 'tUSD8',
-    contract: CHAINS[DEFAULT_CHAIN_KEY].tokens.tUSD8.address,
-    decimals: CHAINS[DEFAULT_CHAIN_KEY].tokens.tUSD8.decimals,
+    contract: CHAINS['qday-aevum'].tokens.tUSD8.address,
+    decimals: CHAINS['qday-aevum'].tokens.tUSD8.decimals,
   },
   USDC: {
     symbol: 'USDC',

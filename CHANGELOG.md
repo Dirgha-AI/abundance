@@ -20,6 +20,14 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **Base is the default settlement chain, and production cannot settle on a testnet** (`src/config/chains.ts`,
+  `src/payments/x402-v2.ts`, `src/daemon/startup-guard.ts`, `.env.example`). `DEFAULT_CHAIN_KEY` is `base`
+  (override with the env var); `assertProductionChain` throws at boot when `NODE_ENV=production` and the
+  configured chain is a testnet. The x402 v2 challenge's `accepts` list carries Base USDC and QDay Aevum
+  tUSD8, with the adapter's own chain first; `X402_ACCEPT_CHAINS` reorders or narrows it and the interface
+  declares `symbol` so a client picks the right token per chain. Custody proposals with no chain named
+  bind to the settlement chain when its escrow is deployed, otherwise the escrow-bearing chain, and still
+  fail closed on a chain without an escrow. `vitest` 416 passed / 7 skipped; `npm run lint` clean.
 - [`ROADMAP.md`](./ROADMAP.md) — the executable development roadmap: seven milestones, twenty-five
   task cards, each with the files to touch, the acceptance test that must fail without the change, and
   a paste-ready instruction block for the agent doing the work. It also writes down the reference-only

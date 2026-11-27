@@ -922,7 +922,8 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         proposedBy: sponsorAccount.address,
       });
 
-      // Defaults come from the chain registry: Aevum testnet and its escrow.
+      // With no chain named, custody binds to the escrow-bearing chain (Aevum);
+      // the settlement default (Base) has no escrow deployed yet.
       expect(proposal.approvalDomain).toEqual({
         name: 'Abundance 2-of-3 Custody',
         version: '1',

@@ -10,7 +10,7 @@ import { setupEventHandlers } from './handlers.js';
 import { createDaemonApp } from './app.js';
 import { info, error, logError } from '../utils/logger.js';
 import { secretsVault } from '../security/secrets.js';
-import { checkDatabase } from './startup-guard.js';
+import { checkDatabase, checkSettlementChain } from './startup-guard.js';
 
 function log(msg: string, fields: Record<string, unknown> = {}): void {
   info(msg, fields);
@@ -55,6 +55,7 @@ async function main(): Promise<void> {
   const services = initializeCoreServices(config);
   setupEventHandlers(services);
 
+  checkSettlementChain();
   await checkDatabase();
 
   // Load secrets from environment variables into the vault

@@ -81,10 +81,10 @@ function stubSigner(): X402FacilitatorSigner {
 }
 
 /** Read client stub: token metadata, plus the EIP-3009 probe outcome we want. */
-function stubClient(capability: Eip3009Capability): PublicClient {
+function stubClient(capability: Eip3009Capability, symbol = 'tUSD8'): PublicClient {
   return {
     readContract: async (args: { functionName: string }) =>
-      args.functionName === 'name' ? 'tUSD8' : args.functionName === 'version' ? '2' : undefined,
+      args.functionName === 'name' ? symbol : args.functionName === 'version' ? '2' : undefined,
     request: async () => {
       if (capability.supported) {
         throw {
@@ -105,6 +105,8 @@ function makeAdapter(capability: Eip3009Capability = { supported: true, evidence
   return new X402V2Adapter({
     chain: 'qday-aevum',
     publicClient: stubClient(capability),
+    // Base is advertised but its token is read through this stub, not the network.
+    publicClients: { base: stubClient(capability, 'USDC') },
     signer: stubSigner(),
   });
 }
@@ -198,7 +200,13 @@ describe('x402 V2 cutover', () => {
 
     expect(paymentRequired.x402Version).toBe(2);
     expect(paymentRequired.resource.url).toContain(`/api/x402/resource/${RESOURCE_ID}`);
-    expect(paymentRequired.accepts).toHaveLength(1);
+    // Two ways to pay: Aevum tUSD8 (this treasury's chain) and Base USDC.
+    expect(paymentRequired.accepts).toHaveLength(2);
+    expect(paymentRequired.accepts[1].network).toBe('eip155:8453');
+    expect(paymentRequired.accepts[1].asset.toLowerCase()).toBe(
+      '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+    );
+    expect(paymentRequired.accepts[1].amount).toBe(paymentRequired.accepts[0].amount);
 
     const requirements = paymentRequired.accepts[0];
     expect(requirements.scheme).toBe('exact');

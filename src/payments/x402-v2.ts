@@ -42,7 +42,13 @@ import type {
   PaymentRequired,
   PaymentRequirements,
 } from '@x402/core/types';
-import { getChain, DEFAULT_CHAIN_KEY, resolveRpcUrl, type ChainConfig } from '../config/chains.js';
+import {
+  getChain,
+  getSettlementToken,
+  DEFAULT_CHAIN_KEY,
+  resolveRpcUrl,
+  type ChainConfig,
+} from '../config/chains.js';
 import type { X402Challenge } from '../bank/types.js';
 import { toViemChain } from './onchain-verifier.js';
 
@@ -155,6 +161,36 @@ export interface X402V2Settlement {
   reason?: string;
 }
 
+/** One way to pay: a chain and the settlement token on it. */
+export interface AcceptOption {
+  chain: string;
+  symbol: 'USDC' | 'tUSD8';
+}
+
+/**
+ * `base:USDC,qday-aevum:tUSD8` → options. A bare chain key means its USD
+ * stablecoin (USDC where configured, tUSD8 otherwise).
+ */
+export function parseAcceptChains(spec?: string): AcceptOption[] {
+  if (!spec?.trim()) {
+    return [
+      { chain: 'base', symbol: 'USDC' },
+      { chain: 'qday-aevum', symbol: 'tUSD8' },
+    ];
+  }
+  return spec
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [chain, symbol] = part.split(':').map((s) => s.trim());
+      const resolved = getChain(chain);
+      const chosen = (symbol?.toUpperCase() as 'USDC' | 'tUSD8' | undefined)
+        ?? (resolved.tokens.USDC ? 'USDC' : 'tUSD8');
+      return { chain: resolved.key, symbol: chosen };
+    });
+}
+
 export interface X402V2Options {
   /** Registry key or CAIP-2 id of the settlement chain. Defaults to the registry default. */
   chain?: string;
@@ -168,6 +204,13 @@ export interface X402V2Options {
   signer?: X402FacilitatorSigner;
   /** Challenge lifetime. Defaults to 300 seconds. */
   maxTimeoutSeconds?: number;
+  /**
+   * Chains to advertise in `accepts`, e.g. `['base', 'qday-aevum']`. Defaults to
+   * `X402_ACCEPT_CHAINS`, then to the adapter's own chain alone.
+   */
+  accepts?: AcceptOption[];
+  /** Read clients per chain key, so a test or an operator can pin them. */
+  publicClients?: Record<string, PublicClient>;
 }
 
 /** Raised when a chain's settlement token has no EIP-3009 support. */
@@ -272,6 +315,10 @@ export class X402V2Adapter {
   private readonly serverScheme = new ExactEvmServerScheme();
   private readonly facilitatorScheme: ExactEvmFacilitatorScheme;
   private readonly domainCache = new Map<string, { name: string; version: string }>();
+  private readonly acceptClients = new Map<string, PublicClient>();
+  private readonly injectedClients: Record<string, PublicClient>;
+  /** Payment options advertised in `accepts`, the adapter's own chain first. */
+  private readonly acceptedOptions: AcceptOption[];
   private capabilityCache?: Eip3009Capability;
 
   constructor(options: X402V2Options = {}) {
@@ -286,6 +333,16 @@ export class X402V2Adapter {
       });
     this.facilitatorSigner = options.signer ?? this.signerFromClients();
     this.facilitatorScheme = new ExactEvmFacilitatorScheme(this.facilitatorSigner as never);
+    this.injectedClients = options.publicClients ?? {};
+    const advertised = options.accepts ?? parseAcceptChains(process.env.X402_ACCEPT_CHAINS);
+    const own: AcceptOption = {
+      chain: this.chain.key,
+      symbol: this.chain.tokens.tUSD8 ? 'tUSD8' : 'USDC',
+    };
+    this.acceptedOptions = [
+      own,
+      ...advertised.filter((o) => !(o.chain === own.chain && o.symbol === own.symbol)),
+    ];
   }
 
   /** The settlement chain this adapter speaks for. */
@@ -346,9 +403,29 @@ export class X402V2Adapter {
     );
   }
 
+  /**
+   * Every way we accept payment, one `accepts` entry per advertised chain.
+   *
+   * A2.1: a treasury buyer settles in Base USDC or Aevum tUSD8, and the 402 says
+   * so. The adapter's own chain is always first, so the existing single-chain
+   * flow keeps its requirement at index 0.
+   */
+  async acceptsFor(challenge: X402Challenge): Promise<PaymentRequirements[]> {
+    const options: PaymentRequirements[] = [];
+    for (const option of this.acceptedOptions) {
+      try {
+        const chain = getChain(option.chain);
+        options.push(await this.requirementsOnChain(challenge, chain, option.symbol));
+      } catch {
+        // An unadvertised/misconfigured chain must not take the challenge down.
+      }
+    }
+    return options.length ? options : [await this.requirementsFor(challenge)];
+  }
+
   /** Build the 402 challenge: SDK `PaymentRequired` plus its base64 header. */
   async challengeFor(challenge: X402Challenge, resourceUrl: string): Promise<X402V2Challenge> {
-    const requirements = await this.requirementsFor(challenge);
+    const accepts = await this.acceptsFor(challenge);
     const paymentRequired: PaymentRequired = {
       x402Version: X402_V2_VERSION,
       error: 'Payment required',
@@ -357,7 +434,7 @@ export class X402V2Adapter {
         description: challenge.resourceTitle,
         mimeType: 'application/json',
       },
-      accepts: [requirements],
+      accepts,
     };
     return { paymentRequired, header: encodePaymentRequiredHeader(paymentRequired) };
   }
@@ -423,14 +500,18 @@ export class X402V2Adapter {
    * requirements, so these must be the token's real values: a mismatch makes
    * every honest signature fail recovery.
    */
-  private async eip712Domain(tokenAddress: Address): Promise<{ name: string; version: string }> {
-    const cacheKey = `${this.chain.chainId}:${tokenAddress.toLowerCase()}`;
+  private async eip712Domain(
+    tokenAddress: Address,
+    chain: ChainConfig = this.chain
+  ): Promise<{ name: string; version: string }> {
+    const cacheKey = `${chain.chainId}:${tokenAddress.toLowerCase()}`;
     const cached = this.domainCache.get(cacheKey);
     if (cached) return cached;
 
+    const client = this.readClientFor(chain);
     const read = async (functionName: 'name' | 'version') => {
       try {
-        return await this.readClient.readContract({
+        return await client.readContract({
           address: tokenAddress,
           abi: ERC20_EIP712_METADATA_ABI,
           functionName,
@@ -447,6 +528,53 @@ export class X402V2Adapter {
     };
     this.domainCache.set(cacheKey, domain);
     return domain;
+  }
+
+  /** A read client for a chain we advertise but do not necessarily settle on. */
+  private readClientFor(chain: ChainConfig): PublicClient {
+    if (chain.chainId === this.chain.chainId) return this.readClient;
+    const injected = this.injectedClients[chain.key];
+    if (injected) return injected;
+    let client = this.acceptClients.get(chain.key);
+    if (!client) {
+      client = createPublicClient({
+        chain: toViemChain(chain),
+        transport: http(resolveRpcUrl(chain)),
+      });
+      this.acceptClients.set(chain.key, client);
+    }
+    return client;
+  }
+
+  /**
+   * Requirements on one advertised chain. The challenge amount is in 6-decimal
+   * units on both settlement tokens, so it carries across unchanged.
+   */
+  private async requirementsOnChain(
+    challenge: X402Challenge,
+    chain: ChainConfig,
+    tokenSymbol: string
+  ): Promise<PaymentRequirements> {
+    const token = getSettlementToken(chain, tokenSymbol);
+    const domain = await this.eip712Domain(token.address, chain);
+    return this.serverScheme.enhancePaymentRequirements(
+      {
+        scheme: 'exact',
+        network: chain.caip2 as Network,
+        asset: token.address,
+        amount: String(challenge.amountMicro),
+        payTo: challenge.payeeAddress,
+        maxTimeoutSeconds: this.maxTimeoutSeconds,
+        extra: { name: domain.name, version: domain.version },
+      },
+      {
+        x402Version: X402_V2_VERSION,
+        scheme: 'exact',
+        network: chain.caip2 as Network,
+        extra: {},
+      },
+      []
+    );
   }
 
   /** Compose the SDK signer shape from viem clients. */

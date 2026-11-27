@@ -7,7 +7,7 @@ Repo files read for this audit:
 
 | File | What it actually does |
 |---|---|
-| `src/config/chains.ts` | 8-chain registry, `DEFAULT_CHAIN_KEY = 'qday-aevum'`, per-token decimals, per-chain `confirmations` |
+| `src/config/chains.ts` | 8-chain registry, `DEFAULT_CHAIN_KEY = 'base'` with a production testnet guard (A2.1), per-token decimals, per-chain `confirmations` |
 | `contracts/AbundanceTreasuryEscrow.sol` | 311-line immutable escrow: hardcoded 70/20/10, per-entity caps, dual-control kill switch, payee allowlist |
 | `script/Deploy.s.sol` | Deploys with `new` (CREATE). Refuses chains other than 44005/31337 unless `DEPLOY_ALLOW_ANY_CHAIN` |
 | `src/payments/onchain-verifier.ts` | Receipt + ERC-20 `Transfer` log matching, depth check, optional 2-RPC cross-check, in-memory `paymentId` set |
@@ -57,7 +57,7 @@ straight changes what "fix it" means.
 
 **Verdict: CHANGE.**
 
-What the code does today: `DEFAULT_CHAIN_KEY = 'qday-aevum'` (`chains.ts:214`) with `testnet: true`,
+What the code did when this was written (fixed in M2/A2.1): `DEFAULT_CHAIN_KEY = 'qday-aevum'` with `testnet: true`,
 `confirmations: 1`, and a single settlement token `tUSD8`. `onchain-verifier.ts` is instantiated with
 that default (`line 388`), and `SETTLEMENT_TOKENS.tUSD8` is the first entry. So every default-path
 verification and every default 402 challenge targets chain 44005.
