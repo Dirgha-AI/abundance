@@ -1,0 +1,10 @@
+{
+  // Runtime copy of tsconfig.json for `tsx` (used by `npm start`, `npm run dev`, `npm run mcp`).
+  // The parent maps the @x402 subpaths onto .d.ts files so the legacy "node" moduleResolution
+  // can type-check them; tsx would follow those mappings at runtime and fail to load a .d.ts.
+  // With no paths, tsx lets Node resolve the packages through their `exports` maps.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {}
+  }
+}

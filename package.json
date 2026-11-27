@@ -14,8 +14,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "vite build && tsc",
-    "dev": "vite build && tsx watch src/daemon/index.ts",
-    "start": "tsx src/daemon/index.ts",
+    "dev": "vite build && tsx watch --tsconfig tsconfig.runtime.json src/daemon/index.ts",
+    "start": "tsx --tsconfig tsconfig.runtime.json src/daemon/index.ts",
     "lint": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -23,7 +23,8 @@
     "ci": "node scripts/ci-local.mjs",
     "sbom": "npm sbom --sbom-format cyclonedx",
     "verify:signatures": "npm audit signatures",
-    "mcp": "tsx src/mcp/server.ts"
+    "mcp": "tsx --tsconfig tsconfig.runtime.json src/mcp/server.ts",
+    "x402:proof": "tsx --tsconfig tsconfig.runtime.json scripts/x402-base-sepolia-proof.ts"
   },
   "dependencies": {
     "@chainsafe/libp2p-gossipsub": "^14.1.2",

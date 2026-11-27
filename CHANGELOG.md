@@ -28,7 +28,25 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   block depth is sequencer trust, not finality. `tests/payments/finality.test.ts` stubs the RPC and
   covers below-head, at-head, above-head (even when buried), missing-method and numberless cases.
 
+### Fixed
+
+- **`npm start` could not boot.** `tsconfig.json` maps the `@x402/*` subpaths onto `.d.ts` files so
+  the legacy `node` moduleResolution can type-check them, and `tsx` followed those mappings at
+  runtime — `import { ExactEvmScheme } from '@x402/evm/exact/facilitator'` died with "does not
+  provide an export named". `tsconfig.runtime.json` drops the paths and `start`, `dev` and `mcp` use
+  it. Checked by booting the daemon: it reaches "Detecting hardware..." and serves.
+
 ### Added
+
+- **A Base Sepolia settlement harness** (`scripts/x402-base-sepolia-proof.ts`,
+  `tests/payments/base-facilitator.test.ts`, `docs/X402.md`). The harness runs the production
+  `X402V2Adapter` — `acceptsFor`, verify, settle — against chain 84532 and prints the preflight
+  (chain id, USDC bytecode, EIP-3009 probe, balances) before it spends anything. Without a funded
+  payer and facilitator it names each missing item and exits 2. No settlement is claimed: the payer
+  needs Base Sepolia USDC (faucet.circle.com) and the facilitator needs Base Sepolia ETH
+  (portal.cdp.coinbase.com); `sepolia.base.org` is also outside this workspace's egress allowlist.
+  The tests pin the advertised requirements instead: `eip155:84532` with Base Sepolia USDC, real
+  EIP-712 domain, and Base mainnet `eip155:8453` alongside it in one accepts list.
 
 - **Deterministic deployment through the canonical CREATE2 proxy**
   (`contracts/DeterministicDeployer.sol`, `script/Deploy.s.sol`,
