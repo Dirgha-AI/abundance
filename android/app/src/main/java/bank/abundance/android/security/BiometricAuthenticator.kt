@@ -1,17 +1,9 @@
 package bank.abundance.android.security
 
-import android.app.Activity
-import android.app.PendingIntent
-import android.content.Context
-import android.content.Intent
-import android.hardware.biometrics.BiometricPrompt
-import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
-import androidx.biometric.BiometricCallback
-import androidx.biometric.BiometricFragment
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.util.concurrent.Executor
 
@@ -21,6 +13,9 @@ import java.util.concurrent.Executor
  *   - Disarming the Emergency Kill Switch
  *   - Raising spend caps
  *   - Approving high-value escrow releases
+ *
+ * Only BIOMETRIC_STRONG authenticators are accepted; a device PIN or pattern is
+ * not sufficient to authorise a treasury operation.
  */
 class BiometricAuthenticator private constructor(private val activity: FragmentActivity) {
 
@@ -40,12 +35,14 @@ class BiometricAuthenticator private constructor(private val activity: FragmentA
         .setTitle("Abundance Bank")
         .setSubtitle("Confirm your identity to authorize this treasury operation")
         .setDescription("Biometric approval required for this high-value action.")
-        .setNegativeButton("Cancel", null)
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        .setNegativeButtonText("Cancel")
         .build()
 
     /**
-     * Authenticate the user via biometrics. Returns true on success, false on
-     * cancellation or failure. The callback is invoked on the main thread.
+     * Authenticate the user via biometrics. The callback is invoked on the main
+     * thread. A non-cryptographic prompt is used: it gates the app-level action,
+     * it does not release key material.
      */
     fun authenticate(
         onSuccess: () -> Unit,
@@ -71,32 +68,11 @@ class BiometricAuthenticator private constructor(private val activity: FragmentA
     }
 
     /**
-     * Check whether the device has biometric hardware enrolled.
+     * Check whether the device has a strong biometric enrolled.
      */
     fun isBiometricAvailable(): Boolean {
-        val manager = ContextCompat.getSystemService(activity, android.hardware.biometrics.BiometricManager::class.java)
-        return manager?.canAuthenticate(android.hardware.biometrics.BiometricManager.BIOMETRIC_STRONG or android.hardware.biometrics.BiometricManager.BIOMETRIC_WEAK) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
-    }
-}
-
-/**
- * Factory for creating a BiometricPrompt-enabled fragment when Activity is not
- * a FragmentActivity.
- */
-class BiometricFragmentHelper {
-    companion object {
-        fun showBiometricPrompt(
-            activity: Activity,
-            title: String,
-            subtitle: String,
-            onSuccess: () -> Unit,
-            onFailure: (String) -> Unit
-        ) {
-            if (activity !is FragmentActivity) {
-                onFailure("Biometric authentication requires FragmentActivity.")
-                return
-            }
-            BiometricAuthenticator.getInstance(activity).authenticate(onSuccess, onFailure)
-        }
+        return BiometricManager.from(activity)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
     }
 }

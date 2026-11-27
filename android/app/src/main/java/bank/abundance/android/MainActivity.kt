@@ -1,15 +1,26 @@
-package bank.abundance.android.ui
+package bank.abundance.android
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import bank.abundance.android.R
+import androidx.fragment.app.FragmentActivity
 import bank.abundance.android.security.BiometricAuthenticator
 import bank.abundance.android.security.PlayIntegrityChecker
 import bank.abundance.android.security.StrongBoxKeyStore
@@ -21,15 +32,23 @@ import bank.abundance.android.security.StrongBoxKeyStore
  *   - Play Integrity device attestation
  *   - Biometric approval for sensitive actions
  *   - FLAG_SECURE on sensitive screens
+ *
+ * It extends FragmentActivity because androidx.biometric hosts its prompt in a
+ * fragment; the launcher activity in AndroidManifest.xml must therefore resolve
+ * to bank.abundance.android.MainActivity.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
-    private val strongBox = StrongBoxKeyStore.getInstance(this)
-    private val integrityChecker = PlayIntegrityChecker(this)
-    private val biometric = BiometricAuthenticator.getInstance(this)
+    private lateinit var strongBox: StrongBoxKeyStore
+    private lateinit var integrityChecker: PlayIntegrityChecker
+    private lateinit var biometric: BiometricAuthenticator
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        strongBox = StrongBoxKeyStore.getInstance(this)
+        integrityChecker = PlayIntegrityChecker(this)
+        biometric = BiometricAuthenticator.getInstance(this)
+
         setContent {
             AbundanceBankApp(
                 onBiometricApprove = {
@@ -58,6 +77,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AbundanceBankApp(
     onBiometricApprove: () -> Unit,
@@ -67,15 +87,13 @@ fun AbundanceBankApp(
 ) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = androidx.compose.ui.graphics.Color(0xFF1F40FF),
-            surface = androidx.compose.ui.graphics.Color(0xFFFAFAFB)
+            primary = Color(0xFF1F40FF),
+            surface = Color(0xFFFAFAFB)
         )
     ) {
         Scaffold(
             topBar = {
-                TopAppBar {
-                    Text(text = "Abundance Bank")
-                }
+                TopAppBar(title = { Text(text = "Abundance Bank") })
             }
         ) { padding ->
             Column(

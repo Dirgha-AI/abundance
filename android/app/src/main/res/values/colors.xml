@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="abundance_blue">#1F40FF</color>
+    <color name="ic_launcher_background">#0B1020</color>
     <color name="abundance_bg">#FAFAFB</color>
     <color name="abundance_surface">#FFFFFF</color>
     <color name="abundance_on_surface">#0D1117</color>

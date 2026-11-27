@@ -18,7 +18,25 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Fixed — Android client compiles
+
+- `android/` now builds: `./gradlew assembleDebug` produces a 15 MB debug APK and
+  `./gradlew assembleRelease` passes R8 and lintVital. The five Gradle/manifest
+  configuration defects (project-level repositories under
+  `FAIL_ON_PROJECT_REPOS`, missing `gradle.properties`, a non-existent
+  `biometric-ktx` release, `@theme/` instead of `@style/`, missing launcher and
+  notification icons) and all 61 Kotlin compile errors are fixed against the real
+  library APIs.
+- `MainActivity` declared `package bank.abundance.android.ui` while the manifest
+  named `.MainActivity`; the launcher activity now resolves and is confirmed by
+  `aapt2 dump badging`.
+- The `google-services` plugin is skipped, with a build warning, while
+  `google-services.json` still holds `REPLACE_WITH_*` placeholders, instead of
+  producing an APK whose push channel is silently dead.
+- New [`docs/ANDROID_BUILD.md`](./docs/ANDROID_BUILD.md) records what builds and
+  what is still a stub (FCM, Play Integrity without a Cloud project, placeholder
+  TLS pins that fail closed).
+
 
 ---
 
