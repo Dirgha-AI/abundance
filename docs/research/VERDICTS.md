@@ -20,7 +20,9 @@ These are not gaps against a roadmap. They are places where the repository asser
 property that the code does not implement. Ordered by how badly they damage us in front of a
 reviewer.
 
-### 1.1 The 2-of-3 is not enforced on chain — `contracts/`
+### 1.1 The 2-of-3 is not enforced on chain — **closed for the payment and policy paths (A1.2, A1.3)**
+
+*Original finding, kept as written:*
 
 ```
 grep -rn "ecrecover\|ECDSA\|isValidSignature\|MessageHashUtils" contracts/   →  no matches
@@ -41,6 +43,17 @@ function settleX402Payment(bytes32 entityId, bytes32 paymentId, address payee, u
 
 `onlySponsorOrManager` is one EOA. So "2-of-3 custody" is true of the kill switch and false of
 payments — which is precisely the claim a treasury buyer checks first.
+
+**What closed it.** `settleX402PaymentWithApproval(...)` (A1.2) verifies an EIP-712
+`PaymentApproval` from the entity's sponsor *and* its manager, bound to chain, contract and a
+single-use nonce; `setPayeeAllowlist` and the new `setCaps` (A1.3) require the same pair, so the
+constrained party can no longer widen its own envelope. The single-signature path survives only up
+to `hotPathCap`, a ceiling both keys set with `setCaps`. Evidence: `grep -rn "ECDSA" contracts/`
+matches, and `test/EscrowApproval.t.sol` plus the A1.3 tests in
+`test/AbundanceTreasuryEscrow.t.sol` fail when a signer is duplicated, the deadline passes, a nonce
+replays, or a manager signs alone. Still open from this finding: the 2-of-3 *custody* approvals
+themselves remain a TypeScript construct (see 1.1b below), and the app's default path still calls
+the single-signer `settleX402Payment`.
 
 ### 1.2 `paymentId` non-reuse has no on-chain registry — invariant #7
 

@@ -112,7 +112,7 @@ contract DeployScriptTest is Test {
     }
 
     function _killSwitchActive(AbundanceTreasuryEscrow escrow) internal view returns (bool isActive) {
-        (address sponsor, address manager, , , , , , bool active, ) = escrow.entities(ENTITY);
+        (address sponsor, address manager, , , , , , , bool active, ) = escrow.entities(ENTITY);
         assertEq(sponsor, ANVIL_ADDR_0, "sponsor recorded wrong");
         assertEq(manager, MANAGER, "manager recorded wrong");
         isActive = active;

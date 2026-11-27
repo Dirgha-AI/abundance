@@ -57,10 +57,12 @@ contract EscrowApprovalTest is Test {
         token.mint(sponsor, 10_000 ether);
         vm.prank(sponsor);
         token.approve(address(escrow), type(uint256).max);
-        vm.prank(sponsor);
-        escrow.setPayeeAllowlist(ENTITY, worker, true);
-        vm.prank(manager);
-        escrow.setPayeeAllowlist(ENTITY, worker, true);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 allowlistDigest = escrow.allowlistChangeDigest(ENTITY, worker, true, 1, deadline);
+        escrow.setPayeeAllowlist(
+            ENTITY, worker, true, 1, deadline,
+            _sig(SPONSOR_PK, allowlistDigest), _sig(MANAGER_PK, allowlistDigest)
+        );
     }
 
     function _digest(uint256 deadline) internal view returns (bytes32) {

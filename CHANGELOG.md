@@ -36,6 +36,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 - **Payment non-reuse ahead of the debit** (`src/payments/x402-replay.ts`), keyed on the EIP-3009
   nonce for V2 and the treasury paymentId for V1. This also closes a live gap: V1 replays settled
   twice whenever the on-chain verifier had not consumed the id (sandbox and unverified paths).
+- **Neither key can widen its own envelope** (`contracts/AbundanceTreasuryEscrow.sol`,
+  `test/AbundanceTreasuryEscrow.t.sol`). `setPayeeAllowlist` now takes an EIP-712
+  `PayeeAllowlistChange` signed by the sponsor and the manager, and the new `setCaps(entityId,
+  perTxCap, utcDayCap, hotPathCap, nonce, deadline, sponsorSig, managerSig)` replaces both caps the
+  same way, so a manager acting alone can neither add a payee nor raise a limit. `EntityPolicy` gains
+  `hotPathCap`: a payment authorised by one key must stay at or under it, set at incorporation to
+  the per-transaction cap and lowered only by `setCaps`. The check runs after the hard caps, so an
+  over-cap payment still reports `EXCEEDS_PER_TX_CAP`, and a payment over the hot-path ceiling within
+  the cap reverts `EXCEEDS_HOT_PATH_CAP` and rolls back the recorded spend. `docs/research/VERDICTS.md`
+  §1.1 is marked closed for the payment and policy paths. `forge test` 33/33 (4 new).
 - **Escrow payments can require two signatures** (`contracts/AbundanceTreasuryEscrow.sol`,
   `test/EscrowApproval.t.sol`). `settleX402PaymentWithApproval(...)` takes an EIP-712
   `PaymentApproval(bytes32 entityId, bytes32 paymentId, address payee, uint256 amount, uint256 nonce,

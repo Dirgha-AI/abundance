@@ -104,7 +104,7 @@ Run on `main` on 2026-11-27, on both Windows and the Linux CI runner.
 |-------|--------|
 | `npm run lint` | clean (root and `web/` tsconfigs) |
 | `vitest run` | **415 tests across 30 files** (7 Postgres tests skip without `TEST_DATABASE_URL`) |
-| `forge test` | **30 tests across 4 suites** (caps, dual-control kill switch, split conservation under fuzz, dispute/refund, allowlist, deploy script, reputation write authorization) |
+| `forge test` | **33 tests across 4 suites** (caps, dual-control kill switch, split conservation under fuzz, dispute/refund, allowlist, deploy script, reputation write authorization) |
 | GitHub Actions | green on `1e15a70` (self-hosted Linux runner) |
 
 ```bash

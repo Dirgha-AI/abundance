@@ -32,8 +32,10 @@ contract MockTusd8 is IERC20 {
 contract AbundanceTreasuryEscrowTest is Test {
     MockTusd8 internal token;
     AbundanceTreasuryEscrow internal escrow;
-    address internal sponsor = address(0xA11CE);
-    address internal manager = address(0xB0B);
+    uint256 internal constant SPONSOR_PK = 0xA11CE;
+    uint256 internal constant MANAGER_PK = 0xB0B;
+    address internal sponsor = vm.addr(SPONSOR_PK);
+    address internal manager = vm.addr(MANAGER_PK);
     address internal worker = address(0xCAFE);
     address internal protocolFee = address(0xFEE1);
     address internal treasuryFee = address(0xFEE2);
@@ -49,16 +51,26 @@ contract AbundanceTreasuryEscrowTest is Test {
         token.approve(address(escrow), type(uint256).max);
         vm.prank(manager);
         token.approve(address(escrow), type(uint256).max);
-        vm.prank(sponsor);
-        escrow.setPayeeAllowlist(ENTITY, worker, true);
-        vm.prank(manager);
-        escrow.setPayeeAllowlist(ENTITY, worker, true);
+        _allowlist(worker, true, 1);
+    }
+
+    function _sig(uint256 pk, bytes32 digest) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _allowlist(address payee, bool allowed, uint256 nonce) internal {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.allowlistChangeDigest(ENTITY, payee, allowed, nonce, deadline);
+        escrow.setPayeeAllowlist(
+            ENTITY, payee, allowed, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
     }
 
     function testEntityIdsCannotBeClaimedTwice() public {
         vm.prank(address(0xBAD));
         escrow.incorporateEntity(bytes32(uint256(2)), manager, address(0xD00D), 1 ether, 2 ether);
-        (address entitySponsor,,,,,,,,) = escrow.entities(bytes32(uint256(2)));
+        (address entitySponsor,,,,,,,,,) = escrow.entities(bytes32(uint256(2)));
         assertEq(entitySponsor, address(0xBAD));
         vm.expectRevert("ENTITY_EXISTS");
         vm.prank(address(0xBAD2));
@@ -173,10 +185,51 @@ contract AbundanceTreasuryEscrowTest is Test {
         escrow.refundEscrow(job);
     }
 
-    function testNonSponsorCannotSetAllowlist() public {
-        vm.prank(address(0xBAD));
+    function testManagerAloneCannotAddPayee() public {
+        address newPayee = address(0xDEAD);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.allowlistChangeDigest(ENTITY, newPayee, true, 42, deadline);
+        // The manager signs, the second signature is a stranger's.
         vm.expectRevert("UNAUTHORIZED");
-        escrow.setPayeeAllowlist(ENTITY, worker, false);
+        escrow.setPayeeAllowlist(
+            ENTITY, newPayee, true, 42, deadline, _sig(MANAGER_PK, digest), _sig(0xBAD, digest)
+        );
+        assertFalse(escrow.allowlistedPayees(ENTITY, newPayee));
+    }
+
+    function testSponsorAndManagerCanAddPayee() public {
+        address newPayee = address(0xDEAD);
+        _allowlist(newPayee, true, 43);
+        assertTrue(escrow.allowlistedPayees(ENTITY, newPayee));
+    }
+
+    function testManagerAloneCannotRaiseCaps() public {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.capChangeDigest(ENTITY, 10_000 ether, 10_000 ether, 10_000 ether, 44, deadline);
+        vm.expectRevert("UNAUTHORIZED");
+        escrow.setCaps(
+            ENTITY, 10_000 ether, 10_000 ether, 10_000 ether, 44, deadline,
+            _sig(MANAGER_PK, digest), _sig(0xBAD, digest)
+        );
+    }
+
+    function testDualSignedCapsBoundSingleSignerPayments() public {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.capChangeDigest(ENTITY, 1_000 ether, 3_000 ether, 50 ether, 45, deadline);
+        escrow.setCaps(
+            ENTITY, 1_000 ether, 3_000 ether, 50 ether, 45, deadline,
+            _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+
+        // Over the hot-path ceiling with one key: refused.
+        vm.prank(sponsor);
+        vm.expectRevert("EXCEEDS_HOT_PATH_CAP");
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(0x402)), worker, 100 ether);
+
+        // At the ceiling: settled.
+        vm.prank(sponsor);
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(0x403)), worker, 50 ether);
+        assertEq(token.balanceOf(worker), 50 ether);
     }
 
     function testFuzzSplitConservation(uint128 rawAmount) public {
@@ -188,10 +241,10 @@ contract AbundanceTreasuryEscrowTest is Test {
     }
 
     function _killSwitchActive() internal view returns (bool active) {
-        (,,,,,,, active,) = escrow.entities(ENTITY);
+        (,,,,,,,, active,) = escrow.entities(ENTITY);
     }
 
     function _utcDaySpent() internal view returns (uint256 spent) {
-        (,,,,, spent,,,) = escrow.entities(ENTITY);
+        (,,,,,, spent,,,) = escrow.entities(ENTITY);
     }
 }

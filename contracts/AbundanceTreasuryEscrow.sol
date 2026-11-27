@@ -34,6 +34,8 @@ contract AbundanceTreasuryEscrow is EIP712 {
         address windDownBeneficiary;
         uint256 perTxCap;
         uint256 utcDayCap;
+        /// Ceiling for a payment only one control key authorised (A1.3).
+        uint256 hotPathCap;
         uint256 utcDaySpent;
         uint256 lastResetDay;
         bool killSwitchActive;
@@ -106,6 +108,16 @@ contract AbundanceTreasuryEscrow is EIP712 {
         address indexed payee,
         uint256 amount
     );
+    event PayeeAllowlistChanged(
+        bytes32 indexed entityId, address indexed payee, bool allowed, uint256 nonce
+    );
+    event CapsChanged(
+        bytes32 indexed entityId,
+        uint256 perTxCap,
+        uint256 utcDayCap,
+        uint256 hotPathCap,
+        uint256 nonce
+    );
     event DirectX402SettledWithApproval(
         bytes32 indexed entityId,
         bytes32 indexed paymentId,
@@ -120,6 +132,15 @@ contract AbundanceTreasuryEscrow is EIP712 {
     );
     /// entityId => nonce => used. A nonce is single-use per entity, whoever relays it.
     mapping(bytes32 => mapping(uint256 => bool)) public approvalNonceUsed;
+
+    /// EIP-712 type for a dual-signed allowlist change (A1.3).
+    bytes32 public constant ALLOWLIST_CHANGE_TYPEHASH = keccak256(
+        "PayeeAllowlistChange(bytes32 entityId,address payee,bool allowed,uint256 nonce,uint256 deadline)"
+    );
+    /// EIP-712 type for a dual-signed cap change (A1.3).
+    bytes32 public constant CAP_CHANGE_TYPEHASH = keccak256(
+        "CapChange(bytes32 entityId,uint256 perTxCap,uint256 utcDayCap,uint256 hotPathCap,uint256 nonce,uint256 deadline)"
+    );
 
     modifier nonReentrant() {
         require(_locked == 1, "REENTRANCY");
@@ -168,6 +189,9 @@ contract AbundanceTreasuryEscrow is EIP712 {
             windDownBeneficiary: windDownBeneficiary,
             perTxCap: perTxCap,
             utcDayCap: utcDayCap,
+            // A single key may move at most the per-transaction cap until both
+            // keys set an explicit hot-path ceiling with `setCaps`.
+            hotPathCap: perTxCap,
             utcDaySpent: 0,
             lastResetDay: block.timestamp / 1 days,
             killSwitchActive: false,
@@ -207,13 +231,71 @@ contract AbundanceTreasuryEscrow is EIP712 {
         }
     }
 
-    function setPayeeAllowlist(bytes32 entityId, address payee, bool allowed)
-        external
-        nonReentrant
-        onlySponsorOrManager(entityId)
-    {
+    /**
+     * @notice Change the payee allowlist, signed by the sponsor and the manager.
+     * @dev A.13: the constrained party must not be able to widen its own
+     *      envelope. One key alone can no longer add a payee.
+     */
+    function setPayeeAllowlist(
+        bytes32 entityId,
+        address payee,
+        bool allowed,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) external nonReentrant {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
         require(payee != address(0), "ZERO_PAYEE");
+        require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
+        require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+
+        _verifyApprovalSigners(
+            policy,
+            allowlistChangeDigest(entityId, payee, allowed, nonce, deadline),
+            sponsorSignature,
+            managerSignature
+        );
+
+        approvalNonceUsed[entityId][nonce] = true;
         allowlistedPayees[entityId][payee] = allowed;
+        emit PayeeAllowlistChanged(entityId, payee, allowed, nonce);
+    }
+
+    /**
+     * @notice Set the per-transaction, UTC-day and hot-path caps, dual-signed.
+     * @dev A cap can only be raised by both keys, so the manager cannot widen
+     *      its own limit. `hotPathCap` bounds a payment authorised by one key.
+     */
+    function setCaps(
+        bytes32 entityId,
+        uint256 perTxCap,
+        uint256 utcDayCap,
+        uint256 hotPathCap,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) external nonReentrant {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
+        require(hotPathCap <= perTxCap, "HOT_PATH_ABOVE_PER_TX");
+        require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
+        require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+
+        _verifyApprovalSigners(
+            policy,
+            capChangeDigest(entityId, perTxCap, utcDayCap, hotPathCap, nonce, deadline),
+            sponsorSignature,
+            managerSignature
+        );
+
+        approvalNonceUsed[entityId][nonce] = true;
+        policy.perTxCap = perTxCap;
+        policy.utcDayCap = utcDayCap;
+        policy.hotPathCap = hotPathCap;
+        emit CapsChanged(entityId, perTxCap, utcDayCap, hotPathCap, nonce);
     }
 
     function _enforcePolicyAndTrackSpend(bytes32 entityId, uint256 amount) internal {
@@ -237,9 +319,14 @@ contract AbundanceTreasuryEscrow is EIP712 {
         address payee,
         uint256 amount
     ) external nonReentrant onlySponsorOrManager(entityId) {
+        EntityPolicy storage policy = entities[entityId];
         require(payee != address(0), "ZERO_PAYEE");
         require(allowlistedPayees[entityId][payee], "PAYEE_NOT_ALLOWLISTED");
         _enforcePolicyAndTrackSpend(entityId, amount);
+        // One key alone is limited to the hot-path ceiling (A1.3). Checked
+        // after the hard caps so an over-cap payment reports the real cap, and
+        // a revert here rolls back the spend recorded just above.
+        require(amount <= policy.hotPathCap, "EXCEEDS_HOT_PATH_CAP");
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402Settled(entityId, paymentId, payee, amount);
     }
@@ -308,6 +395,45 @@ contract AbundanceTreasuryEscrow is EIP712 {
         _enforcePolicyAndTrackSpend(entityId, amount);
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402SettledWithApproval(entityId, paymentId, payee, amount, nonce);
+    }
+
+    /// Digest the sponsor and manager sign to change the payee allowlist.
+    function allowlistChangeDigest(
+        bytes32 entityId,
+        address payee,
+        bool allowed,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(ALLOWLIST_CHANGE_TYPEHASH, entityId, payee, allowed, nonce, deadline)
+            )
+        );
+    }
+
+    /// Digest the sponsor and manager sign to change the caps.
+    function capChangeDigest(
+        bytes32 entityId,
+        uint256 perTxCap,
+        uint256 utcDayCap,
+        uint256 hotPathCap,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    CAP_CHANGE_TYPEHASH,
+                    entityId,
+                    perTxCap,
+                    utcDayCap,
+                    hotPathCap,
+                    nonce,
+                    deadline
+                )
+            )
+        );
     }
 
     /**
