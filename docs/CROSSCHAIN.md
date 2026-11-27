@@ -102,10 +102,23 @@ the same salt and the canonical CREATE2 deployer
 everywhere:
 
 ```bash
-forge script script/Deploy.s.sol \
-  --rpc-url "$BASE_RPC_URL" --broadcast \
-  --salt 0x0000000000000000000000000000000000000000000000000000000000000abc
+forge script script/Deploy.s.sol --sig "runDeterministic()" \
+  --rpc-url "$BASE_RPC_URL" --broadcast
 ```
+
+The salt is `keccak256("<ContractName>@0.1.0")` (`DeterministicDeployer.salt`),
+so it is not something the operator passes on the command line and cannot drift
+between runs. `planDeterministic(config)` prints the address before any
+transaction is sent; the script refuses with `ProxyMissing` on a chain without
+the proxy, and leaves existing code at the predicted address alone.
+
+`ERC8004ReputationRegistry` takes no constructor arguments, so its address is
+identical on every chain: `0xb74Ff1f89D9161f4A69fe0D327dF79677B28c049`. The
+escrow's init code includes the settlement token and fee recipients, so it is one
+address per *configuration*: `0x63C5398aCE33BCd0441AC77D29D9B417566c55Ab` for the
+Aevum testnet tUSD8, and a different one when a chain settles in Base USDC. Same
+address across chains therefore means the same token address and recipients —
+address equality cannot paper over a different settlement asset.
 
 Record the result in `CHAINS[<chain>].escrow` so the engine can address the same
 treasury on any chain. Until a chain has an entry, the engine has no escrow

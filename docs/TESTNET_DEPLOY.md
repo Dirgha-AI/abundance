@@ -41,6 +41,55 @@ forge script script/Deploy.s.sol --help         # compiles
 
 Put secrets in `.env.local` (gitignored through the `.env.*` rule) or your shell. Never commit a key.
 
+## Deterministic deployment (same address on every chain)
+
+`run()` uses `CREATE` from the deployer's nonce, so its address depends on the
+deployer's transaction count and on nothing else. `runDeterministic()` uses the
+canonical Arachnid proxy (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) instead:
+the address is fixed by the salt, the proxy and the init code, and is printed
+before any transaction is sent.
+
+```bash
+forge script script/Deploy.s.sol --sig "runDeterministic()" \
+  --rpc-url "$QDAY_AEVUM_RPC_URL" --broadcast
+```
+
+Salt: `keccak256("<ContractName>@0.1.0")` — name and `DeterministicDeployer.CONTRACT_VERSION`,
+not an operator-supplied value, so two runs cannot disagree about the address.
+The predicted addresses on this branch (computed by `planDeterministic`, not
+observed on a live chain):
+
+| Contract | Constructor arguments | Predicted address |
+|---|---|---|
+| `ERC8004ReputationRegistry` | none | `0xb74Ff1f89D9161f4A69fe0D327dF79677B28c049` |
+| `AbundanceTreasuryEscrow` | tUSD8 `0x4565…3483`, fee recipients `0xf39F…2266` (the Aevum testnet config) | `0x63C5398aCE33BCd0441AC77D29D9B417566c55Ab` |
+| `AbundanceTreasuryEscrow` | Base USDC `0x8335…2913`, same recipients | `0x0F9Dd1Fb61C34a81ca409D34620Bf119D0D59c09` |
+
+The registry's address is the same on every chain because it has no constructor
+arguments. The escrow's is not: the token and recipients are part of the init
+code, so a chain that settles in a different asset gets a different address. One
+address across chains requires the same token address on both.
+
+Behaviour that matters on a real chain:
+
+- **No proxy, no deploy.** The script checks `PROXY.code.length` before broadcast
+  and reverts with `ProxyMissing(0x4e59…956C)`. The proxy is not confirmed on QDay
+  Aevum (chain id 44005); deploy it there first, or use `run()` — do not assume.
+- **Re-running is a no-op.** Code already at the predicted address is left alone
+  and printed; the script does not try to overwrite it.
+- **It is still verified.** The same `_verify` read-back runs afterwards: token
+  and recipients match the configuration, the registry's `nextTokenId` reads.
+- **The existing Aevum escrow is not at the predicted address.**
+  `0xbE681B9d70bf6E1cD6623D869714A49845DA3fFa` came from `CREATE` in an earlier
+  dry run. A deterministic deploy would land at `0x63C5…55Ab` alongside it, so
+  pick one path per chain and record it in `CHAINS[<chain>].escrow`; do not point
+  the engine at both.
+
+The tests (`test/DeterministicDeploy.t.sol`) run against the proxy Forge puts in
+its default test state: the prediction is compared with a real `CREATE2` result,
+and the same config is planned under chain id 8453 and 44005 to prove the address
+does not depend on the chain.
+
 ## The local dry run (actual output)
 
 This is a real run performed on this branch, on 2026-11-26, against a fresh anvil with chain id 31337. It is the proof that the script deploys and that the deployed instance behaves.

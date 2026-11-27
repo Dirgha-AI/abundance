@@ -30,6 +30,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **Deterministic deployment through the canonical CREATE2 proxy**
+  (`contracts/DeterministicDeployer.sol`, `script/Deploy.s.sol`,
+  `test/DeterministicDeploy.t.sol`). `runDeterministic()` computes the address from
+  `keccak256("<ContractName>@0.1.0")` and the init code before broadcasting, deploys via
+  `0x4e59b44847b379578588920cA78FbF26c0B4956C`, and fails with `ProxyMissing` instead of sending a
+  call that would revert on a chain without the proxy. A second run leaves the existing code alone;
+  `_verify` still reads the token and recipients back. The registry (no constructor arguments) is
+  `0xb74Ff1f89D9161f4A69fe0D327dF79677B28c049` on every chain; the escrow is one address per
+  configuration because the token is part of its init code.
+
 - **Base is the default settlement chain, and production cannot settle on a testnet** (`src/config/chains.ts`,
   `src/payments/x402-v2.ts`, `src/daemon/startup-guard.ts`, `.env.example`). `DEFAULT_CHAIN_KEY` is `base`
   (override with the env var); `assertProductionChain` throws at boot when `NODE_ENV=production` and the
