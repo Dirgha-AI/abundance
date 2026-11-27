@@ -10,7 +10,7 @@ vi.mock('ln-service', () => ({
   createInvoice: vi.fn(),
   payViaPaymentRequest: vi.fn(),
   getWalletInfo: vi.fn(),
-  settleInvoice: vi.fn(),
+  settleHodlInvoice: vi.fn(),
   cancelHodlInvoice: vi.fn(),
   subscribeToInvoice: vi.fn(),
 }));
@@ -109,7 +109,7 @@ describe('LightningService', () => {
       expect(invoice).not.toBeNull();
 
       // Settle it
-      vi.mocked((lnService as any).settleInvoice).mockResolvedValue(undefined);
+      vi.mocked((lnService as any).settleHodlInvoice).mockResolvedValue(undefined);
       const settled = await service.settleHodlInvoice('preimage-abc');
       expect(settled).toBe(true);
 
@@ -170,7 +170,7 @@ describe('HodlService', () => {
       expect(routed?.preimage).toBe('secret-123');
 
       // Step 3: Settle
-      vi.mocked((lnService as any).settleInvoice).mockResolvedValue(undefined);
+      vi.mocked((lnService as any).settleHodlInvoice).mockResolvedValue(undefined);
       const settled = await hodlService.settleHodlInvoice(created!.paymentHash);
       expect(settled).toBe(true);
 

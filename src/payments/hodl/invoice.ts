@@ -25,7 +25,7 @@ export async function createHodlInvoice(
       lnd,
       tokens: sats,
       description: `HODL for job ${jobId}`,
-      id: paymentHash,
+      secret: preimage,
     });
 
     hodlStore.set(paymentHash, {
