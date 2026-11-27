@@ -32,6 +32,11 @@ contract ERC8004ReputationRegistry is IERC8004Reputation {
 
     uint256 public nextTokenId;
 
+    /// @notice Registry administrator, set at deployment.
+    address public admin;
+    /// @notice Address allowed to change an agent's reputation (the sponsoring member or its appointed manager).
+    mapping(bytes32 => address) public agentAuthority;
+
     event ReputationUpdated(
         bytes32 indexed agentId,
         uint256 indexed tokenId,
@@ -42,12 +47,30 @@ contract ERC8004ReputationRegistry is IERC8004Reputation {
     event AgentRegistered(bytes32 indexed agentId, uint256 indexed tokenId, uint256 initialScore);
 
     modifier onlySponsorOrManager(bytes32 agentId) {
-        // In production, this checks the entity's sponsoring member / manager agent
+        require(
+            msg.sender == admin || msg.sender == agentAuthority[agentId],
+            "NOT_SPONSOR_OR_MANAGER"
+        );
         _;
     }
 
     constructor() {
+        admin = msg.sender;
         nextTokenId = 1;
+    }
+
+    /**
+     * @notice Appoint the address allowed to update an agent's reputation.
+     * @dev Callable by the registry admin or by the agent's current authority.
+     */
+    function setAgentAuthority(bytes32 agentId, address newAuthority) external {
+        require(agentTokenId[agentId] != 0, "AGENT_NOT_REGISTERED");
+        require(newAuthority != address(0), "ZERO_AUTHORITY");
+        require(
+            msg.sender == admin || msg.sender == agentAuthority[agentId],
+            "NOT_SPONSOR_OR_MANAGER"
+        );
+        agentAuthority[agentId] = newAuthority;
     }
 
     /**
@@ -60,14 +83,20 @@ contract ERC8004ReputationRegistry is IERC8004Reputation {
         require(initialScore <= MAX_REPUTATION, "SCORE_EXCEEDS_MAX");
         require(initialScore >= MIN_REPUTATION, "SCORE_BELOW_MIN");
 
+        // Registration is permissionless, but a self-registered agent cannot mint
+        // trust for itself: only the admin may seed a score above zero. The
+        // registrant becomes the agent's authority and can appoint a manager.
+        uint256 seededScore = msg.sender == admin ? initialScore : 0;
+
         uint256 tokenId = nextTokenId++;
         agentTokenId[agentId] = tokenId;
         tokenIdAgent[tokenId] = agentId;
-        reputationScore[agentId] = initialScore;
+        reputationScore[agentId] = seededScore;
         reputationUpdatedAt[agentId] = block.timestamp;
         tokenIdExists[tokenId] = true;
+        agentAuthority[agentId] = msg.sender;
 
-        emit AgentRegistered(agentId, tokenId, initialScore);
+        emit AgentRegistered(agentId, tokenId, seededScore);
     }
 
     /**

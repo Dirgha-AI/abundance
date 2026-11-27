@@ -7,8 +7,8 @@
 **Programmable, zero-human treasury for autonomous AI companies and robotics fleets. Spend caps, 2-of-3 custody, and on-chain settlement — enforced by code, not by trusting an operator.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
-[![Tests: 268 passing](https://img.shields.io/badge/tests-268%20passing-brightgreen?style=flat-square)](#proof)
-[![Contracts: 9 Foundry tests](https://img.shields.io/badge/contracts-9%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
+[![Tests: 271 passing](https://img.shields.io/badge/tests-271%20passing-brightgreen?style=flat-square)](#proof)
+[![Contracts: 20 Foundry tests](https://img.shields.io/badge/contracts-20%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
 [![Type Check: clean](https://img.shields.io/badge/tsc--noEmit-clean-brightgreen?style=flat-square)](#proof)
 
 </div>
@@ -66,8 +66,8 @@ The checks below were run on `main` at release 0.2.0. Passing tests here means t
 | Check | Result |
 |-------|--------|
 | `tsc --noEmit` | ✅ Clean — 0 errors |
-| `vitest run` | ✅ **268 tests passing** across 19 files |
-| `forge test` (Solidity) | ✅ **9 tests passing** (caps, kill-switch dual-control, split conservation at 1000 fuzz runs, dispute/refund, allowlist) |
+| `vitest run` | ✅ **271 tests passing** across 20 files |
+| `forge test` (Solidity) | ✅ **20 tests passing** across 3 suites (caps, kill-switch dual-control, split conservation at 1000 fuzz runs, dispute/refund, allowlist, deploy script, reputation write authorization) |
 | Security suite | ✅ 82 tests: auth, lockout, MFA/TOTP, custody signatures, rate limiting |
 | Route integration | ✅ 12 tests: middleware → engine → contract, entity scoping, RBAC |
 | MCP server | ✅ Compiles and exposes 6 tools (not exercised end-to-end over stdio) |
@@ -78,8 +78,8 @@ Run them yourself:
 ```bash
 npm install
 npx tsc --noEmit                                        # 0 errors
-npx vitest run --maxWorkers=1 --minWorkers=1            # 268 passing (lower the workers on a small machine)
-forge test                                              # 9 passing (Foundry lives at D:\programs\foundry on the maintainer's Windows box)
+npx vitest run --maxWorkers=1 --minWorkers=1            # 271 passing (lower the workers on a small machine)
+forge test                                              # 20 passing across 3 suites (Foundry lives at D:\programs\foundry on the maintainer's Windows box)
 npm run build                                           # vite build && tsc
 ```
 
@@ -200,7 +200,7 @@ cd abundance-2.0
 npm install
 
 npm run typecheck    # 0 errors
-npm test             # vitest (268 tests, 19 files)
+npm test             # vitest (271 tests, 20 files)
 npm run dev          # vite build, then tsx watch src/daemon/index.ts
 npm run build        # vite build && tsc
 ```

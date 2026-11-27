@@ -26,21 +26,27 @@ _No unreleased changes yet._
 
 ### Security
 - **Arniko pre-spend gate is now fail-closed** (`src/bridge/arniko-bridge.ts`) — an unreachable scanner, a request timeout (`ARNIKO_TIMEOUT_MS`, default 5000 ms), a non-2xx response, or a body that is not JSON now refuses the spend instead of authorizing it. Previously a scan that could not complete returned `passed: true`. `ARNIKO_FAIL_OPEN=true` restores the old behaviour for local development only and is ignored under `NODE_ENV=production`. Pinned by `tests/security/arniko-gate.test.ts` (6 tests).
-- **Production requires a reachable PostgreSQL** (`src/daemon/index.ts`) — startup exits non-zero when `NODE_ENV=production` and `DATABASE_URL`/`NEON_DATABASE_URL` is unset or unreachable, instead of falling back to a non-durable in-memory ledger.
+- **Production requires a reachable PostgreSQL** (`src/daemon/startup-guard.ts`) — startup exits non-zero when `NODE_ENV=production` and `DATABASE_URL`/`NEON_DATABASE_URL` is unset or unreachable, instead of falling back to a non-durable in-memory ledger. The guard moved out of the daemon entrypoint so it can be tested without booting the server; pinned by `tests/security/startup-durability.test.ts` (3 tests).
+- **Reputation registry write authorization is real** (`contracts/ERC8004ReputationRegistry.sol`) — `onlySponsorOrManager` was an empty modifier, so any address could rewrite any agent's reputation and clear the 70-point trust threshold. It now checks the registry admin or a per-agent authority, `setAgentAuthority` lets an admin or the current authority appoint a manager, and permissionless self-registration can no longer seed a score above zero. Pinned by `test/ReputationRegistryAuth.t.sol` (6 tests).
 - **MCP server restored** — `@modelcontextprotocol/sdk` added as a dependency, so `src/mcp/server.ts` (6 tools: `get_state`, `get_entity`, `list_listings`, `create_escrow`, `propose_kill_switch`, `list_proposals`) typechecks again under `tsc --noEmit` and `npm run mcp` has an entry point to start it.
 
 ### Documentation
 - New [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md): what shipped, a verification matrix (gate → command → observed result), known limitations, and operator upgrade notes.
-- Corrected overstated test claims: `STATUS_AND_REMAINING.md` reported "all 23 invariant fuzz tests pass" for a 9-test Foundry suite, and `README.md` quoted 253 tests across 17 files against a larger suite. Both now match a re-run made on this branch: `tsc --noEmit` clean, vitest 268 tests across 19 files, `forge test` 9/9, `npm run build` succeeds.
+- Corrected overstated test claims: `STATUS_AND_REMAINING.md` reported "all 23 invariant fuzz tests pass" for a 9-test Foundry suite, and `README.md` quoted 253 tests across 17 files against a larger suite. Both now match a re-run made on this branch: `tsc --noEmit` clean, vitest 271 tests across 20 files, `forge test` 20/20 across three suites, `npm run build` succeeds.
 - Labelled simulated and unbuilt subsystems wherever they are claimed: Lit MPC (simulation), WebAuthn/OIDC (placeholder crypto, not wired to routes), Android (never compiled), KYB/sanctions (simulated screening), SOC 2 (logging primitives only, not certified), smart contracts (no third-party audit).
 - The "Upgrading" link pointed at a `UPGRADING.md` that does not exist; it now points at the release notes.
+
+### Added
+- **`scripts/ci-local.mjs`** — runs the release gates (typecheck, tests, contracts, build, audit) locally and writes `artifacts/ci-local.json`, for use while hosted CI minutes are unavailable. `docs/CI.md` documents it alongside the self-hosted-runner and Forgejo paths.
+- **Forgejo Actions workflow** (`.forgejo/workflows/ci.yml`) — the same gates, ready for a self-hosted Forgejo instance.
+- **Deploy script** (`script/Deploy.s.sol`) — deploys the escrow and reputation registry from environment variables; proven end to end against a local `anvil` chain, with `test/DeployScript.t.sol` driving the real script. See `docs/TESTNET_DEPLOY.md`.
 
 ### Grant Integrations (funding eligibility)
 - **x402 facilitator adapter** (`src/payments/x402-facilitator.ts`) — bridges native on-chain verifier with canonical Coinbase `x402` interface (verify/settle/supported); local + remote (X402_FACILITATOR_URL) modes. Bazaar manifest at `public/x402-bazaar.json`.
 - **MCP server** (`src/mcp/server.ts`) — treasury operations over Model Context Protocol (get_state, get_entity, list_listings, create_escrow, propose_kill_switch, list_proposals). `npm run mcp`.
 - **USDC settlement** — `SETTLEMENT_TOKENS` registry + `tokenContract` param on `verifyPayment()` (Circle grant).
 - **IPFS audit WORM** (`src/audit/ipfs-worm.ts`) — content-addressed audit export (Filecoin/IPFS grant).
-- **CI pipeline** (`.woodpecker.yml`) — tsc + vitest + forge + Slither on every PR.
+- **CI pipeline** (`.woodpecker.yml`) — tsc + vitest + forge + Slither on every PR. Slither now fails the pipeline on high-severity findings instead of ending in `|| true`, and `npm ci` runs once rather than per step.
 - **Formal verification scaffold** (`spec/kill_switch.spec`) — Certora spec for kill-switch dual-control (NSF PESOSE).
 
 ### Security & Authentication

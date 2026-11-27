@@ -27,7 +27,7 @@ Pinned by `tests/security/arniko-gate.test.ts` (6 tests: offline, 5xx, malformed
 
 ### 2. Production refuses to boot without a reachable PostgreSQL
 
-`checkDatabase()` in `src/daemon/index.ts` now treats durability as a production requirement:
+`checkDatabase()` in `src/daemon/startup-guard.ts` now treats durability as a production requirement:
 
 - `NODE_ENV=production` with neither `DATABASE_URL` nor `NEON_DATABASE_URL` set → startup throws `DATABASE_URL is required when NODE_ENV=production (in-memory ledger is not durable)` and the process exits non-zero.
 - `NODE_ENV=production` with a URL set but PostgreSQL unreachable (5 s connection timeout, then a `SELECT COUNT(*)` against `ledger_entries`) → startup throws and exits non-zero.
@@ -41,9 +41,21 @@ The previous behaviour — an in-memory ledger in production — silently discar
 
 ### 4. Documentation reconciled with verified reality
 
-- `STATUS_AND_REMAINING.md` claimed "all 23 invariant fuzz tests pass" for the Solidity suite; the suite is 9 tests, one of which is a 1000-run fuzz test. Corrected.
+- `STATUS_AND_REMAINING.md` claimed "all 23 invariant fuzz tests pass" for the Solidity suite; the suite is 20 tests across three files, one of which is a 1000-run fuzz test. Corrected.
 - `README.md` quoted test totals and a file count that no longer matched a run, and its quick start pointed at an npm package that is not the way this repo is run. Corrected to `PORT` 3000, `npm run dev`, `npm run build`.
 - Simulated and unbuilt subsystems are labelled as such everywhere they appear: Lit MPC (simulation), WebAuthn/OIDC (placeholder crypto, not wired to routes), Android (never compiled), KYB/sanctions (simulated screening), SOC 2 (logging only, no certification), smart contracts (no third-party audit).
+
+### 5. Reputation registry write authorization
+
+`contracts/ERC8004ReputationRegistry.sol` enforced `onlySponsorOrManager` with an **empty modifier body**, so any address could rewrite any agent's reputation score. On a deployed instance this lets an unrelated key move a registered agent from 10 to 99 and clear the 70-point trust threshold that the treasury is meant to read before settling. The escrow does not consume reputation today, so no funds were reachable through it — but the registry cannot be treated as a trust source on a public chain until this is closed.
+
+Fixed:
+
+- the modifier now requires the registry admin or a per-agent authority (`agentAuthority[agentId]`),
+- `setAgentAuthority` lets the admin or the current authority appoint a manager, and rejects the zero address,
+- permissionless registration is kept, but a non-admin registrant gets a score of 0, so an agent can register itself yet cannot mint its own trust.
+
+Pinned by `test/ReputationRegistryAuth.t.sol` (6 tests: admin seeding, unrelated key rejected, authority can update, self-registration cannot mint trust, registrant is its own authority, only admin/authority can reassign).
 
 ---
 
@@ -54,11 +66,13 @@ Every result below was produced by running the command in this repository at `ma
 | Gate | Exact command | Observed result |
 |---|---|---|
 | TypeScript typecheck | `npx tsc --noEmit` | Clean — 0 errors |
-| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | **268 tests passed, 19 files**, 0 failed |
+| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | **271 tests passed, 20 files**, 0 failed |
 | Security gate (fail-closed) | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
+| Startup durability guard | `npx vitest run tests/security/startup-durability.test.ts` | 3 tests passed |
+| Reputation write authorization | `D:\programs\foundry\forge.exe test --match-contract ReputationRegistryAuthTest` | 6 tests passed |
 | Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
 | Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |
-| Smart contracts | `D:\programs\foundry\forge.exe test` | **9 passed, 0 failed, 0 skipped**; `testFuzzSplitConservation(uint128)` at 1000 runs |
+| Smart contracts | `D:\programs\foundry\forge.exe test` | **20 passed across 3 suites**, 0 failed, 0 skipped; `testFuzzSplitConservation(uint128)` at 1000 runs |
 | Production build | `npm run build` (`vite build && tsc`) | Succeeds — bundle emitted to `dist-web/`, then tsc clean |
 | MCP tool surface | read `src/mcp/server.ts` | 6 `server.tool(...)` registrations (server not started) |
 | Dependency vulnerabilities | `npm audit` | See [`SECURITY_ADVISORIES.md`](./SECURITY_ADVISORIES.md) — counts move with the advisory database, so they are not restated here |
@@ -80,7 +94,7 @@ Nothing below is production-safe. Each item is unbuilt, simulated, or unverified
 | MPC / Lit custody | `src/mpc/lit-client.ts` simulates threshold signing in memory. No Lit network connection, no real threshold signature. 2-of-3 kill-switch approval is application logic, not cryptography. | **Simulation** |
 | WebAuthn passkeys | `src/identity/service.ts` verifies a passkey by comparing a SHA-256 hash — forgeable. Not wired to any route. | **Placeholder crypto** |
 | OIDC / SAML SSO | ID-token JWKS verification is skipped. Not wired to any route. | **Placeholder crypto** |
-| Smart contract | 9 Foundry tests pass, one 1000-run fuzz. No third-party audit, no formal verification, not deployed to any testnet. | **Not audited** |
+| Smart contract | 20 Foundry tests pass across three suites, one at 1000 fuzz runs. No third-party audit, no formal verification, not deployed to any testnet. | **Not audited** |
 | Android app | `android/` Kotlin/Compose written; no Android SDK, no `.aab` built, nothing device-tested (StrongBox, BiometricPrompt, Play Integrity all unverified). | **Never compiled** |
 | WalletConnect v2 | dApp-side client compiles and is structured correctly; needs a Cloud project ID and on-device testing with a mobile wallet. | **Not device-tested** |
 | KYB / sanctions screening | Simulated screening; no live Chainalysis or TRM credentials. | **Simulation** |

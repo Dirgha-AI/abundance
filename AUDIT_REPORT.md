@@ -197,7 +197,7 @@ app.route('/', createBankRouter(bank));
 | TypeScript typecheck | Clean (WC v2 replaced deprecated v1) |
 | Git | 18 commits, in sync with origin/main |
 
-Current numbers, measured 2026-11-27 on release 0.2.0 (see `STATUS_AND_REMAINING.md` for commands): 268 vitest tests across 19 files, 0 failed; 82 security tests; 9 Foundry tests (one at 1000 fuzz runs); `tsc --noEmit` clean; `npm run build` succeeds.
+Current numbers, measured 2026-11-27 on release 0.2.0 (see `STATUS_AND_REMAINING.md` for commands): 271 vitest tests across 20 files, 0 failed; 82 security tests; 20 Foundry tests across 3 suites (one at 1000 fuzz runs); `tsc --noEmit` clean; `npm run build` succeeds.
 
 ---
 
@@ -229,7 +229,7 @@ Checked items were completed after this audit; everything unchecked remains open
 8. [ ] Fix daemon wiring (pass shared identity/compliance instances) — still open, see HIGH-2 above
 
 ### P2 — Production Hardening (Week 2-3)
-9. [x] Install Foundry, run `forge test --runs 10000` — Foundry installed and `forge test` runs 9 tests; the fuzz test is pinned at 1000 runs
+9. [x] Install Foundry, run `forge test --runs 10000` — Foundry installed and `forge test` runs 20 tests across 3 suites; the fuzz test is pinned at 1000 runs
 10. [ ] Install Android SDK, compile .aab, test StrongBox/Biometric/Play Integrity on device
 11. [ ] Get Lit API key, connect to real MPC network
 12. [x] Add structured JSON logging + Prometheus metrics

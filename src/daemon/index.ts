@@ -3,7 +3,6 @@
  */
 import 'dotenv/config';
 import { serve } from '@hono/node-server';
-import { Pool } from 'pg';
 import { loadConfig } from '../config/index.js';
 import { initializeCoreServices } from '../services/core.js';
 import { detectHardware } from './hardware.js';
@@ -11,51 +10,10 @@ import { setupEventHandlers } from './handlers.js';
 import { createDaemonApp } from './app.js';
 import { info, error, logError } from '../utils/logger.js';
 import { secretsVault } from '../security/secrets.js';
+import { checkDatabase } from './startup-guard.js';
 
 function log(msg: string, fields: Record<string, unknown> = {}): void {
   info(msg, fields);
-}
-
-/**
- * Verify PostgreSQL connectivity at startup and report loudly.
- * The ledger falls back to in-memory when DATABASE_URL is unset; this makes the
- * active mode explicit so operators know whether durable ledger/audit is live.
- */
-async function checkDatabase(): Promise<void> {
-  const url = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
-  // Production must never run on the in-memory ledger: it is not durable, so a
-  // restart silently discards balances and the hash-chained audit trail.
-  const requireDurable = process.env.NODE_ENV === 'production';
-  if (!url) {
-    if (requireDurable) {
-      throw new Error(
-        'DATABASE_URL is required when NODE_ENV=production (in-memory ledger is not durable)'
-      );
-    }
-    log('DATABASE_URL not set — ledger/audit running in IN-MEMORY fallback mode (not durable).', {
-      mode: 'in-memory',
-    });
-    return;
-  }
-  const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
-  try {
-    const res = await pool.query('SELECT COUNT(*)::int AS n FROM ledger_entries');
-    log(`PostgreSQL connected — durable double-entry ledger active`, {
-      ledgerEntries: res.rows[0].n,
-      durable: true,
-    });
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    if (requireDurable) {
-      throw new Error(`DATABASE_URL is set but PostgreSQL is unreachable: ${detail}`);
-    }
-    log('WARNING: DATABASE_URL set but PostgreSQL unreachable — falling back to in-memory', {
-      error: detail,
-      fallback: 'in-memory',
-    });
-  } finally {
-    await pool.end().catch(() => {});
-  }
 }
 
 async function main(): Promise<void> {

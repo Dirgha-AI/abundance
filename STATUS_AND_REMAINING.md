@@ -10,11 +10,11 @@
 | Check | Command | Result (run 2026-11-27) |
 |-------|---------|--------------------------|
 | Typecheck | `npx tsc --noEmit` | Clean — 0 errors |
-| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | 268 tests passed, 19 files, 0 failed |
+| Test suite | `npx vitest run --maxWorkers=1 --minWorkers=1` | 271 tests passed, 20 files, 0 failed |
 | Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
 | Arniko fail-closed gate | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
 | Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |
-| Smart contracts | `D:\programs\foundry\forge.exe test` | 9 tests passed, 0 failed; one fuzz test at 1000 runs |
+| Smart contracts | `D:\programs\foundry\forge.exe test` | 20 tests passed across 3 suites, 0 failed; one fuzz test at 1000 runs |
 | Production build | `npm run build` | Succeeds (`vite build`, then `tsc`) |
 | Dependency advisories | `npm audit` | Tracked in [`docs/SECURITY_ADVISORIES.md`](docs/SECURITY_ADVISORIES.md). Counts move with the advisory database, so they are deliberately not restated here. |
 
@@ -65,9 +65,9 @@ The dApp-side `sign-client` integration compiles and is correctly structured, bu
 `src/mpc/lit-client.ts` simulates threshold signing; no real Lit network connection. The 2-of-3 custody logic (propose/sign/execute) works in-memory, but actual threshold signatures require a Lit API key + network.
 **To make real:** connect to Lit Cayenne testnet with a real API key.
 
-### 4. Smart contract — 9 Foundry tests written, executed, ALL PASSING
+### 4. Smart contracts — 20 Foundry tests written, executed, ALL PASSING
 
-`test/AbundanceTreasuryEscrow.t.sol` — **9 tests pass**; `testFuzzSplitConservation(uint128)` runs at 1000 fuzz iterations. (An earlier version of this file said "all 23 invariant fuzz tests pass" — there is no 23-test suite.) The nine tests, by name:
+Three suites, **20 tests, all passing**: `test/AbundanceTreasuryEscrow.t.sol` (9, one of them `testFuzzSplitConservation(uint128)` at 1000 fuzz iterations), `test/DeployScript.t.sol` (5, driving the actual deploy script), and `test/ReputationRegistryAuth.t.sol` (6, write authorization on the reputation registry). (An earlier version of this file said "all 23 invariant fuzz tests pass" — there is no 23-test suite.) The escrow tests, by name:
 
 - `testDailyCapAccumulatesUntilNextDay`
 - `testDirectX402EnforcesAllCapsAndTransfers`
@@ -89,7 +89,7 @@ NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit,
 **To make real:** install Android SDK, build .aab, device-test each security control.
 
 ### 6. Operational hardening — partially done
-- CI/CD pipeline: config exists in two forms — GitHub Actions (`.github/workflows/ci.yml`: typecheck, vitest with a Postgres service, Foundry) and Woodpecker (`.woodpecker.yml`: tsc + vitest + forge + Slither + build). **Neither pipeline was executed for 0.2.0**; the equivalent gates were run locally (see table above). Slither in the Woodpecker config is non-blocking (`|| true`).
+- CI/CD pipeline: config exists in two forms — GitHub Actions (`.github/workflows/ci.yml`: typecheck, vitest with a Postgres service, Foundry) and Woodpecker (`.woodpecker.yml`: tsc + vitest + forge + Slither + build). **Neither pipeline was executed for 0.2.0**; the equivalent gates were run locally (see table above). The Woodpecker config was rewritten so Slither runs `--fail-high` instead of ending in `|| true`, and a Forgejo Actions workflow (`.forgejo/workflows/ci.yml`) is ready for a self-hosted Forgejo instance. See `docs/CI.md`.
 - Docker/docker-compose: DONE (multi-stage Dockerfile + compose with PostgreSQL 18)
 - Structured JSON logging: DONE (src/utils/logger.ts — JSON to stdout, LOG_LEVEL env var)
 - Prometheus metrics: DONE (src/metrics/registry.ts + src/middleware/metrics.ts + /metrics endpoint)
