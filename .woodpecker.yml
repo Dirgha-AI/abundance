@@ -1,38 +1,52 @@
 # Woodpecker CI pipeline — Abundance Protocol 2.0
-# Enterprise gate: typecheck + tests + Solidity + static analysis on every PR.
-# Docs: ENTERPRISE_ROADMAP.md (Phase 1.3)
+# Release gates on every push and PR: typecheck + tests + build, Solidity tests,
+# and static analysis that actually blocks.
+# Docs: docs/CI.md
 
 when:
   - event: [push, pull_request]
 
 steps:
-  - name: typecheck
+  # One node step, so `npm ci` runs once and every later command reuses the
+  # same node_modules from the workspace volume.
+  - name: node
     image: node:20
     commands:
-      - npm ci
+      - npm ci --no-audit --no-fund
       - npx tsc --noEmit
-
-  - name: test
-    image: node:20
-    commands:
-      - npm ci
       - npx vitest run
+      - npm run build
 
-  - name: solidity
+  - name: contracts
     image: ghcr.io/foundry-rs/foundry:latest
     commands:
-      - forge test
+      # lib/ is gitignored, so forge-std is not in the checkout.
+      - forge install foundry-rs/forge-std --no-commit
+      - FOUNDRY_PROFILE=ci forge test
 
   - name: slither
     image: trailofbits/slither:latest
     commands:
-      - slither contracts/ --json slither-report.json || true
-      - echo "Slither report generated (review before merge)"
-    when:
-      - event: [push, pull_request]
+      # The contracts have no external imports, so solc compiles them directly;
+      # the forced framework keeps crytic-compile from invoking forge (absent
+      # from this image) just because foundry.toml exists.
+      - solc-select install 0.8.24
+      - solc-select use 0.8.24
+      - slither contracts/ --compile-force-framework solc --json slither-report.json --fail-high
+      # --fail-high fails this step on any high-severity finding, so the
+      # pipeline is red instead of silently green. The JSON report is written
+      # to the workspace before slither exits; Woodpecker has no built-in
+      # artifact store, so add an upload step (below, commented) to keep it.
+      - 'test -s slither-report.json || echo "slither produced no report"'
 
-  - name: build
-    image: node:20
-    commands:
-      - npm ci
-      - npm run build
+  # Optional: keep slither-report.json as a downloadable artifact by adding an
+  # object-store plugin and the matching repository secrets.
+  #
+  # - name: publish-slither-report
+  #   image: woodpeckerci/plugin-s3
+  #   settings:
+  #     bucket: ci-artifacts
+  #     source: slither-report.json
+  #     target: /${CI_REPO_NAME}/${CI_COMMIT_SHA}/slither-report.json
+  #   when:
+  #     status: [success, failure]
