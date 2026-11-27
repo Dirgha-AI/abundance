@@ -123,15 +123,18 @@ function buildGates(options) {
         if (!forge) return skipped(FOUNDRY_INSTALL_HINT);
         // lib/ is gitignored, so a fresh checkout has no forge-std and every
         // test file fails on its import. Bootstrap it here, once.
-        if (!existsSync(join(ROOT, 'lib', 'forge-std', 'src', 'Test.sol'))) {
-          rmSync(join(ROOT, 'lib', 'forge-std'), { recursive: true, force: true });
-          const installed = spawnSync(forge, ['install', 'foundry-rs/forge-std', '--no-commit'], {
-            cwd: ROOT,
-            stdio: 'ignore',
-            shell: IS_WINDOWS,
-          });
-          if (installed.status !== 0) {
-            return skipped('forge-std missing and "forge install foundry-rs/forge-std" failed');
+        const stdDir = join(ROOT, 'lib', 'forge-std');
+        if (!existsSync(join(stdDir, 'src', 'Test.sol'))) {
+          rmSync(stdDir, { recursive: true, force: true });
+          // A plain clone, not `forge install`: that path goes through git
+          // submodule machinery and fails on a checkout without .gitmodules.
+          const cloned = spawnSync(
+            'git',
+            ['clone', '--depth', '1', 'https://github.com/foundry-rs/forge-std.git', stdDir],
+            { cwd: ROOT, stdio: 'ignore' },
+          );
+          if (cloned.status !== 0 || !existsSync(join(stdDir, 'src', 'Test.sol'))) {
+            return skipped('forge-std missing and cloning it failed (network?)');
           }
         }
         return { command: forge, args: ['test'] };
