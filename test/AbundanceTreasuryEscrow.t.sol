@@ -94,7 +94,7 @@ contract AbundanceTreasuryEscrowTest is Test {
         vm.prank(sponsor);
         escrow.settleX402Payment(ENTITY, bytes32(uint256(9)), worker, 100 ether);
         assertEq(token.balanceOf(worker), 100 ether);
-        assertEq(_dailySpent(), 100 ether);
+        assertEq(_utcDaySpent(), 100 ether);
 
         vm.prank(manager);
         vm.expectRevert("EXCEEDS_PER_TX_CAP");
@@ -118,6 +118,31 @@ contract AbundanceTreasuryEscrowTest is Test {
         vm.warp(block.timestamp + 1 days);
         vm.prank(sponsor);
         escrow.settleX402Payment(ENTITY, bytes32(uint256(5)), worker, 1 ether);
+    }
+
+    /// A0.2: the cap is a UTC-day bucket, not a rolling 24h window — spend at
+    /// 23:59:59 UTC and 00:00:01 UTC the next day falls in different buckets.
+    function testUtcDayBucketBoundaryResetsCap() public {
+        // Warp to 23:59:59 UTC on some day and exhaust that day's 3,000 cap.
+        uint256 dayStart = (block.timestamp / 1 days) * 1 days;
+        vm.warp(dayStart + 23 hours + 59 minutes + 59 seconds);
+
+        for (uint256 i = 1; i <= 3; i++) {
+            vm.prank(sponsor);
+            escrow.settleX402Payment(ENTITY, bytes32(i), worker, 1_000 ether);
+        }
+        assertEq(_utcDaySpent(), 3_000 ether);
+        vm.prank(sponsor);
+        vm.expectRevert("EXCEEDS_DAILY_CAP");
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(4)), worker, 1 ether);
+
+        // 2 seconds later it is 00:00:01 UTC the next day: a new bucket, so the
+        // cap resets even though a rolling 24h window would still be full.
+        vm.warp(block.timestamp + 2);
+        assertEq(block.timestamp / 1 days, dayStart / 1 days + 1);
+        vm.prank(sponsor);
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(5)), worker, 1_000 ether);
+        assertEq(_utcDaySpent(), 1_000 ether);
     }
 
     function testEscrowLockSettleConservesFundsAndPreventsDuplicateSettlement() public {
@@ -166,7 +191,7 @@ contract AbundanceTreasuryEscrowTest is Test {
         (,,,,,,, active,) = escrow.entities(ENTITY);
     }
 
-    function _dailySpent() internal view returns (uint256 spent) {
+    function _utcDaySpent() internal view returns (uint256 spent) {
         (,,,,, spent,,,) = escrow.entities(ENTITY);
     }
 }

@@ -257,7 +257,7 @@ single unit moves. It returns a verdict and a list of checks, not a boolean:
 
 Two more controls sit around it. **Entity scoping** is applied in the route middleware and again in the
 engine, so a credential issued for entity A cannot settle as entity B even through a chain of calls.
-**Session-key scope** binds an agent's spend to a per-transaction ceiling, a rolling daily limit, an
+**Session-key scope** binds an agent's spend to a per-transaction ceiling, a UTC-day spend cap, an
 expiry and an approved target list; a revoked or expired key is refused at the payment, not at the
 signing step.
 
@@ -378,8 +378,9 @@ the product is sold as a component of billing rather than as a fleet treasury.
 ## Three jobs, and where each stands
 
 **Per-unit spend authority — shipping.** An entity has a per-transaction cap, a daily cap, an allowlist
-and a freeze. An agent has a wallet and a session-key scope: a ceiling per transaction, a rolling daily
-limit, an expiry and approved targets. A revoked unit stops paying at the next request. The freeze
+and a freeze. An agent has a wallet and a session-key scope: a ceiling per transaction, a UTC-day
+spend cap (a bucket, not a rolling window), an expiry and approved targets. A revoked unit stops
+paying at the next request. The freeze
 requires two independent approvals, so an operations lead cannot quietly re-enable a robot that a
 treasury approver stopped.
 
@@ -446,7 +447,7 @@ records which rule allowed each payment.
 
 ## What an agent can and cannot do here
 
-An agent gets a wallet and a scope: a ceiling per transaction, a rolling daily limit, an expiry, and an
+An agent gets a wallet and a scope: a ceiling per transaction, a UTC-day spend cap, an expiry, and an
 approved list of targets. Inside that scope it pays on its own, at machine speed, over HTTP 402.
 
 It cannot edit the scope. Session-key creation, rotation and revocation are operator actions behind RBAC
@@ -1193,7 +1194,7 @@ research file named beside it.
 | 3 | Solvency (amount at most available balance) is checked before debit | P, S | same | verified-shipped |
 | 4 | Payee allowlist is optional per entity and enforced in engine and contract | P, S | engine; contract `allowlistedPayees`, `settleX402Payment` | verified-shipped |
 | 5 | Entity scoping is enforced in route middleware and again in the engine | H, P, A, S | `src/routes/bank.ts` middleware; `src/bank/engine.ts` `enforceEntityScope` | verified-shipped |
-| 6 | Session keys carry a per-tx ceiling, rolling daily limit, expiry and target list; a revoked key is refused at the payment | P, R, A, S | `src/account-abstraction/session-key-store.ts`; engine `validateSessionKey` paths | verified-shipped (scope only; see #39) |
+| 6 | Session keys carry a per-tx ceiling, UTC-day spend cap, expiry and target list; a revoked key is refused at the payment | P, R, A, S | `src/account-abstraction/session-key-store.ts`; engine `validateSessionKey` paths | verified-shipped (scope only; see #39) |
 | 7 | The pre-spend scanner fails closed on unreachable, timeout, non-2xx or malformed body | H, P, S | `src/bridge/arniko-bridge.ts`; `tests/security/arniko-gate.test.ts` | verified-shipped |
 | 8 | `ARNIKO_FAIL_OPEN` is ignored under `NODE_ENV=production` | S | same | verified-shipped |
 | 9 | Production refuses to boot without a reachable PostgreSQL | S | `src/daemon/startup-guard.ts`; `tests/security/startup-durability.test.ts` | verified-shipped |
@@ -1290,7 +1291,7 @@ writes a synthetic hash. The site therefore says two independent approvals are r
 and the wind-down, and states the payment-path gap in the same section rather than a footnote.
 
 **2. "Scoped session keys (ERC-4337)" — softened to an engine-level spend scope.**
-The per-transaction ceiling, rolling daily limit, expiry and target list are enforced in the engine and
+The per-transaction ceiling, UTC-day spend cap, expiry and target list are enforced in the engine and
 tested. `sendUserOperation` builds a random 32-byte string and returns `success: true` without
 submitting a UserOperation, so no smart account enforces anything on chain. The site claims the scope
 and lists the simulated submission as an open defect. Describing ERC-4337 enforcement as shipped would

@@ -13,7 +13,7 @@ import type {
  * Session keys are scoped signing keys held by robots / AI agents. Each key is
  * bound to a smart account and enforces:
  *   - max per-tx amount
- *   - daily rolling spend limit (reset at day boundary)
+ *   - UTC-day spend cap (reset at day boundary)
  *   - expiry timestamp
  *   - approved target contracts
  *
@@ -260,7 +260,7 @@ export class SessionKeyStore {
       detail: `${amountMicro} <= ${key.maxPerTxMicro} micro-tUSD8`,
     });
 
-    // 3. Daily rolling cap
+    // 3. UTC-day cap
     const withinDaily = key.dailySpentMicro + amountMicro <= key.dailyLimitMicro;
     checks.push({
       rule: 'Daily Spend Cap',

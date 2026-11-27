@@ -3,7 +3,7 @@
  *
  * Session keys give each robot / AI agent a scoped signing key enforced on-chain:
  *   - max per-tx amount
- *   - daily rolling spend limit
+ *   - UTC-day spend cap
  *   - expiry timestamp
  *   - approved target contracts (allowlist)
  *
@@ -30,7 +30,7 @@ export interface SessionKey {
   role: SessionKeyRole;
   /** Max amount per single transaction in micro-tUSD8 (6 decimals) */
   maxPerTxMicro: number;
-  /** Daily rolling spend limit in micro-tUSD8 */
+  /** UTC-day spend cap in micro-tUSD8 (bucket resets at 00:00 UTC, not a rolling window) */
   dailyLimitMicro: number;
   /** Amount spent today (reset at day boundary) in micro-tUSD8 */
   dailySpentMicro: number;

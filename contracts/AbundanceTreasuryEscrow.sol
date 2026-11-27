@@ -30,8 +30,8 @@ contract AbundanceTreasuryEscrow {
         address managerAgent;
         address windDownBeneficiary;
         uint256 perTxCap;
-        uint256 dailyCap;
-        uint256 dailySpent;
+        uint256 utcDayCap;
+        uint256 utcDaySpent;
         uint256 lastResetDay;
         bool killSwitchActive;
         bool exists;
@@ -76,7 +76,7 @@ contract AbundanceTreasuryEscrow {
         address indexed sponsoringMember,
         address indexed managerAgent,
         uint256 perTxCap,
-        uint256 dailyCap
+        uint256 utcDayCap
     );
     event KillSwitchUpdated(bytes32 indexed entityId, bool active);
     event KillSwitchApprovalRecorded(bytes32 indexed entityId, address indexed approver, bool active, uint64 expiresAt);
@@ -139,7 +139,7 @@ contract AbundanceTreasuryEscrow {
         address managerAgent,
         address windDownBeneficiary,
         uint256 perTxCap,
-        uint256 dailyCap
+        uint256 utcDayCap
     ) external nonReentrant {
         require(!entities[entityId].exists, "ENTITY_EXISTS");
         require(managerAgent != address(0) && windDownBeneficiary != address(0), "ZERO_ADDRESS");
@@ -150,14 +150,14 @@ contract AbundanceTreasuryEscrow {
             managerAgent: managerAgent,
             windDownBeneficiary: windDownBeneficiary,
             perTxCap: perTxCap,
-            dailyCap: dailyCap,
-            dailySpent: 0,
+            utcDayCap: utcDayCap,
+            utcDaySpent: 0,
             lastResetDay: block.timestamp / 1 days,
             killSwitchActive: false,
             exists: true
         });
 
-        emit EntityIncorporated(entityId, msg.sender, managerAgent, perTxCap, dailyCap);
+        emit EntityIncorporated(entityId, msg.sender, managerAgent, perTxCap, utcDayCap);
     }
 
     function setKillSwitch(bytes32 entityId, bool active) external nonReentrant onlySponsorOrManager(entityId) {
@@ -207,11 +207,11 @@ contract AbundanceTreasuryEscrow {
 
         uint256 currentDay = block.timestamp / 1 days;
         if (currentDay > policy.lastResetDay) {
-            policy.dailySpent = 0;
+            policy.utcDaySpent = 0;
             policy.lastResetDay = currentDay;
         }
-        require(policy.dailySpent + amount <= policy.dailyCap, "EXCEEDS_DAILY_CAP");
-        policy.dailySpent += amount;
+        require(policy.utcDaySpent + amount <= policy.utcDayCap, "EXCEEDS_DAILY_CAP");
+        policy.utcDaySpent += amount;
     }
 
     function settleX402Payment(
