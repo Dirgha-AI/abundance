@@ -6,6 +6,7 @@ import { execSync, spawn, ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { join } from 'path';
+import { tmpdir } from 'os';
 
 export interface GPUDevice {
   pciAddress: string;
@@ -72,8 +73,13 @@ export class HardwareJailer extends EventEmitter {
   } = {}) {
     super();
     this.firecrackerBin = options.firecrackerPath || '/usr/local/bin/firecracker';
-    this.vmBasePath = options.vmBasePath || '/var/lib/bucky/vms';
     this.simulationMode = options.simulationMode ?? !this.checkHardwareSupport();
+    // Simulation mode must not require root: the production path is /var/lib,
+    // which an unprivileged user (a CI runner, a developer) cannot create.
+    const defaultBase = this.simulationMode
+      ? join(tmpdir(), 'bucky-vms')
+      : '/var/lib/bucky/vms';
+    this.vmBasePath = options.vmBasePath || process.env.BUCKY_VM_ROOT || defaultBase;
     
     if (!existsSync(this.vmBasePath)) {
       mkdirSync(this.vmBasePath, { recursive: true });
