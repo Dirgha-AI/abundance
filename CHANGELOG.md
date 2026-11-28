@@ -32,6 +32,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **The hot path is bounded by a Zodiac Roles module, not by trust in the agent**
+  (`contracts/zodiac/`, `test/ZodiacRoles.t.sol`, `docs/CUSTODY.md`).
+  Roles v2.1.1 (LGPL) is vendored unmodified from the upstream commit because it
+  is not published to npm, and attached to the custody Safe as a module. The agent
+  key is a role member, never an owner: its role permits one escrow selector
+  (`settleX402Payment`) under a repeating 300 tUSD8/day allowance, and everything
+  else — the A1.3 setters, the token, other selectors, delegatecalls — reverts
+  inside the module before any target is reached. 9/9 forge tests against a real
+  2-of-3 Safe whose permission writes are executed by two owners.
+
 - **Custody policies, proposals and approval nonces are shared by every daemon**
   (`src/db/multisig-store.ts`, `src/db/migrations/014_multisig.sql`, `src/custody/two-of-three.ts`).
   All three were process memory: a policy created on one daemon was unknown to the next, a proposal

@@ -10,6 +10,8 @@ via_ir = true
 remappings = [
     "forge-std/=lib/forge-std/src/",
     "@openzeppelin/=node_modules/@openzeppelin/",
+    "@gnosis.pm/zodiac/=node_modules/@gnosis.pm/zodiac/",
+    "@gnosis.pm/safe-contracts/=node_modules/@gnosis.pm/safe-contracts/",
 ]
 
 [profile.default.fuzz]

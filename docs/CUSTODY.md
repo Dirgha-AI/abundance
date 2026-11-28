@@ -31,6 +31,36 @@ owner's confirmation cannot execute a transfer, and the same transfer executes
 once a second owner confirms. The fork is required because a bare Anvil chain has
 no Safe v1.4.1 singleton, and `protocol-kit` refuses to guess addresses.
 
+## The hot path runs through Zodiac Roles v2 (A5.3)
+
+The agent key is not a Safe owner and never holds the Safe's signing threshold.
+It is a **member** of one role in a Zodiac Roles v2.1.1 module attached to the
+Safe (`contracts/zodiac/`, vendored unmodified from the pinned upstream commit;
+see `contracts/zodiac/README.md`).
+
+The role grants exactly what a hot-path payment needs and nothing else:
+
+- one target (`AbundanceTreasuryEscrow`) with one permitted selector,
+  `settleX402Payment`, and no delegatecall or value send;
+- a repeating allowance on the `amount` argument: 300 tUSD8 per UTC day, refilled
+  by the module, so a single key cannot spend the day's budget twice even if the
+  escrow's own caps are higher;
+- membership is a bool on the module's `assignRoles`; only the Safe (Roles owner)
+  can call it, so the agent cannot widen its own role or allowance.
+
+Calls arrive as `execTransactionWithRole(to, value, data, operation, roleKey,
+shouldRevert)`, execute from the Safe through `execTransactionFromModule`, and
+any call outside the role reverts with `ConditionViolation` before the target is
+reached — including the A1.3 setters (`setCaps`, `setPayeeAllowlist`,
+`setKillSwitch`, `rotateRoles`), any other target (the token included), any other
+selector, and delegatecalls.
+
+Proof: `test/ZodiacRoles.t.sol`, 9/9. A real Safe v1.3.0 (2-of-3) is deployed,
+two owners execute every permission change, and the tests show the agent
+executing a permitted call from the Safe, being refused the four setters and
+every other target/selector/operation, being unable to edit its own role, and the
+daily allowance exhausting and refilling a day later.
+
 ## What the Safe does and does not own yet
 
 The escrow contract (`contracts/AbundanceTreasuryEscrow.sol`) has **no admin
