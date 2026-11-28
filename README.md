@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Dirgha-AI/.github/main/assets/dirgha_banner.png" alt="Abundance — Spend Authority and Payment Rail for AI Agents" width="100%">
+  <img src="assets/banner.png" alt="Abundance — Spend Authority and Payment Rail for AI Agents" width="100%">
 </p>
 
 # Abundance
