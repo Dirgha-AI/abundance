@@ -9,6 +9,11 @@ export default defineConfig({
     exclude: ['node_modules', 'dist'],
     testTimeout: 30000,
     hookTimeout: 30000,
+    // Two workers, not one per core. Every file that builds an engine opens its own
+    // PostgreSQL pool, and with one worker per file the pools pile up until the server
+    // answers "sorry, too many clients already". The connection budget is the binding
+    // constraint for this suite, not CPU.
+    maxWorkers: 2,
     // Code coverage thresholds — ensure SOTA test coverage for security-critical code
     coverage: {
       provider: 'v8',

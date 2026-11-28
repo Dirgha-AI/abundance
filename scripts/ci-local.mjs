@@ -113,11 +113,9 @@ function buildGates(options) {
     {
       name: 'tests',
       blocking: true,
-      // Two workers, not one per core: every file that builds an engine opens a
-      // PostgreSQL pool, workers are reused, and the pools accumulate until the
-      // server answers "sorry, too many clients already". PostgreSQL's connection
-      // budget is the binding constraint here, not CPU.
-      run: () => ({ command: 'npx', args: ['vitest', 'run', '--maxWorkers=2'] }),
+      // Worker count comes from vitest.config.ts (2), because each engine owns a
+      // PostgreSQL pool and PostgreSQL's connection limit, not CPU, is the cap.
+      run: () => ({ command: 'npx', args: ['vitest', 'run'] }),
     },
     {
       name: 'contracts',
