@@ -130,3 +130,69 @@ reaches five, `locked_until` (fifteen minutes). The count is incremented in a
 single UPSERT, so two replicas guessing at once cannot both read the old value;
 `/metrics` and the login response never reveal whether an email exists.
 
+
+## Custody recovery and rotation (A5.4)
+
+A 2-of-3 custody policy has one signer per role: `sponsoring_member` (s1),
+`trusted_third_party` (s2) and `backup_guardian` (s3). Losing one key never loses
+the treasury; losing two does. The procedures below are written for the
+endpoints that exist today. The Safe-owner swap needs the deploy script from
+A5.2, which is not built yet, so it is marked accordingly.
+
+Before any procedure: `GET /api/bank/custody/policy?entityId=<id>` prints the
+active policy, and `GET /api/bank/custody/proposals?entityId=<id>` prints every
+pending proposal, so a replacement starts from the real state.
+
+### Lost sponsor key (s1)
+
+The manager (s2) and guardian (s3) are the remaining quorum, so the policy itself
+can be replaced without s1.
+
+1. Start a custody policy change from the entity that still holds an enterprise
+   session for the sponsor (`POST /api/bank/custody/policy` with the new three
+   signers). Two of the three remaining keys confirm it.
+2. Until the new policy is active, a 2-of-3 proposal needs s2 and s3; the
+   `s1` demoted key is refused by `signProposal` because it is no longer on the
+   policy.
+3. Record the old policy id and the transaction that activated the new one in the
+   incident note.
+
+### Lost manager key (s2)
+
+s1 and s3 form the quorum. Same step as above: replace the policy with the new
+manager address. Every proposal that already carries an s2 signature was bound
+to the old policy's domain and must be re-raised.
+
+### Compromised agent key
+
+The agent key is never a policy signer; it signs EIP-712 `Payment` authorizations
+bounded by `AgentWallet`'s chain, payee allowlist, per-payment and daily caps.
+
+1. Revoke the session that minted the key: `DELETE /api/bank/session-keys/:id`
+   (the engine only signs while the session key is `active`).
+2. Rotate the token signing keys so outstanding access tokens die with the
+   compromise: append a new `kid` to `AUTH_SIGNING_KEYS`, redeploy, then drop the
+   old one (see “Rotating the token signing keys” above).
+3. For a Turnkey-backed key, disable the API key in the Turnkey dashboard and
+   issue a new one; the daemon reads `TURNKEY_API_PUBLIC_KEY`,
+   `TURNKEY_API_PRIVATE_KEY`, `TURNKEY_SIGN_WITH`, `TURNKEY_ORGANIZATION_ID`, and
+   refuses to start a Turnkey signer while any of them is missing.
+4. Check the on-chain nonce and rolling counter: any authorization the attacker
+   signed before revocation is only usable within the per-payment cap, and the
+   rails reject a nonce that has already been used.
+
+### Safe owner swap
+
+**Not available yet:** this needs the Safe deployed per entity by
+`scripts/deploy-safe.ts` (A5.2). Once it exists the swap is a Safe
+`swapOwner(prevOwner, oldOwner, newOwner)` transaction signed by the other two
+owners (threshold 2 of 3), with the Safe as escrow admin so the escrow's `admin`
+does not change.
+
+### Dry run status
+
+The compromised-agent procedure has **not** been dry-run on a testnet: the
+workspace has no funded Base Sepolia key, so no transaction hashes can be
+recorded yet. The `DELETE /api/bank/sessions/:id`, key-rotation and
+missing-credential paths are covered by tests (`tests/security/security.test.ts`,
+`tests/security/jws-rotation.test.ts`, `tests/wallet/turnkey-signer.test.ts`).

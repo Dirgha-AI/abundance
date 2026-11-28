@@ -48,9 +48,23 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   signed on B, a concurrent double-sign counted once, distinct nonces with a database-refused replay,
   and a proposal approved on two daemons executed on a third.
 
-### Changed
+- **Turnkey as the agent signer** (`src/wallet/turnkey-signer.ts`). `TurnkeySigner`
+  implements the existing `WalletSigner` interface through `@turnkey/sdk-server`
+  and re-checks the session policy itself before signing: chain must match, the
+  payee must be allowlisted, `amountMicro` must be within the per-payment cap, and
+  the typed data must be a `Payment` — anything else is refused without a call to
+  Turnkey, so the signer is not a general signing oracle. `turnkeySignerFromEnv`
+  names every missing `TURNKEY_*` variable. Tests: `tests/wallet/turnkey-signer.test.ts`
+  7/7 (request shape, r‖s‖v assembly, each refusal path, an `AgentWallet` round
+  trip). **Live proof not run:** no Turnkey organisation credentials exist in this
+  workspace.
+- **Custody recovery and rotation runbook** (`docs/OPERATIONS.md`): lost sponsor
+  key, lost manager key, compromised agent key (session revocation,
+  `AUTH_SIGNING_KEYS` rotation, Turnkey key disable, nonce check), Safe owner swap
+  flagged as pending A5.2, and a note that the testnet dry run has not happened
+  because there is no funded Base Sepolia key.
 
-- **Refresh-token families are shared by every daemon, and a replay kills the family everywhere**
+### Changed
   (`src/db/refresh-token-store.ts`, `src/db/migrations/013_refresh_tokens.sql`, `src/bank/auth.ts`,
   `src/routes/bank.ts`). Rotation and theft detection lived in process memory: a refresh token issued by
   one daemon was unknown to the next, and a replayed token was only caught by the replica that issued

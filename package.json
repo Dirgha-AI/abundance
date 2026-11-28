@@ -44,6 +44,7 @@
     "@phosphor-icons/react": "^2.1.10",
     "@simplewebauthn/server": "^14.1.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@turnkey/sdk-server": "^8.11.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
