@@ -16,6 +16,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ---
 
+## [0.1.1] — 2026-11-28
+
+Public suite alignment release (`@dirgha/abundance`, prepared for repository rename from `Dirgha-AI/abundance-protocol` to `Dirgha-AI/abundance`). Consolidates milestones M0–M3, A4–A6, and S2–S7 onto a clean public tree.
+
+### Verified Highlights
+- **73 Foundry smart-contract tests passing across 7 suites (`0` failed):** `AbundanceTreasuryEscrowTest` (17), `ERC8004RegistriesTest` (18), `EscrowApprovalTest` (12), `ZodiacRolesTest` (9), `DeterministicDeployTest` (6), `ReputationRegistryAuthTest` (6), `DeployScriptTest` (5).
+- **On-chain dual-signature authority:** EIP-712 sponsor + manager signatures on `settleX402Payment`, dual-signed policy envelopes and splits, rotatable roles, 2-of-3 Safe + Zodiac Roles v2.1.1 hot-path bounding, and checks-effects-interactions (CEI) fix with Slither gating.
+- **Durable multi-replica state & standards:** PostgreSQL-backed `paymentId` non-reuse, shared auth/OIDC/MFA/multisig/rate-limit state, Base as default chain with finalized-block check and CREATE2 deploys, Cedar policy call site, MCP over HTTP with OAuth 2.1, AP2 mandates (`S5`), and MPP over x402 exact (`S6`).
+- **Public repo hygiene:** Archived earlier internal working/audit drafts into `docs/archive/`, updated `package.json`, `SECURITY.md`, and `README.md` to active `hello@dirgha.ai` / `salik@dirgha.ai` contacts, and mirrored `.gitea/workflows/ci.yml` for self-hosted Linux CI.
+
 ## [Unreleased]
 
 ### Fixed

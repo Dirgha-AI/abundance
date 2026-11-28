@@ -1,17 +1,20 @@
 <div align="center">
 
-# Abundance Protocol 2.0
+# Abundance (`v0.1.1`)
 
-### Spend authority for autonomous operations.
+### Spend authority and payment rail for AI agents and autonomous operations.
 
-**Policy, settlement and audit evidence for software that spends money on its own — enforced by programs, not by an operator's promise.**
+**Policy, settlement, and offline-verifiable audit traces for software that moves money — enforced by smart contracts and deterministic rules, not an operator's promise.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](./LICENSE)
-[![Tests: 415 passing](https://img.shields.io/badge/tests-415%20passing-brightgreen?style=flat-square)](#proof)
-[![Contracts: 20 Foundry tests](https://img.shields.io/badge/contracts-20%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
+[![Contracts: 73 Foundry tests](https://img.shields.io/badge/contracts-73%20Foundry%20tests-brightgreen?style=flat-square)](#proof)
 [![Type Check: clean](https://img.shields.io/badge/tsc--noEmit-clean-brightgreen?style=flat-square)](#proof)
 
 </div>
+
+> **Part of the [Dirgha Suite](https://dirgha.ai)** — open, local-first security harnesses and payment rails for AI, autonomous agents, and robots:
+> [`Dirgha`](https://github.com/Dirgha-AI/dirgha) (`v2.0.3`, runtime & host execution) · [`Arniko`](https://github.com/Dirgha-AI/arniko) (`v0.2.1`, code & supply-chain security) · [`LOKAHI`](https://github.com/Dirgha-AI/lokahi) (`v1.3.1`, deterministic policy engine) · **Abundance** (`v0.1.1` preview, spend authority & payment rail).
+> Formerly `Dirgha-AI/abundance-protocol`. **Non-custodial open-source software — not a licensed bank; external smart-contract audit pending.**
 
 ---
 
@@ -41,12 +44,15 @@ This table is the honest one. It is the first thing a security reviewer checks, 
 | Entity scoping — a credential for entity X cannot act on Y | **Enforced** in route middleware and again in the engine | `src/routes/bank.ts`, `engine.ts` |
 | Pre-spend code scan, failing closed when the scanner is unreachable | **Enforced** (production refuses fail-open) | `src/bridge/arniko-bridge.ts` |
 | Kill switch requiring two independent approvals | **Enforced in the escrow contract**, covered by Foundry tests | `contracts/AbundanceTreasuryEscrow.sol` |
-| Payment approval quorum (2-of-3) | **Not yet enforced on chain.** `settleX402Payment` is gated by `onlySponsorOrManager`, i.e. one EOA. The TypeScript custody path governs the kill switch and wind-down, not payments | fix in progress — see [the audit](docs/research/VERDICTS.md) §1.1 |
-| `paymentId` settles exactly once | **In process memory only** (`Set`), so a restart or a second replica re-opens paymentIds | `src/payments/onchain-verifier.ts` |
-| Hash-chained audit log detecting edit *and deletion* | **Enforced** since migration 004, proven on PostgreSQL 16 | `src/db/migrations/004_audit_chain.sql` |
-| Sanctions screening that cannot silently pass | **Enforced** — every failure path throws and blocks the application | `src/compliance/sanctions.ts` |
-| Passkey and OIDC login with real verification | **Enforced**; ceremony state is still process-local | `src/routes/identity.ts` |
-| Deterministic cross-chain addresses | **Not yet** — deploys use `new`, so addresses differ per chain | `script/Deploy.s.sol` |
+| Payment approval quorum (sponsor + manager) | **Enforced on chain via EIP-712** (`EscrowApprovalTest`: 12 tests; dual-signed caps, splits, and role rotation) plus 2-of-3 Safe + Zodiac Roles v2.1.1 (`ZodiacRolesTest`: 9 tests) | `contracts/AbundanceTreasuryEscrow.sol`, `test/EscrowApproval.t.sol`, `test/ZodiacRoles.t.sol` |
+| `paymentId` settles exactly once | **Enforced in PostgreSQL** across restarts and replicas (`005_payment_idempotency.sql`) | `src/payments/x402-replay.ts` |
+| Hash-chained audit log detecting edit *and deletion* | **Enforced** since migration 004, proven on PostgreSQL | `src/db/migrations/004_audit_chain.sql` |
+| Sanctions screening that cannot silently pass | **Enforced** — self-hosted `yente` screening fails closed on error | `src/compliance/sanctions.ts` |
+| Passkey (WebAuthn), OIDC, MFA & session revocation | **Enforced** with PostgreSQL-backed shared state across replicas | `src/routes/identity.ts`, `src/bank/auth.ts` |
+| Deterministic cross-chain addresses & Base default | **Enforced** via canonical CREATE2 proxy (`DeterministicDeployTest`: 6 tests); Base default with finalized-block check and production testnet refusal | `script/Deploy.s.sol`, `test/DeterministicDeploy.t.sol` |
+| Policy & agent payment standards | **Enforced** — Cedar policy call site, MCP over HTTP with OAuth 2.1, AP2 mandates (`S5`), MPP over x402 exact (`S6`), ERC-8004 registries (`18` Foundry tests) | `src/policy/cedar.ts`, `src/payments/ap2-mandate.ts`, `src/payments/mpp.ts` |
+| Direct fiat rails (Stripe / Razorpay / UPI / ACH) | **Not built yet.** Current rails are Base/EVM x402 V2, AP2 mandates, MPP, and Bitcoin Lightning / Strike API (`src/payments/strike.ts`). | Roadmap |
+| External smart-contract audit & penetration test | **Not completed yet.** Static analysis via Slither (`docs/security/SLITHER_REPORT.md`) and 73 Foundry tests pass, but an independent third-party audit is required before real mainnet funds. | Pre-mainnet blocker |
 
 The full decision audit — every architectural choice checked against the 2026 market, with the
 mistakes named — is in [`docs/research/VERDICTS.md`](docs/research/VERDICTS.md). Read it before you

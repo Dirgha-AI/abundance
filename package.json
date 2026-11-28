@@ -1,13 +1,13 @@
 {
-  "name": "@dirgha/abundance-protocol",
-  "version": "0.1.0",
-  "description": "Open-source DePIN protocol for distributed AI inference, decentralized compute, and peer-to-peer payments.",
+  "name": "@dirgha/abundance",
+  "version": "0.1.1",
+  "description": "Abundance — non-custodial spend authority, policy-gated escrow, and payment rail for AI agents and autonomous operations (part of the Dirgha Suite).",
   "license": "Apache-2.0",
   "author": "Salik Shah <salik@dirgha.ai>",
-  "homepage": "https://dirgha.ai/abundance-protocol",
+  "homepage": "https://dirgha.ai/abundance",
   "repository": {
     "type": "git",
-    "url": "https://github.com/dirghaai/abundance-protocol.git"
+    "url": "https://github.com/Dirgha-AI/abundance.git"
   },
   "type": "module",
   "main": "dist/index.js",
@@ -97,7 +97,7 @@
     "vitest": "^5.1.2"
   },
   "bugs": {
-    "url": "https://github.com/dirghaai/abundance-protocol/issues"
+    "url": "https://github.com/Dirgha-AI/abundance/issues"
   },
   "engines": {
     "node": ">=20.0.0"
