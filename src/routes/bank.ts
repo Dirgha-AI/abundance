@@ -317,8 +317,11 @@ export function createBankRouter(
     return c.json({ session }, 200);
   });
 
-  app.post('/api/auth/logout', (c) => {
+  app.post('/api/auth/logout', async (c) => {
     auth.revokeToken(c.req.header('authorization'));
+    // Durable before answering: the token must stay dead for any other daemon
+    // and across a restart, not only in this process's memory (A4.1).
+    await auth.flushSessions();
     // Compliance: log logout
     comp.recordEvent({
       eventType: 'auth_success',

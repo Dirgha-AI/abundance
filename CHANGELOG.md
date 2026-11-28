@@ -20,6 +20,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **A logout is durable and shared, not a memory in one process** (`src/db/session-store.ts`,
+  `src/db/migrations/006_auth_sessions.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Access
+  tokens stay self-contained (HMAC + claims, checked without I/O), but the revocation set they are
+  checked against now lives in PostgreSQL (`auth_revoked_jtis`, mirror loaded on boot and refreshed
+  every 5 s, with the local set kept as a no-database fallback). `auth_sessions` records every issued
+  `jti` and stamps `revoked_at` on logout, so the database keeps an auditable history instead of the
+  daemon forgetting it. `POST /api/auth/logout` awaits the write before it answers.
+  `tests/bank/shared-sessions.test.ts` runs two
+  auth services on one database: a session issued by one verifies on the other, a logout on one is
+  refused by the other, and a fresh service (a restart) still refuses it.
+
 - **Demo fixtures are opt-in** (`src/bank/engine.ts`, `src/daemon/app.ts`, `src/daemon/index.ts`).
   `new AbundanceBankEngine()` now starts with no entities, no listings and an empty ledger;
   `AbundanceBankEngine.withDemoState()` and the daemon's `--seed-demo` flag are the only ways to load

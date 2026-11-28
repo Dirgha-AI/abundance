@@ -6,6 +6,7 @@ import type { HardwareCapabilities } from './hardware.js';
 import { registerDaemonRoutes } from './handlers.js';
 import { AbundanceBankEngine } from '../bank/engine.js';
 import { createBankRouter } from '../routes/bank.js';
+import { BankAuthService } from '../bank/auth.js';
 import { info, error } from '../utils/logger.js';
 import { metricsMiddleware, metricsEndpoint } from '../middleware/metrics.js';
 
@@ -127,11 +128,15 @@ export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono 
   const bank = new AbundanceBankEngine(services.taskManager, services.consensus, undefined, undefined, {
     seedDemo: meta.seedDemo ?? false,
   });
+  // One auth service per daemon; its revocations live in the shared database.
+  const auth = new BankAuthService();
+  void auth.initialize().catch(() => undefined);
+
   app.route(
     '/',
     createBankRouter(
       bank,
-      undefined,
+      auth,
       undefined,
       undefined,
       // A dev box has no funded facilitator; the ledger sandbox is how a payer

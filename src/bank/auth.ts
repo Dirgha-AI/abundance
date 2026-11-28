@@ -1,5 +1,6 @@
 import { createHmac, createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { verifyMessage, getAddress, isAddress } from 'viem';
+import { AuthSessionStore } from '../db/session-store.js';
 
 export type AuthMethod =
   | 'password'
@@ -107,6 +108,33 @@ export class BankAuthService {
   private claimedAdmin: StoredCredential | null = null;
   private walletChallenges = new Map<string, WalletChallenge>();
   private revokedJtis = new Set<string>();
+  /** Durable sessions and revocations shared by every daemon on this database. */
+  private readonly sessionStore = new AuthSessionStore();
+
+  /** Load the shared revocation set. Call once at boot; without a database it is a no-op. */
+  async initialize(): Promise<void> {
+    await this.sessionStore.init();
+  }
+
+  /** Pull revocations other daemons committed; the mirror also refreshes on its own. */
+  async refreshSessions(): Promise<void> {
+    await this.sessionStore.refresh();
+  }
+
+  /**
+   * Await the durable side of this daemon's session writes (issue and revoke).
+   * A logout answers only once the revocation is in the database every other
+   * daemon reads, so "signed out" survives a restart.
+   */
+  async flushSessions(): Promise<void> {
+    await this.sessionStore.flush();
+    await this.sessionStore.refresh();
+  }
+
+  /** Release the database pool and refresh timer (tests and graceful shutdown). */
+  async close(): Promise<void> {
+    await this.sessionStore.close();
+  }
 
   // MFA enrollments: userId -> MFAEnrollment
   private mfaEnrollments = new Map<string, MFAEnrollment>();
@@ -462,14 +490,18 @@ export class BankAuthService {
     const userSession = this.userSessions.get(userId);
     if (!userSession) return 0;
     const count = userSession.jtis.size;
-    userSession.jtis.forEach((jti) => this.revokedJtis.add(jti));
+    const now = Date.now();
+    userSession.jtis.forEach((jti) => {
+      this.revokedJtis.add(jti);
+      this.sessionStore.revoke(jti, now + SESSION_TTL_MS);
+    });
     userSession.jtis.clear();
     return count;
   }
 
   /** Check if a session JTI is still valid (not revoked by fixation protection). */
   isSessionValid(jti: string): boolean {
-    return !this.revokedJtis.has(jti);
+    return !this.revokedJtis.has(jti) && !this.sessionStore.isRevoked(jti);
   }
   loginWithPassword(input: {
     email: string;
@@ -751,6 +783,12 @@ export class BankAuthService {
     };
     const encoded = Buffer.from(JSON.stringify(session), 'utf8').toString('base64url');
     const sig = this.signPayload(encoded);
+    this.sessionStore.recordSession({
+      userId: session.sub,
+      jti: session.jti,
+      issuedAt: session.issuedAt,
+      expiresAt: session.expiresAt,
+    });
     return { token: `${encoded}.${sig}`, session };
   }
 
@@ -791,7 +829,7 @@ export class BankAuthService {
           !Number.isFinite(decoded.expiresAt) || decoded.expiresAt <= Date.now()) {
         return null;
       }
-      if (this.revokedJtis.has(decoded.jti)) {
+      if (this.revokedJtis.has(decoded.jti) || this.sessionStore.isRevoked(decoded.jti)) {
         return null;
       }
       return decoded;
@@ -804,6 +842,7 @@ export class BankAuthService {
     const session = this.verifyBearerToken(authHeader);
     if (!session) return false;
     this.revokedJtis.add(session.jti);
+    this.sessionStore.revoke(session.jti, session.expiresAt);
     return true;
   }
 
