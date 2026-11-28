@@ -25,9 +25,29 @@ import { ROLE_PERMISSIONS } from '../../src/identity/types.js';
 
 const url = process.env.TEST_DATABASE_URL ?? '';
 const durable = url.length > 0;
-if (durable) process.env.DATABASE_URL = url;
 
-const pool = durable ? new Pool({ connectionString: url }) : null;
+/**
+ * This suite owns a schema. Other suites in the run TRUNCATE the shared tables
+ * they own (`login_lockouts` in `tests/security/shared-lockout.test.ts`), and a
+ * parallel TRUNCATE would clear a lockout this test is asserting on. A private
+ * `search_path` keeps the guarantee under test and the neighbours independent.
+ */
+const schema = 'invariants_s7';
+async function planDatabase(): Promise<string> {
+  const admin = new Pool({ connectionString: url });
+  try {
+    await admin.query(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
+  } finally {
+    await admin.end();
+  }
+  const scoped = new URL(url);
+  scoped.searchParams.set('options', `-c search_path=${schema},public`);
+  return scoped.toString();
+}
+const scopedUrl = durable ? await planDatabase() : '';
+if (durable) process.env.DATABASE_URL = scopedUrl;
+
+const pool = durable ? new Pool({ connectionString: scopedUrl }) : null;
 const secret = 'invariants-suite-secret-value-0123456789';
 
 function migration(name: string): string {
