@@ -144,9 +144,12 @@ describe.skipIf(!reachable)('A5.2 custody Safe on an anvil fork of Base Sepolia'
     await expect(safe1.executeTransaction(signedOnce)).rejects.toThrow();
 
     // The second owner's confirmation makes the same transaction executable.
+    // `executeTransaction` resolves with the transaction hash, not a receipt, so
+    // waiting for it is what makes the balance below deterministic under load.
     const signedTwice = await safe2.signTransaction(signedOnce);
-    const receipt = await safe1.executeTransaction(signedTwice);
-    expect(receipt).toBeDefined();
+    const submitted = await safe1.executeTransaction(signedTwice);
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: submitted.hash as Hex });
+    expect(receipt.status).toBe('success');
 
     const after = await publicClient.getBalance({ address: recipient });
     expect(after - before).toBe(amount);

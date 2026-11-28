@@ -20,6 +20,11 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Fixed
 
+- **The anvil Safe test raced its own transaction** (`tests/contracts/safe.anvil.test.ts`).
+  `executeTransaction` resolves with a hash, not a receipt, so the balance assertion could run
+  before the transfer was mined and fail under load (it passed alone and failed in the full
+  suite). The test now waits for the receipt and asserts `status === 'success'` before reading
+  the balance.
 - **A payer could dispute a delivered job and refund itself** (`contracts/AbundanceTreasuryEscrow.sol`).
   `settleTaskEscrow` and `refundEscrow` on a `DISPUTED` job now require
   `msg.sender == policy.managerAgent` (`DISPUTE_NEEDS_MANAGER`); before, the payer passed both checks,
@@ -49,6 +54,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **One test per security invariant, in `tests/invariants/`.** `AGENTS.md` lists seven
+  guarantees; these files fail if one of them breaks, and each is named after its invariant.
+  `agents-invariants.test.ts` covers 1, 4, 5, 6 and 7 against the running services:
+  entity scoping, lockout accumulation surviving a restart, the MFA challenge that yields a
+  token only after TOTP and only once, a rate-limit block shared by a second daemon after the
+  window rolls over, and a consumed `paymentId` refused by another daemon and after a restart.
+  `chain-invariants.test.ts` covers 2 and 3 by running the Foundry suites that prove them —
+  the dual-control kill switch and the EIP-712 approvals bound to chain, escrow, signer set,
+  nonce and deadline — and asserts by name that those tests exist and pass, so a filter that
+  matches nothing cannot pass silently. It skips when Foundry is absent, like the anvil suite.
 - **An entity's settlement split is configurable, inside ceilings it cannot
   outgrow** (`contracts/AbundanceTreasuryEscrow.sol`, `setEntitySplit`). The split
   was three `constant`s for every entity; it is now per entity, set at

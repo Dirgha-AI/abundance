@@ -76,23 +76,31 @@ current than any other document here. When it disagrees with a README, the audit
 4. **Lockout accumulation** — failed logins accumulate; correct credentials do not bypass a lock.
 5. **MFA one-time challenge** — password login with MFA enrolled returns an opaque `challengeId`,
    never a token, until TOTP succeeds.
-6. **Rate-limit blocks** — a temporary block survives request-window rollover. (In-process today:
-   this breaks with more than one replica, which is an open defect, not a satisfied invariant.)
-7. **`paymentId` non-reuse** — each payment settles exactly once. (In process memory today; the
-   durable registry is an open P0.)
+6. **Rate-limit blocks** — a temporary block survives request-window rollover and is shared by every
+   replica: counters and blocks live in `rate_limit_windows` (PostgreSQL) when `DATABASE_URL` is set
+   (`tests/security/security.test.ts`, `tests/security/shared-rate-limit*`). Without `DATABASE_URL` the
+   limit is per process, which is a development fallback, not a production topology.
+7. **`paymentId` non-reuse** — each payment settles exactly once, durably: `PostgresX402ReplayRegistry`
+   keys claims in `x402_payment_claims` (`src/db/migrations/005_payment_idempotency.sql`) and a restart
+   does not re-open a consumed id (`tests/payments/x402-replay.test.ts`). The in-process registry is the
+   no-`DATABASE_URL` fallback only.
 
-Invariants 6 and 7 are labelled honestly: they are the two that do not yet hold in production
-topology. Do not "fix" this table by deleting the caveat — fix the code.
+`tests/invariants/` holds one test per entry above, named after it. `agents-invariants.test.ts` runs 1, 4,
+5, 6 and 7 against PostgreSQL, each on two daemons and after a restart where the guarantee is durability.
+`chain-invariants.test.ts` runs the Foundry suites that prove 2 and 3 and asserts each protecting test *by
+name*, so a filter that matches nothing fails instead of passing silently. A guarantee in this list without
+a test there is a claim, not an invariant — do not weaken one to make a suite pass.
 
 ## How to run
 
 ```bash
 npm install
 npm run lint            # must be clean (root + web tsconfigs)
-npx vitest run          # 415 tests, 30 files, 7 skipped without TEST_DATABASE_URL
+npx vitest run          # 53 files; 547 pass, 11 skipped with DATABASE_URL set (558 pass when anvil is on PATH too)
 TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
   npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
-forge test              # 36 tests across 4 suites
+forge test              # 73 tests across 7 suites
+npx vitest run tests/invariants   # one test per § Security-critical invariant (2–3 need forge)
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts
 ```
