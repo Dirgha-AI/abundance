@@ -4,19 +4,19 @@
 
 # Abundance
 
-**Non-custodial spend authority, policy-gated escrow, and payment rails for AI agents and autonomous operations.**
+**Non-custodial spend bounds, dual-signature escrow, and payment rails for AI agents.**
 
-An AI agent holding an unconstrained private key is a liability, not a treasury. Abundance gives software that pays for compute, APIs, data, or contracted work three guarantees a standard wallet cannot provide: hard spending caps the agent cannot widen itself, on-chain dual-signature approvals and escrow settlement, and an offline-verifiable audit trace of every movement.
+When an AI agent pays for compute, APIs, data, or contracted work, giving it a raw private key exposes the entire wallet balance. Abundance enforces per-transaction and UTC-day spending limits the agent cannot raise, routes larger transfers through on-chain dual-signature approvals and a 2-of-3 Safe, and writes an offline-verifiable audit trace for every payment.
 
-Abundance is deliberately **non-custodial**. It never holds customer funds and never operates as a licensed bank: customer wallets, Safe multisigs, and audited-path escrow contracts hold the funds directly, while Abundance enforces the policy gate, settlement verification, and cryptographic trace around them.
+Abundance is strictly **non-custodial**. It never holds customer funds and is not a bank: your wallets, Safe multisigs, and escrow contracts hold funds directly, while Abundance enforces spending policies, settlement verification, and cryptographic logging around them.
 
 ---
 
 ## Why Abundance Exists
 
-- **Runaway agent loops turn into financial incidents.** Without deterministic per-transaction and UTC-day ceilings enforced outside the agent, a retry loop or prompt injection can drain an entire account.
-- **Payment protocols omit spend governance.** Machine payment rails like `x402` standardize HTTP 402 settlement, but deliberately leave spending envelopes, sanctions screening, pre-spend code verification, and dual-control kill switches to the operator.
-- **Enterprises need intent, not just a signature.** Auditors ask *why* a payment was authorized. Abundance binds AP2 mandates (principal, agent, payee, ceiling, purpose, expiry) to the same EIP-712 domain as on-chain approvals.
+- **Protect against runaway agent loops.** Deterministic per-transaction and UTC-day spending limits enforced outside the agent stop retry bugs or prompt injections from draining an account.
+- **Add governance around machine payment protocols.** Protocols like `x402` standardize HTTP 402 settlement while leaving spending caps, sanctions screening, pre-spend code checks, and dual-control kill switches to the operator.
+- **Record why a payment was approved.** Finance and compliance teams need to know who authorized a transfer and under what ceiling. Abundance binds AP2 mandates (principal, agent, payee, ceiling, purpose, and expiry) to the same EIP-712 domain used for on-chain approvals.
 
 ---
 
