@@ -32,6 +32,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **Access tokens name their signing key, so keys rotate without logging anyone out** (`src/bank/auth.ts`,
+  `docs/OPERATIONS.md`). The JWS header now carries `kid`; `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`
+  lists every key that may verify, the last one signs, and a token naming an unknown `kid` is refused.
+  Without the variable the existing `ABUNDANCE_SESSION_SECRET` is key `default`, so nothing changes for a
+  single-key deployment. `alg: "none"` and any non-HS256 algorithm are refused before any signature
+  comparison, and the key is looked up by `kid` rather than trying each one. Error messages name the
+  variable or the kid, never the key material. `tests/security/jws-rotation.test.ts` — 8/8: a `kid` in
+  the header, an older key still verifying after rotation, an unknown kid refused, `alg: "none"` refused,
+  an edited payload refused, a hand-signed token with a retired-but-listed key accepted, key material
+  kept out of the error, and a failed login echoing neither the password nor a token. Rotation steps are
+  in `docs/OPERATIONS.md`.
 - **One account lockout for every daemon, not one per process** (`src/db/login-lockout-store.ts`,
   `src/db/migrations/010_login_lockouts.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Five wrong
   passwords used to lock only the replica that saw them, and a restart cleared the count, so guessing

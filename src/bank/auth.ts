@@ -3,6 +3,42 @@ import { verifyMessage, getAddress, isAddress } from 'viem';
 import { AuthSessionStore } from '../db/session-store.js';
 import { LoginLockoutStore } from '../db/login-lockout-store.js';
 
+/**
+ * Parse `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`. The last key signs and
+ * every key verifies, so a rotation appends the new key, redeploys, and drops
+ * the old one once its tokens have expired. Without the variable the caller's
+ * single secret becomes key "default". Error messages name the kid, never a key.
+ */
+function parseSigningKeys(
+  raw: string | undefined,
+  fallback: Buffer
+): Array<{ kid: string; key: Buffer }> {
+  if (!raw || raw.trim().length === 0) {
+    return [{ kid: 'default', key: fallback }];
+  }
+  const keys = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .map((entry) => {
+      const separator = entry.indexOf(':');
+      const kid = separator > 0 ? entry.slice(0, separator).trim() : '';
+      const secret = separator > 0 ? entry.slice(separator + 1).trim() : '';
+      if (!kid || !secret) {
+        throw new Error('AUTH_SIGNING_KEYS must be a comma-separated list of kid:secret pairs.');
+      }
+      return { kid, key: Buffer.from(secret, 'utf8') };
+    });
+  if (keys.length === 0) {
+    throw new Error('AUTH_SIGNING_KEYS was set but contains no kid:secret pair.');
+  }
+  const kids = new Set(keys.map((entry) => entry.kid));
+  if (kids.size !== keys.length) {
+    throw new Error('AUTH_SIGNING_KEYS contains the same kid twice.');
+  }
+  return keys;
+}
+
 export type AuthMethod =
   | 'password'
   | 'siwe_wallet'
@@ -106,6 +142,12 @@ interface UserSessions {
 
 export class BankAuthService {
   private readonly signingSecret: Buffer;
+  /**
+   * A4.4 — every key that may verify, the last one signs. `AUTH_SIGNING_KEYS`
+   * is `kid1:secret1,kid2:secret2`; without it the single session secret is key
+   * "default", so an existing deployment keeps working unchanged.
+   */
+  private readonly signingKeys: Array<{ kid: string; key: Buffer }>;
   private claimedAdmin: StoredCredential | null = null;
   private walletChallenges = new Map<string, WalletChallenge>();
   private revokedJtis = new Set<string>();
@@ -162,6 +204,7 @@ export class BankAuthService {
       throw new Error('ABUNDANCE_SESSION_SECRET must be configured with at least 32 bytes in production.');
     }
     this.signingSecret = rawSecret ? Buffer.from(rawSecret, 'utf8') : randomBytes(32);
+    this.signingKeys = parseSigningKeys(process.env.AUTH_SIGNING_KEYS, this.signingSecret);
   }
 
   private getEnvAdminPassword(): string {
@@ -858,29 +901,43 @@ export class BankAuthService {
     return Buffer.from(padded, 'base64').toString('utf8');
   }
 
-  /** Sign a JWT with HMAC-SHA256 */
+  /** Sign a JWT with HMAC-SHA256 under the current key, naming it in `kid`. */
   private signJWT(header: Record<string, unknown>, payload: Record<string, unknown>): string {
-    const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
+    const current = this.signingKeys[this.signingKeys.length - 1];
+    const encodedHeader = this.base64UrlEncode(JSON.stringify({ ...header, kid: current.kid }));
     const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
     const signingInput = `${encodedHeader}.${encodedPayload}`;
-    const sig = this.signPayload(signingInput);
+    const sig = createHmac('sha256', current.key).update(signingInput).digest('base64url');
     return `${signingInput}.${sig}`;
   }
 
-  /** Verify and decode a JWT */
+  /** Verify and decode a JWT. Unknown `kid`, a bad `alg` or a bad signature is refused. */
   private verifyJWT<T extends JWTPayload>(token: string): T | null {
     if (typeof token !== 'string' || token.length > 16_384) return null;
     const parts = token.split('.');
     if (parts.length !== 3) return null;
 
     const [encodedHeader, encodedPayload, sig] = parts;
-    const expectedSig = this.signPayload(`${encodedHeader}.${encodedPayload}`);
 
+    let header: Record<string, unknown>;
+    try {
+      header = JSON.parse(this.base64UrlDecode(encodedHeader)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    // Only HS256. In particular `alg: "none"` and any asymmetric algorithm are refused.
+    if (header.alg !== 'HS256' || header.typ !== 'JWT') return null;
+
+    const kid = typeof header.kid === 'string' ? header.kid : 'default';
+    const signingKey = this.signingKeys.find((candidate) => candidate.kid === kid);
+    if (!signingKey) return null;
+
+    const expectedSig = createHmac('sha256', signingKey.key)
+      .update(`${encodedHeader}.${encodedPayload}`)
+      .digest('base64url');
     if (!this.constantTimeEquals(sig, expectedSig)) return null;
 
     try {
-      const header = JSON.parse(this.base64UrlDecode(encodedHeader)) as Record<string, unknown>;
-      if (header.alg !== 'HS256' || header.typ !== 'JWT') return null;
       const payload = JSON.parse(this.base64UrlDecode(encodedPayload)) as T;
       if (!payload.jti || !payload.sub || !payload.role || !payload.method ||
           !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) return null;

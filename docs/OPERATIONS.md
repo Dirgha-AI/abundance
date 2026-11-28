@@ -103,3 +103,30 @@ restart — acceptable for a single local daemon, not for a deployment.
 Counters and blocks live in `rate_limit_windows`, one row per identifier, locked
 `FOR UPDATE` per request so replicas share one limit. `GET /metrics` reports the
 blocked count across all replicas. Without `DATABASE_URL` the limit is per process.
+
+## Rotating the token signing keys (A4.4)
+
+Access and refresh tokens are compact JWS (HS256), and the JWS header names the
+key that signed it as `kid`. Keys come from `AUTH_SIGNING_KEYS`, a comma-separated
+list of `kid:secret` pairs: **the last entry signs, every entry verifies**. Without
+the variable the single `ABUNDANCE_SESSION_SECRET` is used as key `default`, so an
+existing deployment needs no change.
+
+To rotate without logging anyone out:
+
+1. Append the new key: `AUTH_SIGNING_KEYS="old:…,new:…"`, then redeploy every daemon.
+   New tokens are signed with `new`; tokens signed with `old` still verify.
+2. Wait one access-token lifetime (and one refresh lifetime if you rotate refresh
+   keys too), so nothing signed with `old` is still in flight.
+3. Drop `old` from the list and redeploy. A token naming an unknown `kid` is
+   refused, and `alg: "none"` is refused regardless of the key list.
+
+Error messages name the `kid` or the variable, never the key material.
+
+## Account lockout (A4.2b)
+
+`login_lockouts` holds one row per email: the failed-password count and, once it
+reaches five, `locked_until` (fifteen minutes). The count is incremented in a
+single UPSERT, so two replicas guessing at once cannot both read the old value;
+`/metrics` and the login response never reveal whether an email exists.
+
