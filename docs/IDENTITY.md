@@ -87,11 +87,16 @@ are first provisioned and is not re-derived from later tokens.
   every operator who enrolled a passkey has to enrol again after a deploy.
 - A fleet of more than one process does not share credentials: a passkey
   enrolled through one instance is unknown to the others.
-- OIDC `state`/`nonce` and passkey challenges are per-process for the same
-  reason; login attempts must land on the instance that issued them (sticky
-  sessions or a shared store).
 
-Persisting these three things (credentials, provisioned subjects, ceremony
-state) behind `DATABASE_URL` is the remaining work. Until then passkeys and
-OIDC are usable for a single long-running instance, and the table above is what
-an operator overriding the defaults must set.
+The OIDC ceremony is the exception: `state`, its `nonce` and its PKCE verifier
+live in `oidc_states` (`src/db/oidc-state-store.ts`, migration `017`), written
+before the redirect and redeemed with a `DELETE … RETURNING` filtered on
+`expires_at`. A flow started on one instance can therefore be finished on any
+other, exactly once, and a restart mid-redirect does not strand the user. Passkey
+challenges remain per-process, so a WebAuthn login still needs sticky sessions or
+a shared store.
+
+Persisting the other two (credentials and provisioned subjects) behind
+`DATABASE_URL` is the remaining work. Until then passkeys and OIDC are usable for
+a single long-running instance, and the table above is what an operator
+overriding the defaults must set.

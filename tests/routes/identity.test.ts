@@ -564,7 +564,7 @@ describe('Identity routes — passkeys and OIDC', () => {
     }
 
     it('provisions a user from a verified ID token and issues a session', async () => {
-      const { state, nonce } = identity.getOIDCAuthorizationUrl({
+      const { state, nonce } = await identity.getOIDCAuthorizationUrl({
         provider: provider.issuer,
         redirectTo: '/dashboard',
       });
@@ -589,7 +589,7 @@ describe('Identity routes — passkeys and OIDC', () => {
     });
 
     it('matches an already provisioned subject on the next login', async () => {
-      const first = identity.getOIDCAuthorizationUrl({
+      const first = await identity.getOIDCAuthorizationUrl({
         provider: provider.issuer,
         redirectTo: '/dashboard',
       });
@@ -598,7 +598,7 @@ describe('Identity routes — passkeys and OIDC', () => {
       expect(firstRes.status).toBe(200);
       expect(((await firstRes.json()) as { provisioned: boolean }).provisioned).toBe(true);
 
-      const second = identity.getOIDCAuthorizationUrl({
+      const second = await identity.getOIDCAuthorizationUrl({
         provider: provider.issuer,
         redirectTo: '/dashboard',
       });
@@ -623,7 +623,7 @@ describe('Identity routes — passkeys and OIDC', () => {
     });
 
     it('refuses a token carrying the wrong nonce', async () => {
-      const { state } = identity.getOIDCAuthorizationUrl({
+      const { state } = await identity.getOIDCAuthorizationUrl({
         provider: provider.issuer,
         redirectTo: '/dashboard',
       });
@@ -634,7 +634,7 @@ describe('Identity routes — passkeys and OIDC', () => {
     });
 
     it('refuses an expired ID token', async () => {
-      const { state, nonce } = identity.getOIDCAuthorizationUrl({
+      const { state, nonce } = await identity.getOIDCAuthorizationUrl({
         provider: provider.issuer,
         redirectTo: '/dashboard',
       });
@@ -655,7 +655,7 @@ describe('Identity routes — passkeys and OIDC', () => {
       identity.registerOIDCProvider(offline.provider);
 
       try {
-        const { state, nonce } = identity.getOIDCAuthorizationUrl({
+        const { state, nonce } = await identity.getOIDCAuthorizationUrl({
           provider: offline.issuer,
           redirectTo: '/dashboard',
         });
@@ -679,7 +679,7 @@ describe('Identity routes — passkeys and OIDC', () => {
       });
 
       try {
-        const { state } = identity.getOIDCAuthorizationUrl({
+        const { state } = await identity.getOIDCAuthorizationUrl({
           provider: offline.issuer,
           redirectTo: '/dashboard',
         });

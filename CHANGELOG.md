@@ -171,6 +171,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   another daemon, a replay revoking the family and killing the honest successor, two racing daemons
   producing exactly one rotation, a revoke on one daemon honoured by the other, and the purge removing
   only the expired family.
+- **OIDC authorization state is shared by every daemon, and redeemable once** (`src/db/oidc-state-store.ts`,
+  `src/db/migrations/017_oidc_states.sql`, `src/identity/service.ts`, `src/routes/identity.ts`). The state,
+  its nonce and its PKCE verifier were an in-process `Map`: the daemon that started the flow was the only
+  one that could finish it, so a load-balanced SSO login failed at random and a restart mid-redirect
+  stranded the user. One row per state now holds the ceremony with a ten-minute expiry, and redemption is
+  a `DELETE … RETURNING` filtered on `expires_at`, so two replicas racing one callback cannot both exchange
+  the code and an expired state leaves no usable row. `getOIDCAuthorizationUrl` is `async` and
+  `/api/auth/oidc/start` awaits it, writing the row before the redirect. `tests/security/shared-oidc-state.test.ts`
+  — 4/4 against real PostgreSQL: issue on A and finish on B, one redemption when two daemons race it, the
+  provider binding carried across daemons, and an expired row refused and deleted.
 - **Wallet sign-in challenges are shared by every daemon, and redeemable once** (`src/db/wallet-challenge-store.ts`,
   `src/db/migrations/012_wallet_challenges.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). The SIWE
   nonce was a per-process map: the daemon that issued it was the only one that could redeem it, so a

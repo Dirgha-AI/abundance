@@ -253,10 +253,10 @@ export function createIdentityRouter(
   // OIDC SSO
   // ------------------------------------------------------------------
 
-  router.get('/api/auth/oidc/start', (c) => {
+  router.get('/api/auth/oidc/start', async (c) => {
     const provider = c.req.query('provider') ?? '';
     try {
-      const { authorizationUrl } = identity.getOIDCAuthorizationUrl({
+      const { authorizationUrl } = await identity.getOIDCAuthorizationUrl({
         provider,
         redirectTo: c.req.query('redirectTo') ?? '/',
       });

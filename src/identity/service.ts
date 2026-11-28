@@ -38,6 +38,7 @@ import {
   type RelyingParty,
 } from './webauthn.js';
 import { verifyIdToken } from './oidc-token.js';
+import { OIDCStateStore } from '../db/oidc-state-store.js';
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
 
@@ -50,8 +51,8 @@ interface PasskeyRegistryData {
 }
 
 /**
- * OIDC authorization state (PKCE + nonce) held in memory during the flow.
- * In production this should be in PostgreSQL or Redis with TTL.
+ * OIDC authorization state (PKCE + nonce). Persisted via `OIDCStateStore` so any
+ * daemon behind the load balancer can finish a flow started by another.
  */
 interface OIDCAuthState {
   nonce: string;
@@ -110,7 +111,7 @@ export class EnterpriseIdentityService {
     credentials: new Map(),
     userCredentials: new Map(),
   };
-  private readonly oidcStates = new Map<string, OIDCAuthState>();
+  private readonly oidcStates = new OIDCStateStore();
   private readonly passkeyCeremonies = new Map<string, PendingPasskeyCeremony>();
   private readonly passkeyProfiles = new Map<string, PasskeyUserProfile>();
   private readonly oidcUsers = new Map<string, OIDCUserRecord>();
@@ -596,10 +597,10 @@ export class EnterpriseIdentityService {
   }
 
   /** Get OIDC authorization URL to redirect the user to the IdP. */
-  getOIDCAuthorizationUrl(input: {
+  async getOIDCAuthorizationUrl(input: {
     provider: string; // issuer URL
     redirectTo: string; // where to return after auth
-  }): { authorizationUrl: string; state: string; nonce: string } {
+  }): Promise<{ authorizationUrl: string; state: string; nonce: string }> {
     const provider = this.oidcProviders.get(input.provider);
     if (!provider) {
       throw new Error(`OIDC provider not configured: ${input.provider}`);
@@ -609,21 +610,18 @@ export class EnterpriseIdentityService {
     const nonce = randomBytes(16).toString('hex');
     const codeVerifier = randomBytes(32).toString('base64url');
 
+    const createdAt = Date.now();
     const oidcState: OIDCAuthState = {
       nonce,
       codeVerifier,
       state,
       redirectTo: input.redirectTo,
       provider: input.provider,
-      createdAt: Date.now(),
+      createdAt,
     };
-    this.oidcStates.set(state, oidcState);
-
-    // Clean up old states (>10 min)
-    const cutoff = Date.now() - OIDC_STATE_TTL_MS;
-    for (const [s, st] of this.oidcStates) {
-      if (st.createdAt < cutoff) this.oidcStates.delete(s);
-    }
+    // Written before the redirect, so the callback may land on any daemon —
+    // including one that never saw this request.
+    await this.oidcStates.issue({ ...oidcState, expiresAt: createdAt + OIDC_STATE_TTL_MS });
 
     const params = new URLSearchParams({
       client_id: provider.clientId,
@@ -653,10 +651,9 @@ export class EnterpriseIdentityService {
     state: string;
     code: string;
   }): Promise<EnterpriseAuthSession & { provisioned: boolean }> {
-    // Single use: the state is dropped as soon as the callback presents it, so a
-    // replayed state (or a failed attempt) can never start a second exchange.
-    const oidcState = this.oidcStates.get(input.state);
-    this.oidcStates.delete(input.state);
+    // Single use: the state is removed as it is read, so a replayed state (or a
+    // failed attempt) can never start a second exchange — on any daemon.
+    const oidcState = await this.oidcStates.take(input.state);
     if (!oidcState) {
       throw new Error('Invalid or expired OIDC state.');
     }
