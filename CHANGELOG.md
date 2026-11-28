@@ -64,6 +64,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   flagged as pending A5.2, and a note that the testnet dry run has not happened
   because there is no funded Base Sepolia key.
 
+- **Safe 2-of-3 custody on Base** (`scripts/deploy-safe.ts`, `docs/CUSTODY.md`).
+  The script deploys Safe v1.4.1 with exactly three owners and threshold 2
+  through `@safe-global/protocol-kit`, refuses any other shape, and prints the
+  address and receipt hash. `tests/contracts/safe.anvil.test.ts` proves it on an
+  Anvil fork of Base Sepolia (2/2): owners and threshold read back, one owner's
+  confirmation cannot execute a transfer, and the same transfer executes after a
+  second owner confirms. The card's “Safe as escrow admin” half is impossible
+  today — the escrow has no admin role — and the Base Sepolia run is still
+  blocked on a funded key; both are recorded in `docs/CUSTODY.md`.
+
 ### Changed
   (`src/db/refresh-token-store.ts`, `src/db/migrations/013_refresh_tokens.sql`, `src/bank/auth.ts`,
   `src/routes/bank.ts`). Rotation and theft detection lived in process memory: a refresh token issued by
