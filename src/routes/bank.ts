@@ -220,7 +220,7 @@ export function createBankRouter(
   app.post('/api/auth/wallet/nonce', async (c) => {
     try {
       const body = await c.req.json();
-      const challenge = auth.createWalletChallenge(String(body.address || ''));
+      const challenge = await auth.createWalletChallenge(String(body.address || ''));
       return c.json(challenge, 200);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);

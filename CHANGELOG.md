@@ -32,6 +32,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **Wallet sign-in challenges are shared by every daemon, and redeemable once** (`src/db/wallet-challenge-store.ts`,
+  `src/db/migrations/012_wallet_challenges.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). The SIWE
+  nonce was a per-process map: the daemon that issued it was the only one that could redeem it, so a
+  load-balanced login failed at random and a restart lost in-flight challenges. One row per wallet now
+  holds the message and expiry, and redemption is a `DELETE … RETURNING`, so two replicas racing the
+  same signature cannot both succeed. `createWalletChallenge` is `async` and the route awaits it. A
+  malformed signature (viem used to throw "Invalid yParityOrV value" through to the caller) now reads
+  as the service's own "Cryptographic wallet signature verification failed", so the library message no
+  longer leaks. `tests/security/shared-wallet-challenge.test.ts` — 4/4 against real PostgreSQL: issue on
+  A and redeem on B, a fresh service still sees the challenge, two daemons racing one signature produce
+  exactly one consumer, and issuing again replaces the older nonce.
 - **MFA enrollment and login challenges are shared by every daemon** (`src/db/mfa-store.ts`,
   `src/db/migrations/011_mfa_state.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Enrollment, the
   ten-minute pending window and the one-time login challenge were process memory: enrolling on one

@@ -3,6 +3,7 @@ import { verifyMessage, getAddress, isAddress } from 'viem';
 import { AuthSessionStore } from '../db/session-store.js';
 import { LoginLockoutStore } from '../db/login-lockout-store.js';
 import { MFAStore } from '../db/mfa-store.js';
+import { WalletChallengeStore } from '../db/wallet-challenge-store.js';
 
 /**
  * Parse `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`. The last key signs and
@@ -150,7 +151,7 @@ export class BankAuthService {
    */
   private readonly signingKeys: Array<{ kid: string; key: Buffer }>;
   private claimedAdmin: StoredCredential | null = null;
-  private walletChallenges = new Map<string, WalletChallenge>();
+  private readonly walletChallengeStore = new WalletChallengeStore();
   private readonly mfaStore = new MFAStore();
   private revokedJtis = new Set<string>();
   /** Durable sessions and revocations shared by every daemon on this database. */
@@ -710,7 +711,7 @@ export class BankAuthService {
   }
 
   /** Step 1 of EIP-191 SIWE wallet login: issue a single-use expiring nonce challenge */
-  createWalletChallenge(rawAddress: string): WalletChallenge {
+  async createWalletChallenge(rawAddress: string): Promise<WalletChallenge> {
     if (!rawAddress || !isAddress(rawAddress)) {
       throw new Error('Provide a valid EVM wallet address.');
     }
@@ -730,7 +731,7 @@ export class BankAuthService {
     ].join('\n');
 
     const challenge: WalletChallenge = { address, nonce, message, expiresAt };
-    this.walletChallenges.set(address.toLowerCase(), challenge);
+    await this.walletChallengeStore.issue(challenge);
     return challenge;
   }
 
@@ -743,21 +744,26 @@ export class BankAuthService {
       throw new Error('Invalid wallet address.');
     }
     const address = getAddress(input.address);
-    const key = address.toLowerCase();
-    const challenge = this.walletChallenges.get(key);
-    if (!challenge || challenge.expiresAt < Date.now()) {
-      this.walletChallenges.delete(key);
+    // Take the nonce in the same statement that reads it: it can be redeemed
+    // exactly once, even when two daemons race the same signature.
+    const challenge = await this.walletChallengeStore.take(address);
+    if (!challenge) {
       throw new Error('Sign-in challenge expired. Request a new wallet signature.');
     }
 
-    // Consume nonce immediately to prevent replay attacks
-    this.walletChallenges.delete(key);
-
-    const valid = await verifyMessage({
-      address,
-      message: challenge.message,
-      signature: input.signature,
-    });
+    // A malformed signature must read as a failed signature, not as the
+    // library's own message ("Invalid yParityOrV value"), which would leak
+    // internals to the caller.
+    let valid = false;
+    try {
+      valid = await verifyMessage({
+        address,
+        message: challenge.message,
+        signature: input.signature,
+      });
+    } catch {
+      valid = false;
+    }
     if (!valid) {
       throw new Error('Cryptographic wallet signature verification failed.');
     }
