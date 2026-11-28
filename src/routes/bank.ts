@@ -382,7 +382,7 @@ export function createBankRouter(
     // Check API key for service-to-service access (x-api-key header)
     const apiKeyHeader = c.req.header('x-api-key');
     if (apiKeyHeader) {
-      const validatedKey = comp.validateAPIKey(apiKeyHeader);
+      const validatedKey = await comp.validateAPIKey(apiKeyHeader);
       if (validatedKey) {
         apiKey = validatedKey;
         c.set('apiKey', apiKey);
@@ -589,7 +589,7 @@ export function createBankRouter(
       const bearerSession = auth.verifyBearerToken(authHeader);
 
       if (apiKeyHeader) {
-        const apiKey = comp.validateAPIKey(apiKeyHeader);
+        const apiKey = await comp.validateAPIKey(apiKeyHeader);
         if (!apiKey) {
           comp.recordEvent({
             eventType: 'auth_failure', outcome: 'blocked', actorType: 'api_key',
@@ -1427,15 +1427,15 @@ export function createBankRouter(
     }
   });
 
-  app.get('/api/bank/kyb', (c) => {
+  app.get('/api/bank/kyb', async (c) => {
     const status = c.req.query('status') as any;
-    return c.json({ applications: comp.listKYBApplications(status) }, 200);
+    return c.json({ applications: await comp.listKYBApplications(status) }, 200);
   });
 
   app.post('/api/bank/kyb/:id/review', async (c) => {
     try {
       const body = await c.req.json();
-      const application = comp.reviewKYBApplication({
+      const application = await comp.reviewKYBApplication({
         applicationId: c.req.param('id'),
         reviewerId: body.reviewerId,
         status: body.status,
@@ -1448,7 +1448,7 @@ export function createBankRouter(
   });
 
   // --- Compliance summary / audit export (SOC 2 evidence) ---
-  app.get('/api/bank/compliance/summary', (c) => c.json(comp.getComplianceSummary(), 200));
+  app.get('/api/bank/compliance/summary', async (c) => c.json(await comp.getComplianceSummary(), 200));
 
   return app;
 }

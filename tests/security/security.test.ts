@@ -1361,9 +1361,9 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
   });
 
   describe('API key management', () => {
-    it('creates and validates API key', () => {
+    it('creates and validates API key', async () => {
       const compliance = new ComplianceService({} as any);
-      const { apiKey, plaintextKey } = compliance.createAPIKey({
+      const { apiKey, plaintextKey } = await compliance.createAPIKey({
         name: 'Test Key',
         entityId: 'ent-1',
         scopes: ['treasury:read', 'x402:execute'],
@@ -1373,25 +1373,25 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       expect(apiKey.scopes).toContain('x402:execute');
       expect(apiKey.active).toBe(true);
 
-      const validated = compliance.validateAPIKey(plaintextKey);
+      const validated = await compliance.validateAPIKey(plaintextKey);
       expect(validated).not.toBeNull();
       expect(validated!.id).toBe(apiKey.id);
     });
 
-    it('rejects invalid API key', () => {
+    it('rejects invalid API key', async () => {
       const compliance = new ComplianceService({} as any);
-      expect(compliance.validateAPIKey('invalid_key')).toBeNull();
-      expect(compliance.validateAPIKey('ab_' + '0'.repeat(48))).toBeNull();
+      expect(await compliance.validateAPIKey('invalid_key')).toBeNull();
+      expect(await compliance.validateAPIKey('ab_' + '0'.repeat(48))).toBeNull();
     });
 
-    it('enforces scope checking', () => {
+    it('enforces scope checking', async () => {
       const compliance = new ComplianceService({} as any);
-      const { plaintextKey } = compliance.createAPIKey({
+      const { plaintextKey } = await compliance.createAPIKey({
         name: 'Limited Key',
         entityId: 'ent-1',
         scopes: ['treasury:read'],
       });
-      const key = compliance.validateAPIKey(plaintextKey)!;
+      const key = (await compliance.validateAPIKey(plaintextKey))!;
       expect(compliance.checkAPIKeyScope(key, 'treasury:read')).toBe(true);
       expect(compliance.checkAPIKeyScope(key, 'x402:execute')).toBe(false);
       expect(
@@ -1399,20 +1399,20 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       ).toBe(false);
     });
 
-    it('revokes API key', () => {
+    it('revokes API key', async () => {
       const compliance = new ComplianceService({} as any);
-      const { plaintextKey, apiKey } = compliance.createAPIKey({
+      const { plaintextKey, apiKey } = await compliance.createAPIKey({
         name: 'Revocable Key',
         entityId: 'ent-1',
         scopes: ['treasury:read'],
       });
-      expect(compliance.revokeAPIKey(apiKey.keyPrefix)).toBe(true);
-      expect(compliance.validateAPIKey(plaintextKey)).toBeNull();
+      expect(await compliance.revokeAPIKey(apiKey.keyPrefix)).toBe(true);
+      expect(await compliance.validateAPIKey(plaintextKey)).toBeNull();
     });
   });
 
   describe('compliance summary', () => {
-    it('returns correct counts', () => {
+    it('returns correct counts', async () => {
       const compliance = new ComplianceService({} as any);
       compliance.recordEvent({
         eventType: 'auth_failure',
@@ -1431,7 +1431,7 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
         requiresReview: true,
       });
 
-      const summary = compliance.getComplianceSummary();
+      const summary = await compliance.getComplianceSummary();
       expect(summary.totalEvents).toBe(2);
       expect(summary.blockedEvents).toBe(2);
       expect(summary.eventsRequiringReview).toBe(2);

@@ -20,6 +20,18 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **API keys and KYB applications are shared by every daemon** (`src/db/credential-store.ts`,
+  `src/db/migrations/008_api_keys.sql`, `src/db/migrations/009_kyb_applications.sql`,
+  `src/compliance/service.ts`). Both were per-process `Map`s: a key minted on one replica was unknown
+  on another, and an application submitted before a restart came back as "not found". The hashed key
+  and the application (with the screening it was decided on) now live in PostgreSQL, read on every
+  call so there is no mirror to go stale. `validateAPIKey`, `createAPIKey`, `revokeAPIKey`,
+  `listAPIKeys`, the three KYB readers and `getComplianceSummary` are now `async`; every caller and
+  test awaits them. Without `DATABASE_URL` the same interface runs over an in-process map, so single-
+  daemon development is unchanged. `tests/compliance/shared-credentials.test.ts` — 5/5 against real
+  PostgreSQL: a key minted on daemon A authenticates on B, a revocation on A is refused by B, an
+  expired key is refused on B, a KYB application survives a fresh service (a restart) and is
+  listable by status there, and a review on B is visible on A.
 - **One rate limit for every replica, and one a restart remembers** (`src/db/rate-limit-store.ts`,
   `src/db/migrations/007_rate_limit_windows.sql`, `src/compliance/service.ts`,
   `src/compliance/middleware.ts`, `src/routes/bank.ts`, `src/middleware/metrics.ts`). The counter and

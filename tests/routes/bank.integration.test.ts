@@ -123,7 +123,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
 
   describe('Entity scoping', () => {
     it('rejects API key scoped to one entity accessing another entity', async () => {
-      const apiKeyRes = comp.createAPIKey({
+      const apiKeyRes = await comp.createAPIKey({
         name: 'ent-1-key',
         entityId: 'ent-helios-aic',
         scopes: ['treasury:read'],
@@ -138,7 +138,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
     });
 
     it('allows API key scoped to one entity to access its own entity state', async () => {
-      const apiKeyRes = comp.createAPIKey({
+      const apiKeyRes = await comp.createAPIKey({
         name: 'ent-1-key',
         entityId: 'ent-helios-aic',
         scopes: ['treasury:read'],
@@ -153,7 +153,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
 
   describe('RBAC — role permissions', () => {
     it('denies viewer-scoped API key access to escrow creation (requires escrow:create)', async () => {
-      const apiKeyRes = comp.createAPIKey({
+      const apiKeyRes = await comp.createAPIKey({
         name: 'viewer-key',
         entityId: 'ent-helios-aic',
         scopes: ['treasury:read'],
@@ -178,7 +178,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
     });
 
     it('allows API key with escrow:create scope to create an escrow', async () => {
-      const apiKeyRes = comp.createAPIKey({
+      const apiKeyRes = await comp.createAPIKey({
         name: 'escrow-key',
         entityId: 'ent-helios-aic',
         scopes: ['escrow:create', 'treasury:read'],

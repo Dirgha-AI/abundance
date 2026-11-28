@@ -12,6 +12,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
 import { RateLimitStore } from '../db/rate-limit-store.js';
+import { APIKeyStore, KYBStore } from '../db/credential-store.js';
 import { recordRateLimitViolation } from '../metrics/registry.js';
 import {
   SanctionsScreener,
@@ -55,9 +56,8 @@ export class ComplianceService {
   // In-memory stores (PostgreSQL in production)
   private events: ComplianceEvent[] = [];
   private readonly rateLimits = new RateLimitStore();
-  private kybApplications = new Map<string, KYBApplication>();
-  private apiKeys = new Map<string, APIKey>(); // keyHash -> APIKey
-  private apiKeysByPrefix = new Map<string, APIKey>(); // keyPrefix -> APIKey
+  private kybApplications = new KYBStore();
+  private apiKeys = new APIKeyStore();
 
   // Default rate limits
   private readonly defaultRateLimit: RateLimitConfig = {
@@ -336,16 +336,16 @@ export class ComplianceService {
    * Create a new API key for service-to-service access.
    * Returns the plaintext key ONCE (shown only at creation).
    */
-  createAPIKey(input: {
+  async createAPIKey(input: {
     name: string;
     entityId: string;
     scopes: string[];
     rateLimitConfig?: RateLimitConfig;
     expiresInDays?: number;
-  }): {
+  }): Promise<{
     apiKey: APIKey;
     plaintextKey: string; // shown only once
-  } {
+  }> {
     const plaintextKey = `ab_${randomBytes(24).toString('hex')}`;
     const keyHash = createHash('sha256').update(plaintextKey).digest('hex');
     const keyPrefix = plaintextKey.slice(0, 8);
@@ -367,8 +367,7 @@ export class ComplianceService {
       active: true,
     };
 
-    this.apiKeys.set(keyHash, apiKey);
-    this.apiKeysByPrefix.set(keyPrefix, apiKey);
+    await this.apiKeys.create(apiKey);
 
     // Record compliance event
     this.recordEvent({
@@ -383,20 +382,13 @@ export class ComplianceService {
     return { apiKey, plaintextKey };
   }
 
-  /** Validate an API key plaintext and return the APIKey record. */
-  validateAPIKey(plaintextKey: string): APIKey | null {
+  /**
+   * Validate an API key plaintext and return the APIKey record.
+   * Reads the shared store, so a key minted by another replica works here.
+   */
+  async validateAPIKey(plaintextKey: string): Promise<APIKey | null> {
     const keyHash = createHash('sha256').update(plaintextKey).digest('hex');
-    const apiKey = this.apiKeys.get(keyHash);
-    if (!apiKey || !apiKey.active) return null;
-
-    // Check expiration
-    if (apiKey.expiresAt && new Date(apiKey.expiresAt) < new Date()) {
-      return null;
-    }
-
-    // Update last used
-    apiKey.lastUsedAt = new Date().toISOString();
-    return apiKey;
+    return this.apiKeys.findActiveByHash(keyHash);
   }
 
   /** Check if an API key has a specific scope. */
@@ -405,12 +397,10 @@ export class ComplianceService {
   }
 
   /** Revoke an API key. */
-  revokeAPIKey(keyPrefix: string): boolean {
-    const apiKey = this.apiKeysByPrefix.get(keyPrefix);
+  async revokeAPIKey(keyPrefix: string): Promise<boolean> {
+    const apiKey = await this.apiKeys.findByPrefix(keyPrefix);
     if (!apiKey) return false;
-    apiKey.active = false;
-    this.apiKeys.delete(apiKey.keyHash);
-    this.apiKeysByPrefix.delete(keyPrefix);
+    if (!(await this.apiKeys.revoke(keyPrefix))) return false;
 
     this.recordEvent({
       eventType: 'admin_action',
@@ -424,10 +414,9 @@ export class ComplianceService {
   }
 
   /** List all API keys for an entity. */
-  listAPIKeys(entityId: string): Omit<APIKey, 'keyHash'>[] {
-    return Array.from(this.apiKeys.values())
-      .filter((k) => k.entityId === entityId)
-      .map(({ keyHash, ...rest }) => rest);
+  async listAPIKeys(entityId: string): Promise<Omit<APIKey, 'keyHash'>[]> {
+    const keys = await this.apiKeys.listByEntity(entityId);
+    return keys.map(({ keyHash, ...rest }) => rest);
   }
 
   // ------------------------------------------------------------------
@@ -493,7 +482,7 @@ export class ComplianceService {
       updatedAt: now,
     };
 
-    this.kybApplications.set(id, application);
+    await this.kybApplications.save(application);
 
     // Record compliance event
     this.recordEvent({
@@ -515,25 +504,23 @@ export class ComplianceService {
   }
 
   /** Get a KYB application by ID. */
-  getKYBApplication(id: string): KYBApplication | null {
-    return this.kybApplications.get(id) ?? null;
+  async getKYBApplication(id: string): Promise<KYBApplication | null> {
+    return this.kybApplications.findById(id);
   }
 
   /** Get KYB application by entity ID. */
-  getKYBApplicationByEntity(entityId: string): KYBApplication | null {
-    return Array.from(this.kybApplications.values()).find(
-      (a) => a.entityId === entityId
-    ) ?? null;
+  async getKYBApplicationByEntity(entityId: string): Promise<KYBApplication | null> {
+    return this.kybApplications.findByEntity(entityId);
   }
 
   /** Review and approve/reject a KYB application. */
-  reviewKYBApplication(input: {
+  async reviewKYBApplication(input: {
     applicationId: string;
     reviewerId: string;
     status: 'approved' | 'rejected' | 'requires_additional_info';
     rejectionReason?: string;
-  }): KYBApplication {
-    const app = this.kybApplications.get(input.applicationId);
+  }): Promise<KYBApplication> {
+    const app = await this.kybApplications.findById(input.applicationId);
     if (!app) throw new Error(`KYB application not found: ${input.applicationId}`);
 
     if (input.status === 'approved' && app.sanctionsScreening.matchFound) {
@@ -547,6 +534,7 @@ export class ComplianceService {
     app.reviewedBy = input.reviewerId;
     app.rejectionReason = input.rejectionReason;
     app.updatedAt = new Date().toISOString();
+    await this.kybApplications.save(app);
 
     this.recordEvent({
       eventType: app.status === 'approved' ? 'kyb_approved' : 'kyb_rejected',
@@ -564,12 +552,8 @@ export class ComplianceService {
   }
 
   /** List all KYB applications (admin view). */
-  listKYBApplications(status?: KYBStatus): KYBApplication[] {
-    let result = Array.from(this.kybApplications.values());
-    if (status) {
-      result = result.filter((a) => a.status === status);
-    }
-    return result.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+  async listKYBApplications(status?: KYBStatus): Promise<KYBApplication[]> {
+    return this.kybApplications.list(status);
   }
 
   // ------------------------------------------------------------------
@@ -771,7 +755,7 @@ export class ComplianceService {
   }
 
   /** Get compliance summary for SOC 2 auditor. */
-  getComplianceSummary(): {
+  async getComplianceSummary(): Promise<{
     totalEvents: number;
     blockedEvents: number;
     flaggedEvents: number;
@@ -784,12 +768,12 @@ export class ComplianceService {
       unavailableRefusals: number;
       lastUnavailableReason?: string;
     };
-  } {
+  }> {
     const blockedEvents = this.events.filter((e) => e.outcome === 'blocked').length;
     const flaggedEvents = this.events.filter((e) => e.outcome === 'flagged').length;
     const eventsRequiringReview = this.events.filter((e) => e.requiresReview).length;
-    const apps = Array.from(this.kybApplications.values());
-    const activeKeys = Array.from(this.apiKeys.values()).filter((k) => k.active).length;
+    const apps = await this.kybApplications.list();
+    const activeKeys = await this.apiKeys.activeCount();
     const sanctionsHits = this.events.filter((e) => e.eventType === 'sanctions_hit').length;
     const unavailable = this.events.filter((e) => e.eventType === 'sanctions_unavailable');
 

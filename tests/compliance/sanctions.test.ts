@@ -361,7 +361,7 @@ describe('ComplianceService sanctions wiring', () => {
       ScreeningUnavailableError
     );
 
-    expect(compliance.listKYBApplications()).toHaveLength(0);
+    expect(await compliance.listKYBApplications()).toHaveLength(0);
     const refusals = compliance.getEvents({ eventType: 'sanctions_unavailable' });
     expect(refusals).toHaveLength(1);
     expect(refusals[0].outcome).toBe('blocked');
@@ -444,13 +444,13 @@ describe('ComplianceService sanctions wiring', () => {
     });
     const application = await compliance.submitKYBApplication(kybInput);
 
-    expect(() =>
+    await expect(
       compliance.reviewKYBApplication({
         applicationId: application.id,
         reviewerId: 'reviewer-1',
         status: 'approved',
       })
-    ).toThrow(/sanctions screening recorded a hit/i);
+    ).rejects.toThrow(/sanctions screening recorded a hit/i);
   });
 
   it('reports the screening configuration and refusals in the compliance summary', async () => {
@@ -462,7 +462,7 @@ describe('ComplianceService sanctions wiring', () => {
       ScreeningUnavailableError
     );
 
-    const summary = compliance.getComplianceSummary();
+    const summary = await compliance.getComplianceSummary();
     expect(summary.sanctionsScreening.unavailableRefusals).toBe(1);
     expect(summary.sanctionsScreening.lastUnavailableReason).toContain('unreachable');
     expect(summary.sanctionsScreening.threshold).toBe(0.85);
