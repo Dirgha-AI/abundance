@@ -1,157 +1,158 @@
 /**
- * ERC-8004 Reputation Registry client for Abundance Protocol 2.0.
+ * ERC-8004 client: identity, reputation and validation as the ERC defines them.
  *
- * Provides on-chain payee trust verification used before settling x402 payments
- * and escrow jobs. Agents with reputation < 70 are blocked.
- *
- * Integrates with viem (already a dependency) to read from QDay Aevum (44005).
+ * The registries are the ones in `contracts/erc8004/`. There is no single
+ * "trust score": reputation is a summary over an explicit set of client
+ * addresses and validation is an average over answered requests, so a caller
+ * decides which clients and validators it accepts instead of trusting an
+ * unfiltered average (which any Sybil could move).
  */
+import { createPublicClient, http, type Address, type Hex, type PublicClient } from 'viem';
+import { IDENTITY_REGISTRY_ABI, REPUTATION_REGISTRY_ABI, VALIDATION_REGISTRY_ABI } from './abis.js';
 
-import {
-  createPublicClient,
-  defineChain,
-  http,
-  type Chain,
-  type Hex,
-  type PublicClient,
-} from 'viem';
-import { AEVUM_NETWORK } from '../bank/types.js';
-
-const qdayAevumChain: Chain = defineChain({
-  id: AEVUM_NETWORK.chainId,
-  name: AEVUM_NETWORK.name,
-  nativeCurrency: {
-    name: AEVUM_NETWORK.nativeCurrency.name,
-    symbol: AEVUM_NETWORK.nativeCurrency.symbol,
-    decimals: AEVUM_NETWORK.nativeCurrency.decimals,
-  },
-  rpcUrls: {
-    default: { http: [AEVUM_NETWORK.rpcUrl] },
-  },
-  testnet: true,
-});
-
-export const ERC8004_ABI = [
-  {
-    type: 'function',
-    name: 'reputationOf',
-    stateMutability: 'view',
-    inputs: [{ name: 'agentId', type: 'bytes32' }],
-    outputs: [
-      { name: 'score', type: 'uint256' },
-      { name: 'updatedAt', type: 'uint256' },
-    ],
-  },
-  {
-    type: 'function',
-    name: 'isTrusted',
-    stateMutability: 'view',
-    inputs: [{ name: 'agentId', type: 'bytes32' }],
-    outputs: [{ name: '', type: 'bool' }],
-  },
-  {
-    type: 'function',
-    name: 'tokenIdOf',
-    stateMutability: 'view',
-    inputs: [{ name: 'agentId', type: 'bytes32' }],
-    outputs: [{ name: '', type: 'uint256' }],
-  },
-  {
-    type: 'function',
-    name: 'minTrustThreshold',
-    stateMutability: 'view',
-    inputs: [],
-    outputs: [{ name: '', type: 'uint256' }],
-  },
-] as const;
-
-/**
- * ERC-8004 reputation check result.
- */
-export interface ReputationCheck {
-  agentId: string;
-  tokenId: string;
-  score: number;
-  updatedAt: number;
-  trusted: boolean;
-  threshold: number;
+export interface ERC8004Addresses {
+  identityRegistry: Address;
+  reputationRegistry?: Address;
+  validationRegistry?: Address;
 }
 
-/**
- * ERC8004ReputationClient reads reputation from the on-chain registry.
- */
-export class ERC8004ReputationClient {
+export interface AgentIdentity {
+  agentId: bigint;
+  owner: Address;
+  agentURI: string;
+  agentWallet: Address;
+}
+
+export interface ReputationSummary {
+  count: number;
+  /** Summary at `decimals` precision. */
+  value: number;
+  decimals: number;
+  /** `value` scaled to 18 decimals, comparable across registries. */
+  normalized: number;
+}
+
+export interface ValidationSummary {
+  count: number;
+  /** 0..100, averaged over answered requests. */
+  avgResponse: number;
+}
+
+export class ERC8004Client {
   private readonly client: PublicClient;
-  private readonly registryAddress: Hex;
+  private readonly identity: Address;
+  private readonly reputation?: Address;
+  private readonly validation?: Address;
 
-  // In-memory cache: agentId -> ReputationCheck (TTL-based)
-  private cache = new Map<string, { check: ReputationCheck; expiresAt: number }>();
-  private readonly cacheTtlMs = 1000 * 60 * 5; // 5 minutes
+  constructor(addresses: ERC8004Addresses, options: { rpcUrl?: string; client?: PublicClient } = {}) {
+    if (!options.rpcUrl && !options.client) {
+      throw new Error('ERC8004Client needs an rpcUrl or a viem client');
+    }
+    this.identity = addresses.identityRegistry;
+    this.reputation = addresses.reputationRegistry;
+    this.validation = addresses.validationRegistry;
+    this.client =
+      options.client ??
+      createPublicClient({
+        transport: http(options.rpcUrl),
+      });
+  }
 
-  constructor(registryAddress: Hex, rpcUrl?: string) {
-    this.client = createPublicClient({
-      chain: qdayAevumChain,
-      transport: http(rpcUrl || AEVUM_NETWORK.rpcUrl),
+  /** The agent's ERC-721 identity, or null when the id was never registered. */
+  async getAgent(agentId: bigint): Promise<AgentIdentity | null> {
+    let owner: Address;
+    try {
+      owner = await this.client.readContract({
+        address: this.identity,
+        abi: IDENTITY_REGISTRY_ABI,
+        functionName: 'ownerOf',
+        args: [agentId],
+      });
+    } catch {
+      return null;
+    }
+    const [agentURI, agentWallet] = await Promise.all([
+      this.client.readContract({
+        address: this.identity,
+        abi: IDENTITY_REGISTRY_ABI,
+        functionName: 'tokenURI',
+        args: [agentId],
+      }),
+      this.client.readContract({
+        address: this.identity,
+        abi: IDENTITY_REGISTRY_ABI,
+        functionName: 'getAgentWallet',
+        args: [agentId],
+      }),
+    ]);
+    return { agentId, owner, agentURI, agentWallet };
+  }
+
+  async getMetadata(agentId: bigint, key: string): Promise<Hex> {
+    return this.client.readContract({
+      address: this.identity,
+      abi: IDENTITY_REGISTRY_ABI,
+      functionName: 'getMetadata',
+      args: [agentId, key],
     });
-    this.registryAddress = registryAddress;
+  }
+
+  async getClients(agentId: bigint): Promise<Address[]> {
+    const clients = await this.client.readContract({
+      address: this.requireReputation(),
+      abi: REPUTATION_REGISTRY_ABI,
+      functionName: 'getClients',
+      args: [agentId],
+    });
+    return [...clients];
   }
 
   /**
-   * Check the reputation of an agent.
-   * Returns the score and whether it meets the trust threshold (>= 70).
+   * Reputation summary over `clientAddresses` only. Pass the addresses you
+   * accept; the registry refuses an empty set by design.
    */
-  async checkReputation(agentId: Hex): Promise<ReputationCheck> {
-    const cacheKey = agentId.toLowerCase();
-    const cached = this.cache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.check;
+  async reputationSummary(
+    agentId: bigint,
+    clientAddresses: Address[],
+    tags: { tag1?: string; tag2?: string } = {}
+  ): Promise<ReputationSummary> {
+    if (clientAddresses.length === 0) {
+      throw new Error('reputationSummary needs at least one client address');
     }
-
-    const [score, updatedAt] = await this.client.readContract({
-      address: this.registryAddress,
-      abi: ERC8004_ABI,
-      functionName: 'reputationOf',
-      args: [agentId],
+    const [count, value, decimals] = await this.client.readContract({
+      address: this.requireReputation(),
+      abi: REPUTATION_REGISTRY_ABI,
+      functionName: 'getSummary',
+      args: [agentId, clientAddresses, tags.tag1 ?? '', tags.tag2 ?? ''],
     });
-
-    const threshold = await this.client.readContract({
-      address: this.registryAddress,
-      abi: ERC8004_ABI,
-      functionName: 'minTrustThreshold',
-    });
-
-    const tokenId = await this.client.readContract({
-      address: this.registryAddress,
-      abi: ERC8004_ABI,
-      functionName: 'tokenIdOf',
-      args: [agentId],
-    });
-
-    const check: ReputationCheck = {
-      agentId: agentId as string,
-      tokenId: tokenId.toString(),
-      score: Number(score),
-      updatedAt: Number(updatedAt) * 1000, // convert seconds to ms
-      trusted: Number(score) >= Number(threshold),
-      threshold: Number(threshold),
+    const numeric = Number(value);
+    return {
+      count: Number(count),
+      value: numeric / 10 ** Number(decimals),
+      decimals: Number(decimals),
+      normalized: numeric / 10 ** Number(decimals),
     };
-
-    this.cache.set(cacheKey, { check, expiresAt: Date.now() + this.cacheTtlMs });
-    return check;
   }
 
-  /** Check if an agent is trusted (score >= threshold). */
-  async isTrusted(agentId: Hex): Promise<boolean> {
-    const check = await this.checkReputation(agentId);
-    return check.trusted;
+  /** Validation average over answered requests, optionally filtered. */
+  async validationSummary(
+    agentId: bigint,
+    filters: { validators?: Address[]; tag?: string } = {}
+  ): Promise<ValidationSummary> {
+    if (!this.validation) {
+      throw new Error('No validation registry configured');
+    }
+    const [count, avgResponse] = await this.client.readContract({
+      address: this.validation,
+      abi: VALIDATION_REGISTRY_ABI,
+      functionName: 'getSummary',
+      args: [agentId, filters.validators ?? [], filters.tag ?? ''],
+    });
+    return { count: Number(count), avgResponse: Number(avgResponse) };
   }
 
-  /** Clear the reputation cache. */
-  clearCache(): void {
-    this.cache.clear();
+  private requireReputation(): Address {
+    if (!this.reputation) throw new Error('No reputation registry configured');
+    return this.reputation;
   }
 }
-
-export const erc8004ReputationClient = new ERC8004ReputationClient(
-  '0x0000000000000000000000000000000000000000' as Hex // placeholder; configure per deployment
-);

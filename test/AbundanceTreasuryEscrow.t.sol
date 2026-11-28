@@ -150,8 +150,12 @@ contract AbundanceTreasuryEscrowTest is Test {
 
         // 2 seconds later it is 00:00:01 UTC the next day: a new bucket, so the
         // cap resets even though a rolling 24h window would still be full.
-        vm.warp(block.timestamp + 2);
-        assertEq(block.timestamp / 1 days, dayStart / 1 days + 1);
+        // (The assertion uses the warp target: with via-IR, `block.timestamp` in
+        // test code is hoisted out of the function, so re-reading it here would
+        // compare the pre-warp value.)
+        uint256 nextDay = dayStart + 1 days + 1;
+        vm.warp(nextDay);
+        assertEq(nextDay / 1 days, dayStart / 1 days + 1);
         vm.prank(sponsor);
         escrow.settleX402Payment(ENTITY, bytes32(uint256(5)), worker, 1_000 ether);
         assertEq(_utcDaySpent(), 1_000 ether);

@@ -37,7 +37,8 @@ contract DeterministicDeployTest is Test {
 
         assertTrue(onBase.escrow != address(0), "no escrow prediction");
         assertEq(onBase.escrow, onAevum.escrow, "escrow address depends on the chain");
-        assertEq(onBase.registry, onAevum.registry, "registry address depends on the chain");
+        assertEq(onBase.reputation, onAevum.reputation, "reputation address depends on the chain");
+        assertEq(onBase.validation, onAevum.validation, "validation address depends on the chain");
     }
 
     function testSaltIsTheContractNameAndVersion() public {
@@ -48,7 +49,7 @@ contract DeterministicDeployTest is Test {
         );
         assertTrue(
             DeterministicDeployer.salt("AbundanceTreasuryEscrow")
-                != DeterministicDeployer.salt("ERC8004ReputationRegistry"),
+                != DeterministicDeployer.salt("IdentityRegistry"),
             "two contracts share one salt"
         );
     }

@@ -735,10 +735,11 @@ constraint, and a reject in the contract.*
 Fix: approver quorum on policy changes, which is also the prerequisite for cumulative budgets.*
 
 **4. The reputation rule reads a constant.** The engine's payee-trust check compares against a default
-of 90 and the seed data's literals; nothing reads a score from a chain.
-`contracts/ERC8004ReputationRegistry.sol` is not interface-compatible with ERC-8004, and the client in
-`src/erc8004/client.ts` is bound to the zero address and imported nowhere. *Status: open. Fix: delete
-the rule and derive trust from this ledger's own settlement history.*
+of 90 and the seed data's literals; nothing reads a score from a chain. The registries in
+`contracts/erc8004/` now implement the ERC-8004 identity, reputation and validation interfaces, and
+`src/erc8004/client.ts` reads them (`tests/erc8004/client.anvil.test.ts` against deployed contracts),
+but the engine does not call the client. *Status: open. Fix: wire the client into the payee decision,
+or derive trust from this ledger's own settlement history.*
 
 **5. Escrow execution and expiry.** Three defects: a payer can dispute and then refund after delivery,
 which blocks settlement and returns the money; a refund after the deadline is reachable only by the
@@ -1229,7 +1230,7 @@ research file named beside it.
 | 33 | The on-chain payment entry points are guarded by a single sponsor-or-manager key and the contracts verify no signature | S, A, C | contract `onlySponsorOrManager`; no `ecrecover` or `ECDSA` under `contracts/` | not-yet (stated as open) |
 | 34 | The `paymentId` non-reuse registry is process memory, and the new replay registry shares that limit | S | `src/payments/onchain-verifier.ts`; `src/payments/x402-replay.ts`; `docs/X402.md` | not-yet (stated as open) |
 | 35 | Cap and allowlist changes require one authorized approver, not two | S, A, R | `src/bank/engine.ts` `updateEntityPolicy` | not-yet (stated as open) |
-| 36 | The payee-trust check compares against a default of 90 and seed constants; the registry is not ERC-8004 compatible; the client is bound to the zero address and imported nowhere | S | `src/bank/engine.ts`; `contracts/ERC8004ReputationRegistry.sol`; `src/erc8004/client.ts` | not-yet (stated as open) |
+| 36 | The payee-trust check compares against a default of 90 and seed constants; the ERC-8004 registries are now interface-compatible and the client is tested, but the engine does not call the client | S | `src/bank/engine.ts`; `contracts/erc8004/`; `src/erc8004/client.ts` | not-yet (stated as open) |
 | 37 | The escrow allows dispute-then-refund after delivery, has no expiry refund, and keeps no per-entity accounting | S, R, C | contract; `docs/research/VERDICTS.md` §2.1 | not-yet (stated as open) |
 | 38 | Custody execution writes a synthetic transaction hash and broadcasts nothing; the MPC layer is a simulation | S | `src/custody/two-of-three.ts` `executeProposal`; `src/mpc/lit-client.ts` | not-yet (stated as open) |
 | 39 | Session-key on-chain submission builds a random hash and returns success without submitting a UserOperation | S | `src/account-abstraction/smart-account.ts` `sendUserOperation` | not-yet (stated as open) |

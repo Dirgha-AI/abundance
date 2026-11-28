@@ -4,7 +4,9 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {AbundanceTreasuryEscrow} from "../contracts/AbundanceTreasuryEscrow.sol";
-import {ERC8004ReputationRegistry} from "../contracts/ERC8004ReputationRegistry.sol";
+import {IdentityRegistry} from "../contracts/erc8004/IdentityRegistry.sol";
+import {ReputationRegistry} from "../contracts/erc8004/ReputationRegistry.sol";
+import {ValidationRegistry} from "../contracts/erc8004/ValidationRegistry.sol";
 
 /// @notice Runs the deploy script against the test EVM and checks what it actually deployed.
 contract DeployScriptTest is Test {
@@ -42,7 +44,17 @@ contract DeployScriptTest is Test {
         assertEq(address(escrow.tusd8()), TUSD8, "token from env not wired");
         assertEq(escrow.protocolFeeRecipient(), PROTOCOL_FEE, "protocol fee from env not wired");
         assertEq(escrow.treasuryFeeRecipient(), TREASURY_FEE, "treasury fee from env not wired");
-        assertEq(ERC8004ReputationRegistry(deployed.registry).nextTokenId(), 1, "registry not seeded");
+        assertEq(IdentityRegistry(deployed.registry).name(), "AgentIdentity", "identity registry not wired");
+        assertEq(
+            ReputationRegistry(deployed.reputationRegistry).getIdentityRegistry(),
+            deployed.registry,
+            "reputation registry not bound to identity"
+        );
+        assertEq(
+            ValidationRegistry(deployed.validationRegistry).getIdentityRegistry(),
+            deployed.registry,
+            "validation registry not bound to identity"
+        );
     }
 
     function testDeploymentWiresConfiguredAddresses() public {

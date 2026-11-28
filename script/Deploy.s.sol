@@ -3,7 +3,9 @@ pragma solidity ^0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {AbundanceTreasuryEscrow} from "../contracts/AbundanceTreasuryEscrow.sol";
-import {ERC8004ReputationRegistry} from "../contracts/ERC8004ReputationRegistry.sol";
+import {IdentityRegistry} from "../contracts/erc8004/IdentityRegistry.sol";
+import {ReputationRegistry} from "../contracts/erc8004/ReputationRegistry.sol";
+import {ValidationRegistry} from "../contracts/erc8004/ValidationRegistry.sol";
 import {DeterministicDeployer} from "../contracts/DeterministicDeployer.sol";
 
 /**
@@ -47,7 +49,9 @@ contract Deploy is Script {
 
     struct Deployment {
         address escrow;
-        address registry;
+        address registry; // identity registry
+        address reputationRegistry;
+        address validationRegistry;
     }
 
     /// @dev Everything the deterministic path needs before a transaction is sent.
@@ -58,6 +62,12 @@ contract Deploy is Script {
         bytes32 registrySalt;
         bytes registryInitCode;
         address registry;
+        bytes32 reputationSalt;
+        bytes reputationInitCode;
+        address reputation;
+        bytes32 validationSalt;
+        bytes validationInitCode;
+        address validation;
     }
 
     address internal deployer;
@@ -109,7 +119,10 @@ contract Deploy is Script {
         deployment.escrow = address(escrow);
 
         if (config.deployRegistry) {
-            deployment.registry = address(new ERC8004ReputationRegistry());
+            IdentityRegistry identity = new IdentityRegistry();
+            deployment.registry = address(identity);
+            deployment.reputationRegistry = address(new ReputationRegistry(deployment.registry));
+            deployment.validationRegistry = address(new ValidationRegistry(deployment.registry));
         }
 
         vm.stopBroadcast();
@@ -149,12 +162,23 @@ contract Deploy is Script {
         plan.escrow = DeterministicDeployer.predict(plan.escrowSalt, plan.escrowInitCode);
 
         if (config.deployRegistry) {
-            plan.registrySalt = DeterministicDeployer.salt("ERC8004ReputationRegistry");
-            plan.registryInitCode = DeterministicDeployer.initCode(
-                type(ERC8004ReputationRegistry).creationCode,
-                bytes("")
-            );
+            plan.registrySalt = DeterministicDeployer.salt("IdentityRegistry");
+            plan.registryInitCode = DeterministicDeployer.initCode(type(IdentityRegistry).creationCode, bytes(""));
             plan.registry = DeterministicDeployer.predict(plan.registrySalt, plan.registryInitCode);
+
+            plan.reputationSalt = DeterministicDeployer.salt("ReputationRegistry");
+            plan.reputationInitCode = DeterministicDeployer.initCode(
+                type(ReputationRegistry).creationCode,
+                abi.encode(plan.registry)
+            );
+            plan.reputation = DeterministicDeployer.predict(plan.reputationSalt, plan.reputationInitCode);
+
+            plan.validationSalt = DeterministicDeployer.salt("ValidationRegistry");
+            plan.validationInitCode = DeterministicDeployer.initCode(
+                type(ValidationRegistry).creationCode,
+                abi.encode(plan.registry)
+            );
+            plan.validation = DeterministicDeployer.predict(plan.validationSalt, plan.validationInitCode);
         }
     }
 
@@ -189,6 +213,8 @@ contract Deploy is Script {
         deployment.escrow = _deployThroughProxy(plan.escrowSalt, plan.escrowInitCode, plan.escrow);
         if (config.deployRegistry) {
             deployment.registry = _deployThroughProxy(plan.registrySalt, plan.registryInitCode, plan.registry);
+            deployment.reputationRegistry = _deployThroughProxy(plan.reputationSalt, plan.reputationInitCode, plan.reputation);
+            deployment.validationRegistry = _deployThroughProxy(plan.validationSalt, plan.validationInitCode, plan.validation);
         }
 
         vm.stopBroadcast();
@@ -227,7 +253,14 @@ contract Deploy is Script {
         );
 
         if (deployment.registry != address(0)) {
-            require(ERC8004ReputationRegistry(deployment.registry).nextTokenId() == 1, "POST_DEPLOY_REGISTRY_SEED");
+            require(
+                ReputationRegistry(deployment.reputationRegistry).getIdentityRegistry() == deployment.registry,
+                "POST_DEPLOY_REPUTATION_IDENTITY"
+            );
+            require(
+                ValidationRegistry(deployment.validationRegistry).getIdentityRegistry() == deployment.registry,
+                "POST_DEPLOY_VALIDATION_IDENTITY"
+            );
         }
     }
 
@@ -248,9 +281,11 @@ contract Deploy is Script {
         console2.log("AbundanceTreasuryEscrow:", deployment.escrow);
 
         if (deployment.registry != address(0)) {
-            console2.log("ERC8004ReputationRegistry:", deployment.registry);
+            console2.log("ERC8004 IdentityRegistry:", deployment.registry);
+            console2.log("ERC8004 ReputationRegistry:", deployment.reputationRegistry);
+            console2.log("ERC8004 ValidationRegistry:", deployment.validationRegistry);
         } else {
-            console2.log("ERC8004ReputationRegistry: skipped (DEPLOY_REPUTATION_REGISTRY=false)");
+            console2.log("ERC8004 registries: skipped (DEPLOY_REPUTATION_REGISTRY=false)");
         }
 
         console2.log("");
@@ -258,6 +293,12 @@ contract Deploy is Script {
         console2.log(string.concat("ABUNDANCE_ESCROW_ADDRESS=", vm.toString(deployment.escrow)));
         if (deployment.registry != address(0)) {
             console2.log(string.concat("ERC8004_REGISTRY_ADDRESS=", vm.toString(deployment.registry)));
+            console2.log(
+                string.concat("ERC8004_REPUTATION_REGISTRY_ADDRESS=", vm.toString(deployment.reputationRegistry))
+            );
+            console2.log(
+                string.concat("ERC8004_VALIDATION_REGISTRY_ADDRESS=", vm.toString(deployment.validationRegistry))
+            );
         }
     }
 }

@@ -74,6 +74,20 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   today — the escrow has no admin role — and the Base Sepolia run is still
   blocked on a funded key; both are recorded in `docs/CUSTODY.md`.
 
+- **ERC-8004 registries** (`contracts/erc8004/`). Identity, Reputation and Validation
+  registries implementing the canonical interfaces (non-upgradeable): agent ids are
+  ERC-721 tokens, `agentWallet` is set through the EIP-712 `AgentWalletSet`
+  signature (ECDSA or ERC-1271) and cleared on transfer, feedback is 1-based,
+  revocable and summarised with decimal normalisation over an explicit client set,
+  and a validation request may only be answered by its named validator with a
+  0-100 response. The deploy script deploys all three and binds the reputation and
+  validation registries to the identity registry. Proof: `test/ERC8004Registries.t.sol`
+  18/18 and `tests/erc8004/client.anvil.test.ts` 3/3 against deployed contracts.
+  `src/erc8004/client.ts` now reads these registries; the previous 0-100 "trust
+  score" API is gone. The legacy `contracts/ERC8004ReputationRegistry.sol` is left
+  in place, unreferenced, because file deletion needs an approval this run could
+  not obtain.
+
 ### Changed
   (`src/db/refresh-token-store.ts`, `src/db/migrations/013_refresh_tokens.sql`, `src/bank/auth.ts`,
   `src/routes/bank.ts`). Rotation and theft detection lived in process memory: a refresh token issued by
