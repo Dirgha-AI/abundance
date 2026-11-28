@@ -2,6 +2,7 @@ import { createHmac, createHash, randomBytes, scryptSync, timingSafeEqual } from
 import { verifyMessage, getAddress, isAddress } from 'viem';
 import { AuthSessionStore } from '../db/session-store.js';
 import { LoginLockoutStore } from '../db/login-lockout-store.js';
+import { MFAStore } from '../db/mfa-store.js';
 
 /**
  * Parse `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`. The last key signs and
@@ -150,6 +151,7 @@ export class BankAuthService {
   private readonly signingKeys: Array<{ kid: string; key: Buffer }>;
   private claimedAdmin: StoredCredential | null = null;
   private walletChallenges = new Map<string, WalletChallenge>();
+  private readonly mfaStore = new MFAStore();
   private revokedJtis = new Set<string>();
   /** Durable sessions and revocations shared by every daemon on this database. */
   private readonly sessionStore = new AuthSessionStore();
@@ -181,8 +183,6 @@ export class BankAuthService {
 
   // MFA enrollments: userId -> MFAEnrollment
   private mfaEnrollments = new Map<string, MFAEnrollment>();
-  private pendingMfaEnrollments = new Map<string, MFAEnrollment & { expiresAt: number }>();
-  private pendingMfaChallenges = new Map<string, PendingMFAChallenge>();
 
   // Account lockout config
   private readonly MAX_FAILED_ATTEMPTS = 5;
@@ -253,6 +253,15 @@ export class BankAuthService {
     return timingSafeEqual(bufA, bufB);
   }
 
+  /** Compare against every entry without stopping at the first match. */
+  private constantTimeEqualsList(candidate: string, list: string[]): boolean {
+    let matched = false;
+    for (const value of list) {
+      if (this.constantTimeEquals(candidate, value)) matched = true;
+    }
+    return matched;
+  }
+
   /** One-time first-run operator account setup when ABUNDANCE_ADMIN_PASSWORD is not configured in env */
   claimFirstRunAdmin(input: {
     email: string;
@@ -299,15 +308,14 @@ export class BankAuthService {
    * Enroll MFA (TOTP) for a user. Returns the secret URI for QR code scanning
    * and recovery codes. Call this once per user during setup.
    */
-  beginMFAEnrollment(userId: string): {
+  async beginMFAEnrollment(userId: string): Promise<{
     secret: string;
     otpAuthUrl: string;
     recoveryCodes: string[];
-  } {
+  }> {
     if (!userId.trim()) throw new Error('User ID is required for MFA enrollment.');
-    const pending = this.pendingMfaEnrollments.get(userId);
-    if (pending && Date.now() >= pending.expiresAt) this.pendingMfaEnrollments.delete(userId);
-    if (this.mfaEnrollments.has(userId) || this.pendingMfaEnrollments.has(userId)) {
+    const pending = await this.mfaStore.getPending(userId);
+    if (await this.mfaStore.getEnrollment(userId) || pending) {
       throw new Error('MFA is already enrolled for this user.');
     }
     const secret = this.encodeBase32(randomBytes(20));
@@ -320,7 +328,10 @@ export class BankAuthService {
       recoveryCodes,
     };
 
-    this.pendingMfaEnrollments.set(userId, { ...enrollment, expiresAt: Date.now() + 10 * 60 * 1000 });
+    await this.mfaStore.putPending({
+      enrollment,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    });
 
     const label = encodeURIComponent(`AbundanceBank:${userId}`);
     const otpAuthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=AbundanceBank&algorithm=SHA1&digits=6&period=30`;
@@ -328,23 +339,19 @@ export class BankAuthService {
     return { secret, otpAuthUrl, recoveryCodes };
   }
 
-  confirmMFAEnrollment(userId: string, code: string): boolean {
-    const pending = this.pendingMfaEnrollments.get(userId);
-    if (!pending || Date.now() >= pending.expiresAt) {
-      this.pendingMfaEnrollments.delete(userId);
-      return false;
-    }
+  async confirmMFAEnrollment(userId: string, code: string): Promise<boolean> {
+    const pending = await this.mfaStore.getPending(userId);
+    if (!pending) return false;
+    const enrollment = pending.enrollment;
     const normalizedCode = typeof code === 'string' ? code.replace(/\s/g, '') : '';
     if (!/^\d{6}$/.test(normalizedCode)) return false;
     const step = Math.floor(Date.now() / 30000);
     const matchedStep = [step, step - 1, step + 1].find((candidate) =>
-      this.constantTimeEquals(normalizedCode, this.generateTOTP(pending.secret, candidate))
+      this.constantTimeEquals(normalizedCode, this.generateTOTP(enrollment.secret, candidate))
     );
     if (matchedStep === undefined) return false;
-    const { expiresAt, ...enrollment } = pending;
-    enrollment.lastAcceptedTimeStep = matchedStep;
-    this.pendingMfaEnrollments.delete(userId);
-    this.mfaEnrollments.set(userId, enrollment);
+    await this.mfaStore.deletePending(userId);
+    await this.mfaStore.putEnrollment({ ...enrollment, lastAcceptedTimeStep: matchedStep });
     return true;
   }
 
@@ -353,18 +360,17 @@ export class BankAuthService {
    * Returns true if valid, false otherwise.
    * Recovery codes are single-use and consumed on success.
    */
-  verifyMFA(userId: string, code: string): boolean {
-    const enrollment = this.mfaEnrollments.get(userId);
+  async verifyMFA(userId: string, code: string): Promise<boolean> {
+    const enrollment = await this.mfaStore.getEnrollment(userId);
     if (!enrollment || typeof code !== 'string') return false;
 
     // Normalize code: remove spaces
     const normalizedCode = code.replace(/\s/g, '');
 
-    // Check recovery codes first (single-use)
-    const recoveryIndex = enrollment.recoveryCodes.indexOf(normalizedCode);
-    if (recoveryIndex !== -1) {
-      enrollment.recoveryCodes.splice(recoveryIndex, 1);
-      return true;
+    // Check recovery codes first (single-use). The store removes the code in the
+    // same statement that matches it, so a second daemon cannot reuse it.
+    if (this.constantTimeEqualsList(normalizedCode, enrollment.recoveryCodes)) {
+      return this.mfaStore.consumeRecoveryCode(userId, normalizedCode);
     }
 
     // Check TOTP code (6-digit, 30-second windows)
@@ -374,8 +380,8 @@ export class BankAuthService {
       for (const w of [timeStep, timeStep - 1, timeStep + 1]) {
         const expected = this.generateTOTP(enrollment.secret, w);
         if (w > (enrollment.lastAcceptedTimeStep ?? -1) && this.constantTimeEquals(normalizedCode, expected)) {
-          enrollment.lastAcceptedTimeStep = w;
-          return true;
+          // Only the daemon that advances the recorded step accepts the code.
+          return this.mfaStore.recordAcceptedStep(userId, w);
         }
       }
     }
@@ -386,8 +392,8 @@ export class BankAuthService {
   /**
    * Check if MFA is enrolled for a user.
    */
-  isMFAEnrolled(userId: string): boolean {
-    return this.mfaEnrollments.has(userId);
+  async isMFAEnrolled(userId: string): Promise<boolean> {
+    return (await this.mfaStore.getEnrollment(userId)) !== null;
   }
 
   async verifyPasswordForMFAEnrollment(emailInput: string, password: string): Promise<boolean> {
@@ -562,7 +568,7 @@ export class BankAuthService {
 
       const userId = `operator:${expectedEmail}`;
       // Check MFA enrollment
-      if (this.isMFAEnrolled(userId)) {
+      if (await this.isMFAEnrolled(userId)) {
         return {
           token: '',
           session: {
@@ -577,7 +583,7 @@ export class BankAuthService {
             entityId: input.entityId,
           },
           mfaRequired: true,
-          mfaChallengeId: this.createPendingMFAChallenge(userId, input.entityId),
+          mfaChallengeId: await this.createPendingMFAChallenge(userId, input.entityId),
         };
       }
 
@@ -614,7 +620,7 @@ export class BankAuthService {
 
     const userId = `operator:${this.claimedAdmin.email}`;
     // Check MFA enrollment
-    if (this.isMFAEnrolled(userId)) {
+    if (await this.isMFAEnrolled(userId)) {
       return {
         token: '',
         session: {
@@ -629,7 +635,7 @@ export class BankAuthService {
           entityId: input.entityId,
         },
         mfaRequired: true,
-        mfaChallengeId: this.createPendingMFAChallenge(userId, input.entityId),
+        mfaChallengeId: await this.createPendingMFAChallenge(userId, input.entityId),
       };
     }
 
@@ -647,49 +653,39 @@ export class BankAuthService {
     return result;
   }
 
-  private createPendingMFAChallenge(userId: string, entityId?: string): string {
-    const now = Date.now();
-    for (const [id, pending] of this.pendingMfaChallenges) {
-      if (now >= pending.expiresAt) this.pendingMfaChallenges.delete(id);
-    }
-    if (this.pendingMfaChallenges.size >= 10_000) {
-      throw new Error('MFA login service is busy. Please try again shortly.');
-    }
-    for (const [id, pending] of this.pendingMfaChallenges) {
-      if (pending.userId === userId) this.pendingMfaChallenges.delete(id);
-    }
+  private async createPendingMFAChallenge(userId: string, entityId?: string): Promise<string> {
     const id = randomBytes(24).toString('base64url');
-    this.pendingMfaChallenges.set(id, {
+    await this.mfaStore.createChallenge({
+      id,
       userId,
       entityId,
-      expiresAt: now + 5 * 60 * 1000,
+      expiresAt: Date.now() + 5 * 60 * 1000,
       attempts: 0,
     });
     return id;
   }
 
   /** Complete a one-time MFA challenge created by a successful password login. */
-  completeMFALogin(input: {
+  async completeMFALogin(input: {
     challengeId: string;
     mfaCode: string;
-  }): { token: string; session: AuthSession } {
-    const pending = this.pendingMfaChallenges.get(input.challengeId);
-    if (!pending || Date.now() >= pending.expiresAt) {
-      this.pendingMfaChallenges.delete(input.challengeId);
+  }): Promise<{ token: string; session: AuthSession }> {
+    const pending = await this.mfaStore.getChallenge(input.challengeId);
+    if (!pending) {
       throw new Error('MFA login challenge is invalid or expired.');
     }
-    const enrollment = this.mfaEnrollments.get(pending.userId);
+    const enrollment = await this.mfaStore.getEnrollment(pending.userId);
     if (!enrollment) {
-      this.pendingMfaChallenges.delete(input.challengeId);
+      await this.mfaStore.deleteChallenge(input.challengeId);
       throw new Error('MFA not enrolled for this user.');
     }
 
-    if (!this.verifyMFA(pending.userId, input.mfaCode)) {
-      pending.attempts += 1;
-      if (pending.attempts >= 5) this.pendingMfaChallenges.delete(input.challengeId);
+    if (!(await this.verifyMFA(pending.userId, input.mfaCode))) {
+      const attempts = await this.mfaStore.recordFailedAttempt(input.challengeId);
+      if (attempts >= 5) await this.mfaStore.deleteChallenge(input.challengeId);
       throw new Error('Invalid MFA code.');
     }
-    this.pendingMfaChallenges.delete(input.challengeId);
+    await this.mfaStore.deleteChallenge(input.challengeId);
 
     // Determine user info from enrollment
     const isEnvAdmin = this.getEnvAdminPassword().length > 0;

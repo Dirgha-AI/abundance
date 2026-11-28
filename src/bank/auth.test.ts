@@ -112,32 +112,32 @@ test('BankAuthService verifies real EIP-191 SIWE wallet signatures and blocks no
 
 // --- MFA Tests ---
 
-test('BankAuthService MFA enrollment and verification', () => {
+test('BankAuthService MFA enrollment and verification', async () => {
   const auth = new BankAuthService('test-mfa-secret');
   const userId = 'operator:test@helios.aic';
 
   // Enroll MFA
-  const enrollment = auth.beginMFAEnrollment(userId);
+  const enrollment = await auth.beginMFAEnrollment(userId);
   assert.ok(enrollment.secret, 'MFA secret should be returned');
   assert.ok(enrollment.otpAuthUrl, 'OTP auth URL should be returned');
   assert.ok(enrollment.recoveryCodes, 'Recovery codes should be returned');
   assert.equal(enrollment.recoveryCodes.length, 8, 'Should have 8 recovery codes');
 
   // The authenticator secret must not become active until a valid code confirms setup.
-  assert.equal(auth.isMFAEnrolled(userId), false);
-  assert.equal(auth.confirmMFAEnrollment(userId, '000000'), false);
+  assert.equal(await auth.isMFAEnrolled(userId), false);
+  assert.equal(await auth.confirmMFAEnrollment(userId, '000000'), false);
   const code = generateTotp(enrollment.secret, Math.floor(Date.now() / 30000));
-  assert.equal(auth.confirmMFAEnrollment(userId, code), true);
-  assert.equal(auth.isMFAEnrolled(userId), true);
+  assert.equal(await auth.confirmMFAEnrollment(userId, code), true);
+  assert.equal(await auth.isMFAEnrolled(userId), true);
 
   // Generate a valid TOTP code for current window
-  assert.equal(auth.verifyMFA(userId, code), false, 'A TOTP step must not be reusable');
-  assert.equal(auth.verifyMFA(userId, '000000'), false, 'Invalid TOTP code should be rejected');
+  assert.equal(await auth.verifyMFA(userId, code), false, 'A TOTP step must not be reusable');
+  assert.equal(await auth.verifyMFA(userId, '000000'), false, 'Invalid TOTP code should be rejected');
 
   // Recovery codes are single-use
   const recoveryCode = enrollment.recoveryCodes[0];
-  assert.equal(auth.verifyMFA(userId, recoveryCode), true, 'First recovery code use should succeed');
-  assert.equal(auth.verifyMFA(userId, recoveryCode), false, 'Second recovery code use should fail');
+  assert.equal(await auth.verifyMFA(userId, recoveryCode), true, 'First recovery code use should succeed');
+  assert.equal(await auth.verifyMFA(userId, recoveryCode), false, 'Second recovery code use should fail');
 });
 
 function generateTotp(base32Secret: string, step: number): string {
@@ -240,10 +240,10 @@ test('BankAuthService session fixation protection', () => {
 test('password login with MFA issues only an opaque one-time challenge until MFA succeeds', async () => {
   const auth = new BankAuthService('test-mfa-login-secret');
   auth.claimFirstRunAdmin({ email: 'mfa@helios.aic', password: 'strong-password' });
-  const enrollment = auth.beginMFAEnrollment('operator:mfa@helios.aic');
+  const enrollment = await auth.beginMFAEnrollment('operator:mfa@helios.aic');
   const enrollmentStep = Math.floor(Date.now() / 30000);
   const enrollmentCode = generateTotp(enrollment.secret, enrollmentStep);
-  assert.equal(auth.confirmMFAEnrollment('operator:mfa@helios.aic', enrollmentCode), true);
+  assert.equal(await auth.confirmMFAEnrollment('operator:mfa@helios.aic', enrollmentCode), true);
 
   const pending = await auth.loginWithPassword({ email: 'mfa@helios.aic', password: 'strong-password' });
   assert.equal(pending.mfaRequired, true);
@@ -251,11 +251,11 @@ test('password login with MFA issues only an opaque one-time challenge until MFA
   assert.ok(pending.mfaChallengeId);
   assert.equal(auth.verifyBearerToken(`Bearer ${pending.token}`), null);
 
-  assert.throws(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: '000000' }));
+  await assert.rejects(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: '000000' }));
   const loginCode = generateTotp(enrollment.secret, enrollmentStep + 1);
-  const completed = auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode });
+  const completed = await auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode });
   assert.ok(auth.verifyBearerToken(`Bearer ${completed.token}`));
-  assert.throws(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode }));
+  await assert.rejects(() => auth.completeMFALogin({ challengeId: pending.mfaChallengeId!, mfaCode: loginCode }));
 });
 
 test('BankAuthService requires a strong persistent signing secret in production', () => {

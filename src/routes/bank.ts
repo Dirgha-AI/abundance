@@ -179,7 +179,7 @@ export function createBankRouter(
       if (!(await auth.verifyPasswordForMFAEnrollment(email, String(body.password ?? '')))) {
         return c.json({ error: 'Invalid credentials or account locked.' }, 401);
       }
-      return c.json(auth.beginMFAEnrollment(userId), 201);
+      return c.json(await auth.beginMFAEnrollment(userId), 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }
@@ -193,7 +193,7 @@ export function createBankRouter(
     if (!(await auth.verifyPasswordForMFAEnrollment(email, String(body.password ?? '')))) {
       return c.json({ error: 'Invalid credentials or account locked.' }, 401);
     }
-    const enrolled = auth.confirmMFAEnrollment(`operator:${email}`, String(body.mfaCode ?? ''));
+    const enrolled = await auth.confirmMFAEnrollment(`operator:${email}`, String(body.mfaCode ?? ''));
     return enrolled
       ? c.json({ enrolled: true }, 200)
       : c.json({ error: 'Invalid or expired MFA enrollment code.' }, 400);
@@ -204,7 +204,7 @@ export function createBankRouter(
   }), async (c) => {
     try {
       const body = await c.req.json();
-      const result = auth.completeMFALogin({
+      const result = await auth.completeMFALogin({
         challengeId: String(body.challengeId ?? ''),
         mfaCode: String(body.mfaCode ?? ''),
       });

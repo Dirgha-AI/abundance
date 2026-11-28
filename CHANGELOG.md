@@ -32,6 +32,19 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **MFA enrollment and login challenges are shared by every daemon** (`src/db/mfa-store.ts`,
+  `src/db/migrations/011_mfa_state.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Enrollment, the
+  ten-minute pending window and the one-time login challenge were process memory: enrolling on one
+  replica left another unable to verify, a challenge issued by one was unknown to the next, and a
+  restart wiped both. Three tables now hold them, read on every call. Two updates are atomic because
+  two daemons can race them: a recovery code is removed in the statement that matches it, and a TOTP
+  time step is only accepted if it is newer than the recorded one, so a replayed code fails on the
+  second daemon. `beginMFAEnrollment`, `confirmMFAEnrollment`, `verifyMFA`, `isMFAEnrolled`,
+  `completeMFALogin` and the challenge helper are now `async`; routes and tests await them.
+  `tests/security/shared-mfa.test.ts` — 4/4 against real PostgreSQL: verify on B what A confirmed, a
+  replayed TOTP step refused on the second daemon, a recovery code consumed once across both, and a
+  challenge issued during login on A redeemed on B and refused the second time. The first run caught a
+  real bug: `jsonb - bigint` does not exist, so `WITH ORDINALITY`'s index is now cast to `int`.
 - **Access tokens name their signing key, so keys rotate without logging anyone out** (`src/bank/auth.ts`,
   `docs/OPERATIONS.md`). The JWS header now carries `kid`; `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`
   lists every key that may verify, the last one signs, and a token naming an unknown `kid` is refused.
