@@ -40,6 +40,8 @@ contract AbundanceTreasuryEscrow is EIP712 {
         uint256 lastResetDay;
         bool killSwitchActive;
         bool exists;
+        uint256 workerBps;
+        uint256 protocolBps;
     }
 
     struct EscrowJob {
@@ -69,12 +71,25 @@ contract AbundanceTreasuryEscrow is EIP712 {
     uint256 public constant TREASURY_BPS = 1000; // 10%
     uint256 public constant BPS_DENOMINATOR = 10000;
 
+    /// S4 — a job's split is set per entity, inside these ceilings. They are
+    /// immutable: nobody, not even the sponsor and manager together, can raise
+    /// the maximum a worker or the protocol may take. Changing them is a redeploy.
+    uint256 public constant MAX_WORKER_BPS = 8000;   // 80%
+    uint256 public constant MAX_PROTOCOL_BPS = 2500; // 25%
+    /// The treasury keeps at least this much of every job, whatever the policy says.
+    uint256 public constant MIN_TREASURY_BPS = 1000; // 10%
+
     uint256 private _locked = 1;
 
     mapping(bytes32 => EntityPolicy) public entities;
     mapping(bytes32 => EscrowJob) public escrows;
     mapping(bytes32 => mapping(address => bool)) public allowlistedPayees;
     mapping(bytes32 => KillSwitchApproval) public killSwitchApprovals;
+    /// S3 — what each entity has locked in escrow right now, and the total across
+    /// every entity. Together with `solvency()` this is the on-chain statement a
+    /// buyer checks before trusting the contract with treasury money.
+    mapping(bytes32 => uint256) public escrowedByEntity;
+    uint256 public totalEscrowed;
 
     event EntityIncorporated(
         bytes32 indexed entityId,
@@ -126,6 +141,13 @@ contract AbundanceTreasuryEscrow is EIP712 {
         uint256 hotPathCap,
         uint256 nonce
     );
+    event SplitChanged(
+        bytes32 indexed entityId,
+        uint256 workerBps,
+        uint256 protocolBps,
+        uint256 treasuryBps,
+        uint256 nonce
+    );
     event DirectX402SettledWithApproval(
         bytes32 indexed entityId,
         bytes32 indexed paymentId,
@@ -152,6 +174,10 @@ contract AbundanceTreasuryEscrow is EIP712 {
     /// EIP-712 type for a dual-signed cap change (A1.3).
     bytes32 public constant CAP_CHANGE_TYPEHASH = keccak256(
         "CapChange(bytes32 entityId,uint256 perTxCap,uint256 utcDayCap,uint256 hotPathCap,uint256 nonce,uint256 deadline)"
+    );
+    /// EIP-712 type for a dual-signed split change (S4).
+    bytes32 public constant SPLIT_CHANGE_TYPEHASH = keccak256(
+        "SplitChange(bytes32 entityId,uint256 workerBps,uint256 protocolBps,uint256 nonce,uint256 deadline)"
     );
 
     modifier nonReentrant() {
@@ -207,7 +233,9 @@ contract AbundanceTreasuryEscrow is EIP712 {
             utcDaySpent: 0,
             lastResetDay: block.timestamp / 1 days,
             killSwitchActive: false,
-            exists: true
+            exists: true,
+            workerBps: WORKER_BPS,
+            protocolBps: PROTOCOL_BPS
         });
 
         emit EntityIncorporated(entityId, msg.sender, managerAgent, perTxCap, utcDayCap);
@@ -308,6 +336,90 @@ contract AbundanceTreasuryEscrow is EIP712 {
         policy.utcDayCap = utcDayCap;
         policy.hotPathCap = hotPathCap;
         emit CapsChanged(entityId, perTxCap, utcDayCap, hotPathCap, nonce);
+    }
+
+    /**
+     * @notice S4 — set how a settled job is split, signed by the sponsor and the manager.
+     * @dev The ceilings are contract constants, so no signature, quorum or upgrade in
+     *      this contract can take a worker above 80% or the protocol above 25%; the
+     *      treasury always keeps at least 10%.
+     */
+    function setEntitySplit(
+        bytes32 entityId,
+        uint256 workerBps,
+        uint256 protocolBps,
+        uint256 nonce,
+        uint256 deadline,
+        bytes calldata sponsorSignature,
+        bytes calldata managerSignature
+    ) external nonReentrant {
+        EntityPolicy storage policy = entities[entityId];
+        require(policy.exists, "ENTITY_NOT_FOUND");
+        require(workerBps <= MAX_WORKER_BPS, "WORKER_BPS_ABOVE_CEILING");
+        require(protocolBps <= MAX_PROTOCOL_BPS, "PROTOCOL_BPS_ABOVE_CEILING");
+        require(
+            BPS_DENOMINATOR - workerBps - protocolBps >= MIN_TREASURY_BPS,
+            "TREASURY_BELOW_FLOOR"
+        );
+        require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
+        require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+
+        _verifyApprovalSigners(
+            policy,
+            splitChangeDigest(entityId, workerBps, protocolBps, nonce, deadline),
+            sponsorSignature,
+            managerSignature
+        );
+
+        approvalNonceUsed[entityId][nonce] = true;
+        policy.workerBps = workerBps;
+        policy.protocolBps = protocolBps;
+        emit SplitChanged(
+            entityId,
+            workerBps,
+            protocolBps,
+            BPS_DENOMINATOR - workerBps - protocolBps,
+            nonce
+        );
+    }
+
+    /// Digest the sponsor and manager sign to change an entity's settlement split.
+    function splitChangeDigest(
+        bytes32 entityId,
+        uint256 workerBps,
+        uint256 protocolBps,
+        uint256 nonce,
+        uint256 deadline
+    ) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    SPLIT_CHANGE_TYPEHASH,
+                    entityId,
+                    workerBps,
+                    protocolBps,
+                    nonce,
+                    deadline
+                )
+            )
+        );
+    }
+
+    /**
+     * @notice S3 — the contract's treasury statement: what it holds, what it owes
+     *         in locked escrow, and whether the first covers the second.
+     * @dev Anyone can read this before trusting an entity's money to the contract.
+     *      The token balance can exceed the obligations when someone sends tokens
+     *      directly; it must never fall below them.
+     */
+    function solvency()
+        external
+        view
+        returns (uint256 tokenBalance, uint256 obligations, bool solvent)
+    {
+        tokenBalance = tusd8.balanceOf(address(this));
+        obligations = totalEscrowed;
+        solvent = tokenBalance >= obligations;
     }
 
     function _enforcePolicyAndTrackSpend(bytes32 entityId, uint256 amount) internal {
@@ -555,6 +667,8 @@ contract AbundanceTreasuryEscrow is EIP712 {
             outputCommitment: bytes32(0),
             status: EscrowStatus.LOCKED
         });
+        escrowedByEntity[entityId] += amount;
+        totalEscrowed += amount;
 
         emit EscrowLocked(jobId, entityId, worker, amount, deadline);
     }
@@ -564,20 +678,28 @@ contract AbundanceTreasuryEscrow is EIP712 {
         nonReentrant
     {
         EscrowJob storage job = escrows[jobId];
-        require(job.status == EscrowStatus.LOCKED, "NOT_LOCKED");
         EntityPolicy storage policy = entities[job.entityId];
         require(!policy.killSwitchActive, "KILL_SWITCH_ACTIVE");
-        require(
-            msg.sender == job.payer || msg.sender == policy.managerAgent || msg.sender == policy.sponsoringMember,
-            "UNAUTHORIZED_SETTLE"
-        );
+        if (job.status == EscrowStatus.DISPUTED) {
+            // The manager decides a disputed job, for the worker or against it.
+            require(msg.sender == policy.managerAgent, "DISPUTE_NEEDS_MANAGER");
+        } else {
+            require(job.status == EscrowStatus.LOCKED, "NOT_LOCKED");
+            require(
+                msg.sender == job.payer
+                    || msg.sender == policy.managerAgent
+                    || msg.sender == policy.sponsoringMember,
+                "UNAUTHORIZED_SETTLE"
+            );
+        }
         require(outputCommitment != bytes32(0), "EMPTY_COMMITMENT");
 
         job.outputCommitment = outputCommitment;
         job.status = EscrowStatus.SETTLED;
+        _releaseEscrow(job.entityId, job.amount);
 
-        uint256 workerAmount = (job.amount * WORKER_BPS) / BPS_DENOMINATOR;
-        uint256 protocolAmount = (job.amount * PROTOCOL_BPS) / BPS_DENOMINATOR;
+        uint256 workerAmount = (job.amount * policy.workerBps) / BPS_DENOMINATOR;
+        uint256 protocolAmount = (job.amount * policy.protocolBps) / BPS_DENOMINATOR;
         uint256 treasuryAmount = job.amount - workerAmount - protocolAmount;
 
         require(tusd8.transfer(job.worker, workerAmount), "WORKER_PAY_FAILED");
@@ -597,19 +719,37 @@ contract AbundanceTreasuryEscrow is EIP712 {
 
     function refundEscrow(bytes32 jobId) external nonReentrant {
         EscrowJob storage job = escrows[jobId];
-        require(
-            job.status == EscrowStatus.DISPUTED ||
-                (job.status == EscrowStatus.LOCKED && block.timestamp >= job.deadline),
-            "REFUND_NOT_ELIGIBLE"
-        );
         EntityPolicy storage policy = entities[job.entityId];
-        require(
-            msg.sender == job.payer || msg.sender == policy.sponsoringMember,
-            "UNAUTHORIZED_REFUND"
-        );
+
+        if (job.status == EscrowStatus.DISPUTED) {
+            // S3 defect 1 — once a job is disputed, the payer cannot decide it.
+            // Before this, a payer could raise (or sit through) a dispute and then
+            // refund itself, taking back money for work already delivered. The
+            // manager agent is the evaluator and rules on a disputed job; either
+            // outcome leaves the dispute behind it.
+            require(msg.sender == policy.managerAgent, "DISPUTE_NEEDS_MANAGER");
+        } else {
+            require(
+                job.status == EscrowStatus.LOCKED && block.timestamp >= job.deadline,
+                "REFUND_NOT_ELIGIBLE"
+            );
+            // A live deadline that nobody settled belongs to the payer. The
+            // sponsor can also reclaim, so a lost payer key does not freeze it.
+            require(
+                msg.sender == job.payer || msg.sender == policy.sponsoringMember,
+                "UNAUTHORIZED_REFUND"
+            );
+        }
 
         job.status = EscrowStatus.REFUNDED;
+        _releaseEscrow(job.entityId, job.amount);
         require(tusd8.transfer(job.payer, job.amount), "REFUND_FAILED");
         emit EscrowRefunded(jobId, job.payer, job.amount);
+    }
+
+    /// Decrement the per-entity and total escrow obligations of a finished job.
+    function _releaseEscrow(bytes32 entityId, uint256 amount) internal {
+        escrowedByEntity[entityId] -= amount;
+        totalEscrowed -= amount;
     }
 }

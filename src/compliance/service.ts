@@ -11,6 +11,7 @@
 
 import { createHash, randomBytes } from 'crypto';
 import { Pool } from 'pg';
+import { getPool } from '../db/pool.js';
 import { LedgerService } from '../db/ledger.js';
 import { RateLimitStore } from '../db/rate-limit-store.js';
 import { APIKeyStore, KYBStore } from '../db/credential-store.js';
@@ -111,7 +112,7 @@ export class ComplianceService {
   private travelRuleService(): TravelRuleService {
     if (!this.travelRule) {
       const url = process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
-      this.travelRule = new TravelRuleService({ pool: url ? new Pool({ connectionString: url }) : null });
+      this.travelRule = new TravelRuleService({ pool: url ? getPool(url) : null });
     }
     return this.travelRule;
   }

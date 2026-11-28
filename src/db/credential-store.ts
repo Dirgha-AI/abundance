@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { getPool } from './pool.js';
 import type { APIKey, KYBApplication, KYBStatus } from '../compliance/types.js';
 
 /**
@@ -111,7 +112,7 @@ export class APIKeyStore {
 
   constructor(url?: string) {
     const resolved = databaseUrl(url);
-    this.pool = resolved ? new Pool({ connectionString: resolved }) : null;
+    this.pool = resolved ? getPool(resolved) : null;
   }
 
   get durable(): boolean {
@@ -242,7 +243,7 @@ export class KYBStore {
 
   constructor(url?: string) {
     const resolved = databaseUrl(url);
-    this.pool = resolved ? new Pool({ connectionString: resolved }) : null;
+    this.pool = resolved ? getPool(resolved) : null;
   }
 
   get durable(): boolean {

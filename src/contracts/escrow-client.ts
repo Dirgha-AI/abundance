@@ -73,6 +73,9 @@ export interface EscrowPolicy {
   lastResetDay: bigint;
   killSwitchActive: boolean;
   exists: boolean;
+  /** S4 — the job split this entity has set, inside the contract's immutable ceilings. */
+  workerBps: bigint;
+  protocolBps: bigint;
 }
 
 export interface PermissionlessTypedData {
@@ -217,6 +220,8 @@ export function createEscrowClient(options: EscrowClientOptions) {
         bigint,
         boolean,
         boolean,
+        bigint,
+        bigint,
       ];
       const [
         sponsoringMember,
@@ -229,6 +234,8 @@ export function createEscrowClient(options: EscrowClientOptions) {
         lastResetDay,
         killSwitchActive,
         exists,
+        workerBps,
+        protocolBps,
       ] = raw;
       return {
         sponsoringMember,
@@ -241,7 +248,27 @@ export function createEscrowClient(options: EscrowClientOptions) {
         lastResetDay,
         killSwitchActive,
         exists,
+        workerBps,
+        protocolBps,
       };
+    },
+
+    /**
+     * S3 — the contract's treasury statement: what it holds against what it owes in
+     * locked escrow. `solvent` is false only if the balance no longer covers it.
+     */
+    async getSolvency(): Promise<{
+      tokenBalance: bigint;
+      obligations: bigint;
+      solvent: boolean;
+    }> {
+      const [tokenBalance, obligations, solvent] = (await publicClient.readContract({
+        address,
+        abi: abundanceTreasuryEscrowAbi,
+        functionName: 'solvency',
+        args: [],
+      })) as unknown as readonly [bigint, bigint, boolean];
+      return { tokenBalance, obligations, solvent };
     },
 
     /** Lock a task escrow; the caller must have approved the escrow for `amount`. */

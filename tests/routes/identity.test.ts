@@ -8,7 +8,8 @@
  * verification failure answered with a 401 and no token.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -291,9 +292,31 @@ describe('Identity routes — passkeys and OIDC', () => {
   let adminToken: string;
   let adminSubject: string;
 
+  // /api/auth/setup is rate limited per client IP (5 requests a minute, then a
+  // 30-minute block) and that window is durable once DATABASE_URL is set. A fixed
+  // IP would block the sixth test in this file and every run for the next half
+  // hour, so each test gets its own client address and the rows are deleted after.
+  const runId = randomUUID();
+  let clientIp: string;
+
+  afterAll(async () => {
+    const url = process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
+    if (!url) return;
+    const { Pool } = await import('pg');
+    const pool = new Pool({ connectionString: url });
+    try {
+      await pool.query('DELETE FROM rate_limit_windows WHERE identifier LIKE $1', [
+        `auth_setup:test-${runId}%`,
+      ]);
+    } finally {
+      await pool.end();
+    }
+  });
+
   beforeEach(async () => {
     process.env.WEBAUTHN_RP_ID = RP_ID;
     process.env.WEBAUTHN_ORIGIN = ORIGIN;
+    clientIp = `test-${runId}-${randomUUID()}`;
 
     auth = new BankAuthService('test-identity-secret');
     identity = new EnterpriseIdentityService(auth);
@@ -304,7 +327,7 @@ describe('Identity routes — passkeys and OIDC', () => {
 
     const setupRes = await app.request('/api/auth/setup', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': clientIp },
       body: JSON.stringify({
         email: 'admin@helios.aic',
         password: 'strong-identity-password',

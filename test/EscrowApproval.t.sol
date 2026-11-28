@@ -167,7 +167,7 @@ contract EscrowApprovalTest is Test {
         );
         _rotate(newManager, newBeneficiary, 100);
 
-        (,, address beneficiary,,,,,,,) = escrow.entities(ENTITY);
+        (,, address beneficiary,,,,,,,,,) = escrow.entities(ENTITY);
         assertEq(beneficiary, newBeneficiary);
     }
 

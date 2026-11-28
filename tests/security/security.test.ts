@@ -9,7 +9,8 @@
  * tests explicitly assert the simulation behavior and note the production gap.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { generatePrivateKey, privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
 
 // ============================================================================
@@ -1143,10 +1144,33 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
   });
 
   describe('rate limiting', () => {
+    // The store is PostgreSQL whenever DATABASE_URL is set, so a fixed identifier
+    // would inherit a stale window — or a live 15-minute block — from an earlier
+    // run. Namespace every identifier this run and delete the rows it wrote.
+    const run = randomUUID();
+    const written: string[] = [];
+    const key = (suffix: string) => {
+      const identifier = `test:${run}:${suffix}`;
+      written.push(identifier);
+      return identifier;
+    };
+
+    afterAll(async () => {
+      const url = process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
+      if (!url) return;
+      const { Pool } = await import('pg');
+      const pool = new Pool({ connectionString: url });
+      try {
+        await pool.query('DELETE FROM rate_limit_windows WHERE identifier = ANY($1::text[])', [written]);
+      } finally {
+        await pool.end();
+      }
+    });
+
     it('allows requests within limit', async () => {
       const compliance = new ComplianceService({} as any);
       const result = await compliance.checkRateLimit({
-        identifier: 'api_key:test123',
+        identifier: key('api_key:test123'),
         config: { windowMs: 60000, maxRequests: 5, blockDurationMs: 900000 },
       });
       expect(result.allowed).toBe(true);
@@ -1156,16 +1180,13 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
     it('blocks requests exceeding limit', async () => {
       const compliance = new ComplianceService({} as any);
       const config = { windowMs: 60000, maxRequests: 3, blockDurationMs: 900000 };
+      const identifier = key('ip:1.2.3.4');
       for (let i = 0; i < 3; i++) {
         expect(
-          (await compliance.checkRateLimit({ identifier: 'ip:1.2.3.4', config }))
-            .allowed
+          (await compliance.checkRateLimit({ identifier, config })).allowed
         ).toBe(true);
       }
-      const blocked = await compliance.checkRateLimit({
-        identifier: 'ip:1.2.3.4',
-        config,
-      });
+      const blocked = await compliance.checkRateLimit({ identifier, config });
       expect(blocked.allowed).toBe(false);
       expect(blocked.retryAfterMs).toBeGreaterThan(0);
     });
@@ -1175,26 +1196,23 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       try {
         const compliance = new ComplianceService({} as any);
         const config = { windowMs: 50, maxRequests: 1, blockDurationMs: 100 };
+        const identifier = key('ip:reset-test');
         expect(
-          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
-            .allowed
+          (await compliance.checkRateLimit({ identifier, config })).allowed
         ).toBe(true);
         expect(
-          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
-            .allowed
+          (await compliance.checkRateLimit({ identifier, config })).allowed
         ).toBe(false);
 
         // The request window expiring must not clear the longer temporary block.
         vi.advanceTimersByTime(60);
         expect(
-          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
-            .allowed
+          (await compliance.checkRateLimit({ identifier, config })).allowed
         ).toBe(false);
 
         vi.advanceTimersByTime(60);
         expect(
-          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
-            .allowed
+          (await compliance.checkRateLimit({ identifier, config })).allowed
         ).toBe(true);
       } finally {
         vi.useRealTimers();
@@ -1206,10 +1224,11 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       try {
         const compliance = new ComplianceService({} as any);
         const config = { windowMs: 1000, maxRequests: 1, blockDurationMs: 5000 };
-        expect((await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config })).allowed).toBe(true);
-        expect((await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config })).allowed).toBe(false);
+        const identifier = key('ip:block-rollover');
+        expect((await compliance.checkRateLimit({ identifier, config })).allowed).toBe(true);
+        expect((await compliance.checkRateLimit({ identifier, config })).allowed).toBe(false);
         vi.advanceTimersByTime(1100);
-        const stillBlocked = await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config });
+        const stillBlocked = await compliance.checkRateLimit({ identifier, config });
         expect(stillBlocked.allowed).toBe(false);
         expect(stillBlocked.retryAfterMs).toBeGreaterThan(0);
       } finally {

@@ -70,7 +70,7 @@ contract AbundanceTreasuryEscrowTest is Test {
     function testEntityIdsCannotBeClaimedTwice() public {
         vm.prank(address(0xBAD));
         escrow.incorporateEntity(bytes32(uint256(2)), manager, address(0xD00D), 1 ether, 2 ether);
-        (address entitySponsor,,,,,,,,,) = escrow.entities(bytes32(uint256(2)));
+        (address entitySponsor,,,,,,,,,,,) = escrow.entities(bytes32(uint256(2)));
         assertEq(entitySponsor, address(0xBAD));
         vm.expectRevert("ENTITY_EXISTS");
         vm.prank(address(0xBAD2));
@@ -175,18 +175,131 @@ contract AbundanceTreasuryEscrowTest is Test {
         escrow.settleTaskEscrow(job, bytes32(uint256(124)));
     }
 
-    function testDisputedEscrowCanOnlyRefundOnce() public {
+    function testDisputedEscrowIsRefundedOnlyByTheManager() public {
         bytes32 job = bytes32(uint256(33));
         vm.prank(sponsor);
         escrow.lockTaskEscrow(job, ENTITY, worker, 10 ether, block.timestamp + 1 days);
         vm.prank(worker);
         escrow.raiseDispute(job);
+
+        // S3 defect 1: a disputed job is the manager agent's call. Before this the
+        // payer could dispute and then refund itself, keeping work already delivered.
         vm.prank(sponsor);
+        vm.expectRevert("DISPUTE_NEEDS_MANAGER");
+        escrow.refundEscrow(job);
+
+        vm.prank(manager);
         escrow.refundEscrow(job);
         assertEq(token.balanceOf(sponsor), 10_000 ether);
-        vm.prank(sponsor);
+        assertEq(escrow.totalEscrowed(), 0);
+        assertEq(escrow.escrowedByEntity(ENTITY), 0);
+
+        vm.prank(manager);
         vm.expectRevert("REFUND_NOT_ELIGIBLE");
         escrow.refundEscrow(job);
+        assertEq(token.balanceOf(sponsor), 10_000 ether);
+    }
+
+    function testManagerCanSettleADisputedJobForTheWorker() public {
+        bytes32 job = bytes32(uint256(34));
+        vm.prank(sponsor);
+        escrow.lockTaskEscrow(job, ENTITY, worker, 100 ether, block.timestamp + 1 days);
+        vm.prank(worker);
+        escrow.raiseDispute(job);
+
+        vm.prank(sponsor);
+        vm.expectRevert("DISPUTE_NEEDS_MANAGER");
+        escrow.settleTaskEscrow(job, bytes32(uint256(7)));
+
+        vm.prank(manager);
+        escrow.settleTaskEscrow(job, bytes32(uint256(7)));
+        assertEq(token.balanceOf(worker), 70 ether);
+        assertEq(escrow.escrowedByEntity(ENTITY), 0);
+    }
+
+    function testSolvencyStatementCoversEveryLockedEscrow() public {
+        bytes32 job = bytes32(uint256(41));
+        vm.prank(sponsor);
+        escrow.lockTaskEscrow(job, ENTITY, worker, 100 ether, block.timestamp + 1 days);
+
+        (uint256 balance, uint256 obligations, bool solvent) = escrow.solvency();
+        assertEq(balance, 100 ether);
+        assertEq(obligations, 100 ether);
+        assertTrue(solvent);
+        assertEq(escrow.escrowedByEntity(ENTITY), 100 ether);
+
+        // A direct transfer raises the balance and leaves the obligations alone.
+        token.mint(address(escrow), 5 ether);
+        (balance, obligations, solvent) = escrow.solvency();
+        assertEq(balance, 105 ether);
+        assertEq(obligations, 100 ether);
+        assertTrue(solvent);
+
+        vm.prank(manager);
+        escrow.settleTaskEscrow(job, bytes32(uint256(9)));
+        (balance, obligations, solvent) = escrow.solvency();
+        assertEq(balance, 5 ether);
+        assertEq(obligations, 0);
+        assertTrue(solvent);
+        assertEq(escrow.escrowedByEntity(ENTITY), 0);
+    }
+
+    function testRefundClearsTheEntityObligation() public {
+        bytes32 job = bytes32(uint256(42));
+        vm.prank(sponsor);
+        escrow.lockTaskEscrow(job, ENTITY, worker, 40 ether, block.timestamp + 1 days);
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(sponsor);
+        escrow.refundEscrow(job);
+        assertEq(escrow.escrowedByEntity(ENTITY), 0);
+        assertEq(escrow.totalEscrowed(), 0);
+        (, , bool solvent) = escrow.solvency();
+        assertTrue(solvent);
+    }
+
+    function testEntitySplitIsDualSignedAndBoundedByImmutableCeilings() public {
+        uint256 nonce = 77;
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.splitChangeDigest(ENTITY, 8000, 1000, nonce, deadline);
+
+        // Ceilings first: no signature, however valid, can cross them.
+        vm.expectRevert("WORKER_BPS_ABOVE_CEILING");
+        escrow.setEntitySplit(
+            ENTITY, 8001, 1000, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+        vm.expectRevert("PROTOCOL_BPS_ABOVE_CEILING");
+        escrow.setEntitySplit(
+            ENTITY, 7000, 2501, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+        vm.expectRevert("TREASURY_BELOW_FLOOR");
+        escrow.setEntitySplit(
+            ENTITY, 8000, 1500, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+
+        // One signer is not enough.
+        vm.expectRevert("UNAUTHORIZED");
+        escrow.setEntitySplit(
+            ENTITY, 8000, 1000, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(0xBAD, digest)
+        );
+
+        escrow.setEntitySplit(
+            ENTITY, 8000, 1000, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+
+        // The same approval cannot be replayed.
+        vm.expectRevert("NONCE_USED");
+        escrow.setEntitySplit(
+            ENTITY, 8000, 1000, nonce, deadline, _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+
+        bytes32 job = bytes32(uint256(43));
+        vm.prank(sponsor);
+        escrow.lockTaskEscrow(job, ENTITY, worker, 100 ether, block.timestamp + 1 days);
+        vm.prank(manager);
+        escrow.settleTaskEscrow(job, bytes32(uint256(10)));
+        assertEq(token.balanceOf(worker), 80 ether);
+        assertEq(token.balanceOf(protocolFee), 10 ether);
+        assertEq(token.balanceOf(treasuryFee), 10 ether);
     }
 
     function testManagerAloneCannotAddPayee() public {
@@ -245,10 +358,10 @@ contract AbundanceTreasuryEscrowTest is Test {
     }
 
     function _killSwitchActive() internal view returns (bool active) {
-        (,,,,,,,, active,) = escrow.entities(ENTITY);
+        (,,,,,,,, active,,,) = escrow.entities(ENTITY);
     }
 
     function _utcDaySpent() internal view returns (uint256 spent) {
-        (,,,,,, spent,,,) = escrow.entities(ENTITY);
+        (,,,,,, spent,,,,,) = escrow.entities(ENTITY);
     }
 }

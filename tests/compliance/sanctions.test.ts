@@ -8,6 +8,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import {
   SanctionsScreener,
@@ -332,8 +333,12 @@ describe('SANCTIONS_* configuration', () => {
 });
 
 describe('ComplianceService sanctions wiring', () => {
+  // The KYB store is PostgreSQL when DATABASE_URL is set, so applications written by
+  // other suites — or by an earlier run of this file — survive between tests. Every
+  // entity here is namespaced to this run, and the checks below look only at it.
+  const runId = randomUUID();
   const kybInput = {
-    entityId: 'ent-1',
+    entityId: `ent-sanctions-${runId}`,
     legalName: 'Rotenberg Holdings Ltd',
     taxId: '00-0000000',
     incorporationJurisdiction: 'Delaware AIC',
@@ -361,7 +366,9 @@ describe('ComplianceService sanctions wiring', () => {
       ScreeningUnavailableError
     );
 
-    expect(await compliance.listKYBApplications()).toHaveLength(0);
+    expect(
+      (await compliance.listKYBApplications()).filter((a) => a.entityId === kybInput.entityId)
+    ).toHaveLength(0);
     const refusals = compliance.getEvents({ eventType: 'sanctions_unavailable' });
     expect(refusals).toHaveLength(1);
     expect(refusals[0].outcome).toBe('blocked');

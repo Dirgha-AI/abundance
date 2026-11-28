@@ -13,7 +13,8 @@
  * Run with: npx vitest run tests/routes/
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { AbundanceBankEngine } from '../../src/bank/engine.js';
 import { BankAuthService } from '../../src/bank/auth.js';
 import { ComplianceService } from '../../src/compliance/service.js';
@@ -64,6 +65,26 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
   let adminToken: string;
   let csrfToken: string;
 
+  // /api/auth/setup allows 5 requests a minute per client IP and then blocks that
+  // IP for 30 minutes; with DATABASE_URL set those counters are durable. A fixed
+  // IP would block this file's sixth test and every run after it, so each test
+  // uses its own address and the rows are removed when the file finishes.
+  const runId = randomUUID();
+
+  afterAll(async () => {
+    const url = process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
+    if (!url) return;
+    const { Pool } = await import('pg');
+    const pool = new Pool({ connectionString: url });
+    try {
+      await pool.query('DELETE FROM rate_limit_windows WHERE identifier LIKE $1', [
+        `auth_setup:test-${runId}%`,
+      ]);
+    } finally {
+      await pool.end();
+    }
+  });
+
   beforeEach(async () => {
     bank = AbundanceBankEngine.withDemoState();
     auth = new BankAuthService('test-integration-secret');
@@ -73,7 +94,10 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
     // Claim first-run admin and get a bearer token + CSRF token
     const setupRes = await app.request('/api/auth/setup', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': `test-${runId}-${randomUUID()}`,
+      },
       body: JSON.stringify({
         email: 'admin@helios.aic',
         password: 'strong-integration-password',

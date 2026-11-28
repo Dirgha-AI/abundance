@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { getPool } from './pool.js';
 
 /**
  * A4.2 — one rate limit for every replica, and one that outlives the process.
@@ -60,7 +61,7 @@ export class RateLimitStore {
 
   constructor(databaseUrl?: string) {
     const url = databaseUrl ?? process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
-    this.pool = url ? new Pool({ connectionString: url }) : null;
+    this.pool = url ? getPool(url) : null;
   }
 
   get durable(): boolean {

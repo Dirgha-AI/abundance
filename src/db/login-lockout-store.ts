@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { getPool } from './pool.js';
 
 /**
  * A4.2b — an account lockout every daemon agrees on.
@@ -47,7 +48,7 @@ export class LoginLockoutStore {
 
   constructor(options: { maxAttempts: number; lockoutMs: number; url?: string }) {
     const url = options.url ?? process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
-    this.pool = url ? new Pool({ connectionString: url }) : null;
+    this.pool = url ? getPool(url) : null;
     this.maxAttempts = options.maxAttempts;
     this.lockoutMs = options.lockoutMs;
   }

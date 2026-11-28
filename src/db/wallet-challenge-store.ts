@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { getPool } from './pool.js';
 
 /**
  * A4.1d — wallet sign-in challenges shared by every daemon.
@@ -46,7 +47,7 @@ export class WalletChallengeStore {
 
   constructor(url?: string) {
     const resolved = url ?? process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
-    this.pool = resolved ? new Pool({ connectionString: resolved }) : null;
+    this.pool = resolved ? getPool(resolved) : null;
   }
 
   get durable(): boolean {

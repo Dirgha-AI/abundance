@@ -98,6 +98,22 @@ logout on one daemon is refused by the others and stays refused across a restart
 no `DATABASE_URL` the mirror stays in process memory and none of this survives a
 restart — acceptable for a single local daemon, not for a deployment.
 
+## Database connections (A4.1d)
+
+Every long-lived store — rate limits, lockouts, sessions, API keys, KYB, MFA,
+wallet challenges, refresh tokens, OIDC ceremony state, multisig proposals,
+travel rule, the x402 replay registry — shares **one pool per `DATABASE_URL`**
+(`src/db/pool.ts`). `PG_POOL_MAX` sets its size; the default is 5.
+
+```bash
+# A daemon with 12 stores opens 5 connections, not 120.
+export PG_POOL_MAX=10
+```
+
+Size it as `PG_POOL_MAX × daemons ≤ max_connections`, minus headroom for backups
+and `psql`. The ledger, the auth session store and the DAO open their own pool
+because they call `end()`; closing a shared pool would cut off every other store.
+
 ## Rate limits (A4.2)
 
 Counters and blocks live in `rate_limit_windows`, one row per identifier, locked

@@ -20,6 +20,23 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Fixed
 
+- **A payer could dispute a delivered job and refund itself** (`contracts/AbundanceTreasuryEscrow.sol`).
+  `settleTaskEscrow` and `refundEscrow` on a `DISPUTED` job now require
+  `msg.sender == policy.managerAgent` (`DISPUTE_NEEDS_MANAGER`); before, the payer passed both checks,
+  so it could take the work, dispute, and reclaim the funds. Undisputed timeouts still refund to the
+  payer or the sponsoring member. `testEscrowLockSettleConservesFundsAndPreventsDuplicateSettlement`
+  and `testRefundClearsTheEntityObligation` cover the paths.
+- **The escrow could be insolvent per entity with nothing to check it against.** Locked funds were
+  tracked only in aggregate, so an entity's escrows could be unbacked while the totals looked fine, and
+  a caller had no way to ask. `lockTaskEscrow` now adds to `escrowedByEntity[entityId]` and
+  `totalEscrowed`; settlement and refund subtract from both; `solvency()` returns
+  `(tokenBalance, obligations, solvent)` from `tUSD8.balanceOf(this)` against `totalEscrowed`.
+  `testSolvencyStatementCoversEveryLockedEscrow` exercises it with two entities' jobs.
+- **Every durable store opened its own PostgreSQL pool.** A daemon runs a dozen of them and the test
+  suite builds dozens more, which reached `max_connections` and failed with "sorry, too many clients
+  already". The long-lived stores now share one pool per database URL (`src/db/pool.ts`,
+  `PG_POOL_MAX`, default 5); stores that close their pool (the ledger, the session store, the DAO)
+  keep their own.
 - **The audit-chain migration could not be applied to a fresh database** (`src/db/migrations/003_audit.sql`).
   It used `digest()` without creating `pgcrypto`, so a restore rehearsal on a brand-new database failed at
   migration 003. The migration now creates the extension itself, which is what `scripts/backup-db.sh verify`
@@ -32,6 +49,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **An entity's settlement split is configurable, inside ceilings it cannot
+  outgrow** (`contracts/AbundanceTreasuryEscrow.sol`, `setEntitySplit`). The split
+  was three `constant`s for every entity; it is now per entity, set at
+  `incorporateEntity` to 70/20/10 and changed only by an EIP-712 approval signed
+  by both the sponsor and the manager agent. The ceilings — worker ≤ 80%,
+  protocol ≤ 25%, treasury ≥ 10% — are `constant`, so no key, alone or in
+  agreement, can move them; raising them is a redeploy.
+  `testEntitySplitIsDualSignedAndBoundedByImmutableCeilings` asserts the
+  dual signature, the out-of-range refusals, and that settlement pays at the
+  entity's own split. `src/contracts/escrow-abi.ts` and `escrow-client.ts` are
+  regenerated from the new ABI.
 - **Every treasury payment is decided by a versioned Cedar policy set, and the
   decision names the rules that made it** (`src/policy/cedar.ts`,
   `AbundanceBankEngine.evaluateOutboundPolicy`, migration `015_policy_evidence.sql`).

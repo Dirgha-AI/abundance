@@ -195,14 +195,16 @@ channel fails that test. A control that requires a second party who is not in th
 ## What is true today, and what is not
 
 Enforced in code now: the kill switch and the caps above, the optional allowlist, entity scoping,
-EIP-712 verification of custody approvals (bound to chain id, escrow, nonce and deadline), escrow caps
-and the 70/20/10 split, the ledger and the audit chain.
+EIP-712 verification of custody approvals (bound to chain id, escrow, nonce and deadline), escrow caps,
+per-entity solvency accounting the contract will answer, and each entity's split (70/20/10 by default)
+inside ceilings no key can raise, the ledger and the audit chain.
 
-Not yet: cap and allowlist changes still take one authorized approver; the on-chain payment entry point
-is guarded by a single sponsor-or-manager key, so two-party control is on the freeze and not yet on the
-payment; the `paymentId` registry is process memory, not durable storage; there is no third-party
-audit, no penetration test and no SOC 2. All of it is itemised on the security page, with the file that
-shows it.
+Not yet: off chain, `updateEntityPolicy` still takes one authorized approver for cap and allowlist
+changes (on chain those two now need a sponsor and a manager signature); the direct on-chain payment
+call `settleX402Payment` is guarded by a single sponsor-or-manager key, with the dual-signed
+`settleX402PaymentWithApproval` beside it; with `DATABASE_URL` set the `paymentId` registry is durable
+in PostgreSQL, without it, process memory; there is no third-party audit, no penetration test and no
+SOC 2. All of it is itemised on the security page, with the file that shows it.
 
 We publish the gap list because a spend control that overstates itself is worse than none: it moves the
 risk from the agent to the person who believed the page.
@@ -463,15 +465,19 @@ again in the engine when it names entity B.
 
 ## Where the control is thinner than the paragraph above
 
-Cap and allowlist changes take one authorized approver today. An agent that obtains that session — for
-example through a compromised operator token — can raise its own ceiling without a second party. That is
-the exact failure the design exists to prevent, and it is not closed: approver quorum on policy changes
-is roadmap, and it is the first item we would build for an agent-company pilot.
+Cap and allowlist changes take one authorized approver off chain today. An agent that obtains that
+session — for example through a compromised operator token — can raise its own ceiling without a
+second party. That is the exact failure the design exists to prevent, and it is not closed in
+`updateEntityPolicy`: the on-chain `setCaps` and `setPayeeAllowlist` do require a sponsor plus a manager
+signature (EIP-712), but the engine's own policy store does not. Approver quorum on off-chain policy
+changes is roadmap, and it is the first item we would build for an agent-company pilot.
 
 On chain, the direct payment entry point (`settleX402Payment`) is guarded by `onlySponsorOrManager`, one
-key. The two-party structure is real on the freeze and on the escrow's own dual-control path, not yet on
-the payment call. A Safe threshold or an `ecrecover` of a sponsor-plus-manager pair in front of that
-function is the fix, and it is scheduled before any pilot with funds.
+key. `settleX402PaymentWithApproval` takes the same payment with a sponsor and a manager signature, so
+two-party control is available on the payment call as well as on the freeze and the escrow's
+dual-control path; the single-key call remains for callers that have not adopted it. A Safe threshold in
+front of the single-key function is the remaining hardening step, and it is scheduled before any pilot
+with funds.
 
 Both statements are on `/security` in the same words. We would rather lose the deal to a reader who
 checked than win it to one who did not.
@@ -1231,11 +1237,11 @@ research file named beside it.
 
 | # | Claim as published | Where | Backing | Status |
 |---|---|---|---|---|
-| 33 | The on-chain payment entry points are guarded by a single sponsor-or-manager key and the contracts verify no signature | S, A, C | contract `onlySponsorOrManager`; no `ecrecover` or `ECDSA` under `contracts/` | not-yet (stated as open) |
-| 34 | The `paymentId` non-reuse registry is process memory, and the new replay registry shares that limit | S | `src/payments/onchain-verifier.ts`; `src/payments/x402-replay.ts`; `docs/X402.md` | not-yet (stated as open) |
-| 35 | Cap and allowlist changes require one authorized approver, not two | S, A, R | `src/bank/engine.ts` `updateEntityPolicy` | not-yet (stated as open) |
+| 33 | The on-chain payment entry points are guarded by a single sponsor-or-manager key and the contracts verify no signature | S, A, C | old text: contract `onlySponsorOrManager` and no `ecrecover`/`ECDSA` under `contracts/`. Now false: `settleX402PaymentWithApproval`, `setCaps`, `setPayeeAllowlist`, `rotateRoles` and `setEntitySplit` all recover an EIP-712 sponsor+manager pair (`test/EscrowApproval.t.sol`). `settleX402Payment` remains single-key by design | corrected — the single-key function remains, the statement about signatures was wrong |
+| 34 | The `paymentId` non-reuse registry is process memory, and the new replay registry shares that limit | S | old text: `src/payments/onchain-verifier.ts`; `src/payments/x402-replay.ts`. Now: `PostgresX402ReplayRegistry` keeps claims in `x402_payment_claims` when `DATABASE_URL` is set and a restart no longer re-opens a consumed id; without it, the in-process registry remains (`tests/payments/x402-replay.test.ts`) | corrected — durable with `DATABASE_URL`, process memory without it |
+| 35 | Cap and allowlist changes require one authorized approver, not two | S, A, R | `src/bank/engine.ts` `updateEntityPolicy` still needs one `entity:update_policy` session; on chain, `setCaps` and `setPayeeAllowlist` recover a sponsor+manager pair (`test/EscrowApproval.t.sol`) | open off chain only — the engine's policy store has no second signature |
 | 36 | The payee-trust check compares against a default of 90 and seed constants; the ERC-8004 registries are now interface-compatible and the client is tested, but the engine does not call the client | S | `src/bank/engine.ts`; `contracts/erc8004/`; `src/erc8004/client.ts` | not-yet (stated as open) |
-| 37 | The escrow allows dispute-then-refund after delivery, has no expiry refund, and keeps no per-entity accounting | S, R, C | contract; `docs/research/VERDICTS.md` §2.1 | not-yet (stated as open) |
+| 37 | The escrow allows dispute-then-refund after delivery, has no expiry refund, and keeps no per-entity accounting | S, R, C | old text: contract; `docs/research/VERDICTS.md` §2.1. All three are fixed: refund needs `DISPUTED` or expiry, settle needs `LOCKED`, a disputed job is decided only by the manager agent (`DISPUTE_NEEDS_MANAGER`), and `escrowedByEntity` + `solvency()` give the per-entity statement (`test/AbundanceTreasuryEscrow.t.sol`, 17/17) | corrected — closed |
 | 38 | Custody execution writes a synthetic transaction hash and broadcasts nothing; the MPC layer is a simulation | S | `src/custody/two-of-three.ts` `executeProposal`; `src/mpc/lit-client.ts` | not-yet (stated as open) |
 | 39 | Session-key on-chain submission builds a random hash and returns success without submitting a UserOperation | S | `src/account-abstraction/smart-account.ts` `sendUserOperation` | not-yet (stated as open) |
 | 40 | The audit export to immutable storage counts rows and does not upload them | S, P | `src/db/ledger.ts` `streamAuditToWorm` | not-yet (stated as a seam) |

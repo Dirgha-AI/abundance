@@ -15,9 +15,27 @@ import { LedgerService } from '../../src/db/ledger.js';
 
 const url = process.env.TEST_DATABASE_URL ?? '';
 const durable = url.length > 0;
-if (durable) process.env.DATABASE_URL = url;
 
-const pool = durable ? new Pool({ connectionString: url }) : null;
+/**
+ * The suite builds its own schema. It re-applies 003_audit.sql, which fails against a
+ * database where 004 has already replaced the integrity view with a wider one ("cannot
+ * drop columns from view"), and it TRUNCATEs the audit table, which would delete rows a
+ * suite running beside it is asserting on. A private schema gives it a fresh table and
+ * keeps the truncation to itself.
+ */
+const SCHEMA = 's2_audit_chain';
+
+function inSchema(connectionString: string): string {
+  const parsed = new URL(connectionString);
+  parsed.searchParams.set('options', `-c search_path=${SCHEMA},public`);
+  return parsed.toString();
+}
+
+const schemaUrl = durable ? inSchema(url) : '';
+// LedgerService reads DATABASE_URL at construction, so point it at the same schema.
+if (durable) process.env.DATABASE_URL = schemaUrl;
+
+const pool = durable ? new Pool({ connectionString: schemaUrl }) : null;
 
 function migration(name: string): string {
   return readFileSync(
@@ -39,6 +57,7 @@ function event(index: number) {
 
 describe.skipIf(!durable)('S2 — concurrent appends keep the audit chain linear', () => {
   beforeAll(async () => {
+    await pool!.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
     await pool!.query(migration('003_audit.sql'));
     await pool!.query(migration('004_audit_chain.sql'));
   });
@@ -48,6 +67,7 @@ describe.skipIf(!durable)('S2 — concurrent appends keep the audit chain linear
   });
 
   afterAll(async () => {
+    await pool?.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
     await pool?.end();
   });
 

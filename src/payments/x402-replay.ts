@@ -35,6 +35,7 @@
  */
 
 import { Pool, type PoolClient } from 'pg';
+import { getPool } from '../db/pool.js';
 
 export interface X402Reservation {
   /** Keep the reservation: the payment was credited. */
@@ -196,7 +197,7 @@ export class PostgresX402ReplayRegistry implements X402ReplayStore {
  */
 export function createX402ReplayRegistry(env: NodeJS.ProcessEnv = process.env): X402ReplayStore {
   const url = env.DATABASE_URL || env.NEON_DATABASE_URL;
-  if (url) return new PostgresX402ReplayRegistry(new Pool({ connectionString: url }));
+  if (url) return new PostgresX402ReplayRegistry(getPool(url));
   return new X402ReplayRegistry();
 }
 

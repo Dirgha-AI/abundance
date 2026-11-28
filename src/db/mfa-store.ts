@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { getPool } from './pool.js';
 
 /**
  * A4.1c — MFA state that every daemon agrees on.
@@ -112,7 +113,7 @@ export class MFAStore {
 
   constructor(url?: string) {
     const resolved = databaseUrl(url);
-    this.pool = resolved ? new Pool({ connectionString: resolved }) : null;
+    this.pool = resolved ? getPool(resolved) : null;
   }
 
   get durable(): boolean {
