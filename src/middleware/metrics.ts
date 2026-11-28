@@ -46,7 +46,7 @@ export function metricsEndpoint() {
   return async (c: any) => {
     // Update operational gauges before scrape
     updateOperationalGauges({
-      blockedIdentifiers: complianceService.getBlockedIdentifierCount(),
+      blockedIdentifiers: await complianceService.getBlockedIdentifierCount(),
       secretsNeedsRotation: secretsVault.needsRotation(),
     });
     const metrics = await registry.metrics();

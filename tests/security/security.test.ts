@@ -1143,9 +1143,9 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
   });
 
   describe('rate limiting', () => {
-    it('allows requests within limit', () => {
+    it('allows requests within limit', async () => {
       const compliance = new ComplianceService({} as any);
-      const result = compliance.checkRateLimit({
+      const result = await compliance.checkRateLimit({
         identifier: 'api_key:test123',
         config: { windowMs: 60000, maxRequests: 5, blockDurationMs: 900000 },
       });
@@ -1153,16 +1153,16 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       expect(result.remaining).toBe(4);
     });
 
-    it('blocks requests exceeding limit', () => {
+    it('blocks requests exceeding limit', async () => {
       const compliance = new ComplianceService({} as any);
       const config = { windowMs: 60000, maxRequests: 3, blockDurationMs: 900000 };
       for (let i = 0; i < 3; i++) {
         expect(
-          compliance.checkRateLimit({ identifier: 'ip:1.2.3.4', config })
+          (await compliance.checkRateLimit({ identifier: 'ip:1.2.3.4', config }))
             .allowed
         ).toBe(true);
       }
-      const blocked = compliance.checkRateLimit({
+      const blocked = await compliance.checkRateLimit({
         identifier: 'ip:1.2.3.4',
         config,
       });
@@ -1170,30 +1170,30 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       expect(blocked.retryAfterMs).toBeGreaterThan(0);
     });
 
-    it('keeps the temporary block until its block duration expires', () => {
+    it('keeps the temporary block until its block duration expires', async () => {
       vi.useFakeTimers();
       try {
         const compliance = new ComplianceService({} as any);
         const config = { windowMs: 50, maxRequests: 1, blockDurationMs: 100 };
         expect(
-          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
             .allowed
         ).toBe(true);
         expect(
-          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
             .allowed
         ).toBe(false);
 
         // The request window expiring must not clear the longer temporary block.
         vi.advanceTimersByTime(60);
         expect(
-          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
             .allowed
         ).toBe(false);
 
         vi.advanceTimersByTime(60);
         expect(
-          compliance.checkRateLimit({ identifier: 'ip:reset-test', config })
+          (await compliance.checkRateLimit({ identifier: 'ip:reset-test', config }))
             .allowed
         ).toBe(true);
       } finally {
@@ -1201,17 +1201,20 @@ describe('ComplianceService — Rate Limiting & WAF', () => {
       }
     });
 
-    it('keeps a block active after the rate window rolls over', () => {
+    it('keeps a block active after the rate window rolls over', async () => {
       vi.useFakeTimers();
-      const compliance = new ComplianceService({} as any);
-      const config = { windowMs: 1000, maxRequests: 1, blockDurationMs: 5000 };
-      expect(compliance.checkRateLimit({ identifier: 'ip:block-rollover', config }).allowed).toBe(true);
-      expect(compliance.checkRateLimit({ identifier: 'ip:block-rollover', config }).allowed).toBe(false);
-      vi.advanceTimersByTime(1100);
-      const stillBlocked = compliance.checkRateLimit({ identifier: 'ip:block-rollover', config });
-      expect(stillBlocked.allowed).toBe(false);
-      expect(stillBlocked.retryAfterMs).toBeGreaterThan(0);
-      vi.useRealTimers();
+      try {
+        const compliance = new ComplianceService({} as any);
+        const config = { windowMs: 1000, maxRequests: 1, blockDurationMs: 5000 };
+        expect((await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config })).allowed).toBe(true);
+        expect((await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config })).allowed).toBe(false);
+        vi.advanceTimersByTime(1100);
+        const stillBlocked = await compliance.checkRateLimit({ identifier: 'ip:block-rollover', config });
+        expect(stillBlocked.allowed).toBe(false);
+        expect(stillBlocked.retryAfterMs).toBeGreaterThan(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

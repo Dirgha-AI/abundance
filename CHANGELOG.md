@@ -20,6 +20,18 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **One rate limit for every replica, and one a restart remembers** (`src/db/rate-limit-store.ts`,
+  `src/db/migrations/007_rate_limit_windows.sql`, `src/compliance/service.ts`,
+  `src/compliance/middleware.ts`, `src/routes/bank.ts`, `src/middleware/metrics.ts`). The counter and
+  the temporary block moved from a per-process `Map` into `rate_limit_windows`; each hit takes the
+  row `FOR UPDATE` inside a transaction so two daemons cannot both spend the same slot, and a restart
+  reads the blocks back. No new dependency was added (`rate-limiter-flexible` is not used — the
+  algorithm is 40 lines and keeps the existing window/block semantics). `checkRateLimit` is now
+  `async`: every caller awaits it. Without `DATABASE_URL` the same algorithm runs over a local map,
+  so single-process and test setups keep working; `RateLimitStore.durable` says which mode is live.
+  `tests/compliance/shared-rate-limit.test.ts` runs two stores on one database and a third standing
+  in for a restart.
+
 - **A logout is durable and shared, not a memory in one process** (`src/db/session-store.ts`,
   `src/db/migrations/006_auth_sessions.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Access
   tokens stay self-contained (HMAC + claims, checked without I/O), but the revocation set they are

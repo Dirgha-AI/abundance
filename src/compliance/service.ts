@@ -11,6 +11,7 @@
 
 import { createHash, randomBytes } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
+import { RateLimitStore } from '../db/rate-limit-store.js';
 import { recordRateLimitViolation } from '../metrics/registry.js';
 import {
   SanctionsScreener,
@@ -53,7 +54,7 @@ export class ComplianceService {
 
   // In-memory stores (PostgreSQL in production)
   private events: ComplianceEvent[] = [];
-  private rateLimitEntries = new Map<string, RateLimitEntry>();
+  private readonly rateLimits = new RateLimitStore();
   private kybApplications = new Map<string, KYBApplication>();
   private apiKeys = new Map<string, APIKey>(); // keyHash -> APIKey
   private apiKeysByPrefix = new Map<string, APIKey>(); // keyPrefix -> APIKey
@@ -247,74 +248,51 @@ export class ComplianceService {
   /**
    * Check and enforce rate limit for a given key (API key, IP, user ID).
    * Returns { allowed, remaining, resetAt, retryAfterMs }.
-   * Throws or returns blocked if rate limit exceeded.
+   *
+   * The counter and the block live in `RateLimitStore`: PostgreSQL when the
+   * daemon has a database (one limit for every replica, kept across restarts),
+   * a local map otherwise.
    */
-  checkRateLimit(input: {
+  async checkRateLimit(input: {
     identifier: string; // API key hash, IP, or user ID
     config?: RateLimitConfig;
-  }): {
+  }): Promise<{
     allowed: boolean;
     remaining: number;
     resetAt: number;
     retryAfterMs?: number;
-  } {
+  }> {
     const config = input.config ?? this.defaultRateLimit;
-    const now = Date.now();
+    const decision = await this.rateLimits.check(input.identifier, config);
 
-    let entry = this.rateLimitEntries.get(input.identifier);
-
-    // Temporary blocks must survive a request-window rollover.
-    if (entry && now < entry.blockedUntil) {
-      return {
-        allowed: false,
-        remaining: 0,
-        resetAt: entry.blockedUntil,
-        retryAfterMs: entry.blockedUntil - now,
-      };
-    }
-
-    // Reset window if expired
-    if (!entry || now >= entry.windowStart + config.windowMs) {
-      entry = {
-        key: input.identifier,
-        count: 0,
-        windowStart: now,
-        blockedUntil: 0,
-      };
-      this.rateLimitEntries.set(input.identifier, entry);
-    }
-
-    // Increment counter
-    entry.count += 1;
-    const remaining = Math.max(0, config.maxRequests - entry.count);
-
-    // Block if exceeded
-    if (entry.count > config.maxRequests) {
-      entry.blockedUntil = now + config.blockDurationMs;
+    if (decision.exceeded) {
       // Record rate limit violation
       this.recordEvent({
         eventType: 'rate_limit_exceeded',
         outcome: 'blocked',
         actorType: 'api_key',
-        detail: `Rate limit exceeded for ${input.identifier}: ${entry.count} requests in ${config.windowMs}ms`,
+        detail: `Rate limit exceeded for ${input.identifier}: ${config.maxRequests + 1} requests in ${config.windowMs}ms`,
         ipAddress: input.identifier,
         riskScore: 60,
         requiresReview: true,
       });
       // Emit Prometheus alert metric
       recordRateLimitViolation(input.identifier);
+    }
+
+    if (!decision.allowed) {
       return {
         allowed: false,
         remaining: 0,
-        resetAt: entry.blockedUntil,
-        retryAfterMs: entry.blockedUntil - now,
+        resetAt: decision.resetAt,
+        retryAfterMs: decision.retryAfterMs,
       };
     }
 
     return {
       allowed: true,
-      remaining,
-      resetAt: entry.windowStart + config.windowMs,
+      remaining: decision.remaining,
+      resetAt: decision.resetAt,
     };
   }
 
@@ -342,15 +320,12 @@ export class ComplianceService {
 
   /** Get current rate limit status for an identifier. */
   getRateLimitStatus(identifier: string): RateLimitEntry | null {
-    return this.rateLimitEntries.get(identifier) ?? null;
+    return this.rateLimits.peek(identifier);
   }
 
-  /** Get count of identifiers currently blocked by rate limiting. */
-  getBlockedIdentifierCount(): number {
-    const now = Date.now();
-    return Array.from(this.rateLimitEntries.values()).filter(
-      (e) => now < e.blockedUntil
-    ).length;
+  /** Get count of identifiers currently blocked by rate limiting (all replicas). */
+  getBlockedIdentifierCount(): Promise<number> {
+    return this.rateLimits.blockedCount();
   }
 
   // ------------------------------------------------------------------

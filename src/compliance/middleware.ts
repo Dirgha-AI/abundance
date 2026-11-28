@@ -89,7 +89,7 @@ export function rateLimitMiddleware(
     }
 
     const identifier = extractId(c);
-    const result = compliance.checkRateLimit({
+    const result = await compliance.checkRateLimit({
       identifier,
       config: options?.config,
     });

@@ -479,7 +479,7 @@ export function createBankRouter(
       }
 
       // Apply rate limiting for API keys
-      const rateLimit = comp.checkRateLimit({
+      const rateLimit = await comp.checkRateLimit({
         identifier: `api_key:${apiKey.keyPrefix}`,
         config: apiKey.rateLimitConfig,
       });
@@ -639,7 +639,7 @@ export function createBankRouter(
       }
 
       // Rate limit authenticated settlement
-      const rateResult = comp.checkRateLimit({
+      const rateResult = await comp.checkRateLimit({
         identifier: `x402_settle:${authorizedEntity ?? bearerSession?.sub ?? 'unknown'}`,
       });
       if (!rateResult.allowed) {

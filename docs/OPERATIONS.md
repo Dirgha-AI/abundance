@@ -1,0 +1,87 @@
+# Operations
+
+What an operator needs to keep an Abundance daemon alive after week one: back up the ledger, prove the backup restores, and know the numbers.
+
+## Backup and restore (A4.3)
+
+The daemon is stateless apart from PostgreSQL. Everything worth keeping is in that
+one database: the ledger (`ledger_transactions`, `ledger_entries`, `ledger_accounts`),
+the hash-chained audit log (`audit_events`), x402 payment claims, operator sessions
+and rate-limit windows.
+
+`scripts/backup-db.sh` wraps three steps.
+
+```bash
+export DATABASE_URL="postgres://user:pass@host:5432/abundance"
+
+# 1. Back up: custom-format dump plus the audit chain head beside it.
+scripts/backup-db.sh backup /var/backups/abundance
+
+# 2. Restore into a fresh database (prints its name).
+scripts/backup-db.sh restore /var/backups/abundance/abundance-20261128T022559Z.dump
+
+# 3. Rehearse: restore into a throwaway database, verify the chain, drop it,
+#    and print the measured restore time (RTO).
+scripts/backup-db.sh verify /var/backups/abundance/abundance-20261128T022559Z.dump
+```
+
+`verify` does three things before it drops the rehearsal database:
+
+1. Restores the dump and counts `audit_events`; every restored row must rehash to
+   its stored `row_hash` and link to the row before it (`SELECT bool_and(hash_valid)
+   FROM audit_chain_integrity` must be true).
+2. Compares the restored chain head (`seq`, `row_hash`) with the `.audit-head.txt`
+   written next to the dump.
+3. Runs `test/fixtures/audit_chain_check.sql` — the tamper rehearsal — so a verifier
+   that silently stopped detecting edits fails the rehearsal instead of passing it.
+
+### Why the head file leaves the database
+
+A backup stored next to the database it protects cannot prove much: whoever can
+rewrite the database can rewrite the backup. The `.audit-head.txt` file is the
+`(seq, row_hash)` of the newest audit row, written at dump time. Export it to
+storage that is write-once (S3 Object Lock in compliance mode, or a WORM archive)
+so a later restore can be checked against a head that was never writable.
+
+### Schedule
+
+Run `backup` hourly from cron or a systemd timer, and `verify` nightly:
+
+```cron
+7 * * * *  DATABASE_URL=... /opt/abundance/scripts/backup-db.sh backup /var/backups/abundance
+23 3 * * * DATABASE_URL=... /opt/abundance/scripts/backup-db.sh verify "$(ls -t /var/backups/abundance/*.dump | head -1)"
+```
+
+### Measured numbers
+
+RPO is the backup interval: hourly backups mean up to one hour of ledger entries
+can be lost, and the audit head file is only as current as the last dump. RTO is
+what `verify` prints on a comparable machine — the restore step plus the chain
+check; on this workspace's PostgreSQL 18 with an empty database the restore took
+under a second, which says nothing about a production data volume. Record the
+verify output from the production host as the real RTO, and re-measure after any
+change to data volume, indexes or the chain views.
+
+### What a backup does not cover
+
+- Keys. The sponsor key, manager key and `ABUNDANCE_SESSION_SECRET` live outside
+  the database; losing them makes a restore of the ledger useless for new writes.
+- Chain-of-custody for on-chain settlement. The escrow's own history is on Base and
+  is recovered from the chain, not from `pg_dump`.
+- The WORM copy itself. If the head file is never exported, the restore proves the
+  database is self-consistent but not that it matches what was signed before.
+
+## Session durability (A4.1)
+
+Access tokens are self-contained (HMAC + claims). The set of revoked tokens lives
+in `auth_revoked_jtis` and is mirrored into the process on boot and every 5 s, so a
+logout on one daemon is refused by the others and stays refused across a restart.
+`auth_sessions` records every issued `jti` and stamps `revoked_at` on logout. With
+no `DATABASE_URL` the mirror stays in process memory and none of this survives a
+restart — acceptable for a single local daemon, not for a deployment.
+
+## Rate limits (A4.2)
+
+Counters and blocks live in `rate_limit_windows`, one row per identifier, locked
+`FOR UPDATE` per request so replicas share one limit. `GET /metrics` reports the
+blocked count across all replicas. Without `DATABASE_URL` the limit is per process.
