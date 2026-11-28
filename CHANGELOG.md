@@ -52,7 +52,31 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   are compared before that. A full rehearsal is recorded in `docs/OPERATIONS.md` (118 ms backup, 228 ms
   restore + chain verify, tamper caught, heads equal).
 
+- **The same offer in MPP's dialect** (S6, `src/payments/mpp.ts`). The Machine Payments
+  Protocol standardises the 402 negotiation — Challenge in `WWW-Authenticate: Payment
+  id=…, method="exact", intent="charge", request="<b64url>"`, Credential in `Authorization:
+  Payment <b64url>`, `Payment-Receipt` on success — and its `exact` method carries an x402
+  `PaymentRequired` inline, which is what this server already produces. So `/api/x402/resource/:id`
+  emits the MPP challenge beside `PAYMENT-REQUIRED`, and a credential is translated into the
+  `PAYMENT-SIGNATURE` the existing path verifies: one settle path, one replay registry. A
+  malformed credential is a retryable 402 problem; `Authorization: Bearer` still reaches the
+  auth layer. The card rail (Visa TAP) is not part of this.
+
 ### Added
+
+- **A payment can show *why* it was authorised** (S5, `src/payments/ap2-mandate.ts`,
+  `src/db/mandate-store.ts`). An AP2 `ap2/0.2` mandate is the principal's signed grant: one
+  payee, a single-payment ceiling, the chain and escrow it is bound to, the agent it
+  authorises, a validity window, and a prose purpose the agent cannot change without
+  invalidating the signature. `assertMandateCovers` refuses a payment it does not cover with
+  a named reason (`payee-mismatch`, `amount-exceeds-mandate`, `expired`, `escrow-mismatch`,
+  `issuer-mismatch`, …), and the issuer must be the entity treasury, so an agent cannot sign
+  its own permission. Mandates live in PostgreSQL (migration `018`): `(issuer, nonce)` is
+  unique and consume is a conditional UPDATE, so one mandate authorises one payment even
+  across daemons. `settleX402Payment` verifies before the debit, writes
+  `mandateId`/`mandateHash`/`mandatePurpose` onto the ledger row and blocks with
+  `X402_PAYMENT_MANDATE_REFUSED` when it refuses; `requirePaymentMandate` makes one
+  compulsory per entity, and the x402 route reads `X-AP2-Mandate`.
 
 - **One test per security invariant, in `tests/invariants/`.** `AGENTS.md` lists seven
   guarantees; these files fail if one of them breaks, and each is named after its invariant.

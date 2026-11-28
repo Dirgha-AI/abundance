@@ -96,7 +96,7 @@ a test there is a claim, not an invariant — do not weaken one to make a suite 
 ```bash
 npm install
 npm run lint            # must be clean (root + web tsconfigs)
-npx vitest run          # 53 files; 547 pass, 11 skipped with DATABASE_URL set (558 pass when anvil is on PATH too)
+npx vitest run          # 55 files; 567 pass, 11 skipped with DATABASE_URL set (578 pass when anvil is on PATH too)
 TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
   npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
 forge test              # 73 tests across 7 suites

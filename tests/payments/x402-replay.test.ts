@@ -85,24 +85,32 @@ describe('X402ReplayRegistry (in memory, dev only)', () => {
 describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
   let pool: Pool;
 
+  /**
+   * Every key this suite writes carries its own prefix, and cleanup deletes only
+   * that prefix. A blanket `DELETE FROM x402_payment_claims` ran while other
+   * suites were settling payments against the same table and wiped their claims.
+   */
+  const keyOf = (name: string) => v1PaymentKey(`replay-suite-${name}`);
+  const OUR_KEYS = `v1:replay-suite-%`;
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: PG_URL });
     await pool.query(DDL);
-    await pool.query('DELETE FROM x402_payment_claims');
+    await pool.query(`DELETE FROM x402_payment_claims WHERE payment_key LIKE $1`, [OUR_KEYS]);
     // A killed earlier run can leave the atomicity probe's rows behind.
     await pool.query(`DELETE FROM ledger_entries WHERE transaction_id = 'tx-claim-atomic'`);
     await pool.query(`DELETE FROM ledger_transactions WHERE transaction_id = 'tx-claim-atomic'`);
   });
 
   afterAll(async () => {
-    await pool?.query('DELETE FROM x402_payment_claims').catch(() => {});
+    await pool?.query(`DELETE FROM x402_payment_claims WHERE payment_key LIKE $1`, [OUR_KEYS]).catch(() => {});
     await pool?.end();
   });
 
   it('lets exactly one of two concurrent claims win', async () => {
     const a = new PostgresX402ReplayRegistry(pool);
     const b = new PostgresX402ReplayRegistry(pool);
-    const key = v1PaymentKey('race');
+    const key = keyOf('race');
     const results = await Promise.all([a.tryReserve([key]), b.tryReserve([key])]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.filter((r) => !r.ok)).toHaveLength(1);
@@ -110,7 +118,7 @@ describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
 
   it('does not re-open a consumed id after a restart', async () => {
     const before = new PostgresX402ReplayRegistry(pool);
-    const key = v1PaymentKey('restart');
+    const key = keyOf('restart');
     const reserved = await before.tryReserve([key]);
     expect(reserved.ok).toBe(true);
     if (reserved.ok) await reserved.reservation.commit();
@@ -127,8 +135,8 @@ describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
 
   it('keeps all-or-nothing across a mixed claim', async () => {
     const reg = new PostgresX402ReplayRegistry(pool);
-    const taken = v1PaymentKey('mixed-taken');
-    const fresh = v1PaymentKey('mixed-fresh');
+    const taken = keyOf('mixed-taken');
+    const fresh = keyOf('mixed-fresh');
     const first = await reg.tryReserve([taken]);
     if (first.ok) await first.reservation.commit();
 
@@ -139,7 +147,7 @@ describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
   });
 
   it('fails closed on a row left in flight by a crash', async () => {
-    const key = v1PaymentKey('crashed');
+    const key = keyOf('crashed');
     await pool.query(
       `INSERT INTO x402_payment_claims (payment_key, state) VALUES ($1, 'in_flight')`,
       [key]
@@ -151,7 +159,7 @@ describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
 
   it('releases an unsettled reservation', async () => {
     const reg = new PostgresX402ReplayRegistry(pool);
-    const key = v1PaymentKey('released');
+    const key = keyOf('released');
     const reserved = await reg.tryReserve([key]);
     if (reserved.ok) await reserved.reservation.release();
     expect((await reg.tryReserve([key])).ok).toBe(true);
@@ -163,7 +171,7 @@ describe.skipIf(!PG_URL)('PostgresX402ReplayRegistry (real PostgreSQL)', () => {
     await ledger.init();
     try {
       const reg = new PostgresX402ReplayRegistry(pool);
-      const key = v1PaymentKey('ledger-claim');
+      const key = keyOf('ledger-claim');
       const reserved = await reg.tryReserve([key]);
       expect(reserved.ok).toBe(true);
 

@@ -23,6 +23,11 @@ export interface AutonomousEntity {
   perTxLimitMicro: number;
   killSwitchActive: boolean;
   enforceAllowlist: boolean;
+  /**
+   * S5 — require a signed AP2 mandate on every x402 settlement. When true, a
+   * payment without a valid, covering mandate is blocked before the debit.
+   */
+  requirePaymentMandate?: boolean;
   allowlistedPayees: string[];
   /**
    * Approver sets for this entity. A spend above `thresholdMicro` is refused
@@ -162,6 +167,12 @@ export interface LedgerTransaction {
   policyVersionHash?: string;
   /** Cedar policy ids that determined the decision. */
   determiningPolicies?: string[];
+  /** S5 — the AP2 mandate this payment was authorised under, if any. */
+  mandateId?: string;
+  /** sha256 fingerprint of the exact mandate bytes the principal signed. */
+  mandateHash?: string;
+  /** The principal's stated purpose for the payment, copied from the mandate. */
+  mandatePurpose?: string;
   timestamp: string;
 }
 

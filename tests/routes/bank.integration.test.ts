@@ -19,6 +19,7 @@ import { AbundanceBankEngine } from '../../src/bank/engine.js';
 import { BankAuthService } from '../../src/bank/auth.js';
 import { ComplianceService } from '../../src/compliance/service.js';
 import { createBankRouter } from '../../src/routes/bank.js';
+import { parseMppChallenge } from '../../src/payments/mpp.js';
 import { privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
 
 const sponsorPrivateKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80' as Hex;
@@ -400,6 +401,22 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
       const challengeRes = await app.request(`/api/x402/resource/${resourceId}`);
       expect(challengeRes.status).toBe(402);
       const challenge = JSON.parse(challengeRes.headers.get('X-PAYMENT-REQUIRED')!);
+
+      // S6 — when the V2 `exact` offer exists, MPP carries the same offer inline
+      // as method "exact"; when this deployment cannot honour it, no MPP
+      // challenge is advertised and the reason is in the body.
+      const v2Offer = challengeRes.headers.get('PAYMENT-REQUIRED');
+      const wwwAuthenticate = challengeRes.headers.get('www-authenticate');
+      if (v2Offer) {
+        expect(wwwAuthenticate?.startsWith('Payment ')).toBe(true);
+        const mpp = parseMppChallenge(wwwAuthenticate);
+        expect(mpp?.method).toBe('exact');
+        expect(mpp?.intent).toBe('charge');
+        expect(mpp?.request).toEqual(JSON.parse(v2Offer));
+      } else {
+        expect(wwwAuthenticate).toBeNull();
+        expect((await challengeRes.clone().json()).v2Unavailable).toBeTruthy();
+      }
 
       // Attempt settlement without auth (same GET endpoint, X-PAYMENT header triggers settlement phase)
       const settleRes = await app.request(`/api/x402/resource/${resourceId}`, {

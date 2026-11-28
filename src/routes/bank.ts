@@ -24,6 +24,14 @@ import {
 import { legacyV1Adapter, LEGACY_PAYMENT_HEADER } from '../payments/x402-legacy.js';
 import { x402ReplayRegistry, v1PaymentKey, v2PaymentKey } from '../payments/x402-replay.js';
 import type { X402Challenge } from '../bank/types.js';
+import type { Ap2Mandate } from '../payments/ap2-mandate.js';
+import {
+  encodeMppChallenge,
+  mppChallengeFor,
+  mppProblem,
+  parseMppCredential,
+  paymentSignatureFromCredential,
+} from '../payments/mpp.js';
 import { encodePaymentResponseHeader } from '@x402/core/http';
 import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
 
@@ -661,8 +669,24 @@ export function createBankRouter(
 
   app.get('/api/x402/resource/:id', async (c) => {
     const resourceId = c.req.param('id');
-    const paymentSignatureHeader = c.req.header(PAYMENT_SIGNATURE_HEADER);
+    let paymentSignatureHeader = c.req.header(PAYMENT_SIGNATURE_HEADER);
     const legacyPaymentHeader = c.req.header(LEGACY_PAYMENT_HEADER);
+
+    // S6 — an MPP `Authorization: Payment <b64url>` credential carries the same
+    // x402 `exact` payload; translating it once here keeps a single settle path.
+    let mppCredential;
+    try {
+      mppCredential = parseMppCredential(c.req.header('authorization'));
+    } catch (error) {
+      return c.json(mppProblem('malformed-credential', (error as Error).message), 402);
+    }
+    if (mppCredential) {
+      try {
+        paymentSignatureHeader = paymentSignatureFromCredential(mppCredential);
+      } catch (error) {
+        return c.json(mppProblem('invalid-challenge', (error as Error).message), 402);
+      }
+    }
 
     // --- Challenge phase: public, no funds moved ---
     if (!paymentSignatureHeader && !legacyPaymentHeader) {
@@ -690,6 +714,9 @@ export function createBankRouter(
         );
         paymentRequired = v2Challenge.paymentRequired;
         c.header(PAYMENT_REQUIRED_HEADER, v2Challenge.header);
+        // S6 — the same offer in MPP's dialect, so an MPP-only counterparty can
+        // pay by method "exact" without a second payment stack.
+        c.header('WWW-Authenticate', encodeMppChallenge(mppChallengeFor(paymentRequired, challenge.paymentId)));
       } catch (err) {
         v2Unavailable = (err as Error).message;
       }
@@ -864,6 +891,28 @@ export function createBankRouter(
         onchainTxHash = settlement.txHash;
       }
 
+      // S5 — the principal's AP2 mandate travels with the payment: a JSON object
+      // in `X-AP2-Mandate`, `{ "mandate": {...}, "signature": "0x..." }`. It is
+      // optional unless the entity set `requirePaymentMandate`.
+      const mandateHeader = c.req.header('x-ap2-mandate');
+      let mandate: Ap2Mandate | undefined;
+      let mandateSignature: `0x${string}` | undefined;
+      if (mandateHeader) {
+        try {
+          const parsed = JSON.parse(mandateHeader) as { mandate?: Ap2Mandate; signature?: string };
+          if (!parsed.mandate || typeof parsed.signature !== 'string') {
+            throw new Error('X-AP2-Mandate must carry { mandate, signature }');
+          }
+          mandate = parsed.mandate;
+          mandateSignature = parsed.signature as `0x${string}`;
+        } catch (error) {
+          return c.json(
+            { error: `Malformed X-AP2-Mandate header: ${error instanceof Error ? error.message : String(error)}` },
+            400
+          );
+        }
+      }
+
       const result = await bank.settleX402Payment({
         resourceId,
         entityId: payerAgent.entityId,
@@ -874,6 +923,8 @@ export function createBankRouter(
         payerAddress: payer,
         authSession: gate.enterpriseSession ?? c.get('enterpriseSession'),
         claimsToCommit: [...reserved.reservation.keys],
+        mandate,
+        mandateSignature,
       });
 
       if (!result.settled) {

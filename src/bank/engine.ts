@@ -1,5 +1,14 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
+import { MandateStore } from '../db/mandate-store.js';
+import { CHAINS } from '../config/chains.js';
+import {
+  assertMandateCovers,
+  mandateFingerprint,
+  verifyMandateSignature,
+  MandateRefusedError,
+  type Ap2Mandate,
+} from '../payments/ap2-mandate.js';
 import { onchainVerifier } from '../payments/onchain-verifier.js';
 import type { OnchainVerificationResult } from '../payments/onchain-verifier.js';
 import { SessionKeyStore } from '../account-abstraction/session-key-store.js';
@@ -134,6 +143,9 @@ export class AbundanceBankEngine {
 
   /** Session key store for ERC-4337 scoped robot / agent keys (shares the dbLedger). */
   private readonly sessionKeyStore = new SessionKeyStore(this.dbLedger);
+
+  /** S5 — signed AP2 mandates and their consumed nonces, shared by every daemon. */
+  private readonly mandateStore = new MandateStore();
 
   /** Enterprise identity service (OIDC + WebAuthn + RBAC). */
   private readonly identity: EnterpriseIdentityService;
@@ -891,6 +903,15 @@ export class AbundanceBankEngine {
      * them committed inside the transaction that writes the debit and credit.
      */
     claimsToCommit?: string[];
+    /**
+     * S5 — the principal's signed AP2 mandate for this payment: payee, ceiling,
+     * expiry, chain, escrow and a stated purpose. When the entity requires one
+     * (`requirePaymentMandate`) it is mandatory, when supplied it is always
+     * verified and recorded, and one mandate authorises exactly one payment.
+     */
+    mandate?: Ap2Mandate;
+    /** EIP-712 signature over `mandate`, made by `mandate.issuer`. */
+    mandateSignature?: `0x${string}`;
   }): Promise<{
     settled: boolean;
     reason?: string;
@@ -1140,6 +1161,98 @@ export class AbundanceBankEngine {
       sessionKey = sk;
     }
 
+    // S5 — the AP2 mandate: the principal's stated intent behind this payment.
+    // Verified before any money moves, recorded whether it authorises or refuses,
+    // and consumed so one mandate authorises exactly one payment.
+    let mandateStamp:
+      | Pick<LedgerTransaction, 'mandateId' | 'mandateHash' | 'mandatePurpose'>
+      | undefined;
+    if (input.mandate || entity.requirePaymentMandate) {
+      const aevumChain = CHAINS['qday-aevum'];
+      const settlementChainId = aevumChain?.chainId ?? AEVUM_NETWORK.chainId;
+      const settlementEscrow = (aevumChain?.escrow ?? AEVUM_NETWORK.tusd8Contract) as `0x${string}`;
+      try {
+        if (!input.mandate) {
+          throw new MandateRefusedError(
+            'mandate-required',
+            `entity ${entity.id} requires a signed AP2 mandate on every payment`
+          );
+        }
+        assertMandateCovers(
+          input.mandate,
+          {
+            entityId: entity.id,
+            issuer: entity.treasuryAddress,
+            agentId: agent.agentId,
+            payee: challenge.payeeAddress,
+            amountMicro: challenge.amountMicro,
+            asset: challenge.tokenSymbol,
+            chainId: settlementChainId,
+            escrow: settlementEscrow,
+          },
+          Math.floor(Date.now() / 1000)
+        );
+        if (!input.mandateSignature) {
+          throw new MandateRefusedError('signature', 'the mandate carries no EIP-712 signature');
+        }
+        if (!(await verifyMandateSignature({ mandate: input.mandate, signature: input.mandateSignature }))) {
+          throw new MandateRefusedError(
+            'signature',
+            `signature does not recover to the mandate issuer ${input.mandate.issuer}`
+          );
+        }
+        const fingerprint = mandateFingerprint(input.mandate);
+        await this.mandateStore.remember({
+          mandate: input.mandate,
+          fingerprint,
+          signature: input.mandateSignature,
+        });
+        const consumed = await this.mandateStore.consume(input.mandate.mandateId, challenge.paymentId);
+        if (!consumed) {
+          throw new MandateRefusedError(
+            'nonce-reused',
+            `mandate ${input.mandate.mandateId} has already authorised a payment`
+          );
+        }
+        mandateStamp = {
+          mandateId: input.mandate.mandateId,
+          mandateHash: fingerprint,
+          mandatePurpose: input.mandate.purpose,
+        };
+      } catch (error) {
+        const code = error instanceof MandateRefusedError ? error.code : 'malformed';
+        const detail = error instanceof Error ? error.message : String(error);
+        const refusedTx: LedgerTransaction = {
+          id: `tx-${randomUUID().slice(0, 8)}`,
+          entityId: entity.id,
+          agentId: agent.agentId,
+          agentName: agent.name,
+          direction: 'outbound',
+          protocol: 'x402',
+          amountMicro: challenge.amountMicro,
+          counterparty: challenge.payeeName,
+          counterpartyAddress: challenge.payeeAddress,
+          description: `Blocked x402 payment for ${listing.title} (AP2 mandate ${code})`,
+          status: 'blocked',
+          settlementMode: mode,
+          txHash: '0x0',
+          policyChecks: [...policy.checks, { rule: 'AP2 Mandate', passed: false, detail }],
+          ...this.policyStamp(policy),
+          mandateId: input.mandate?.mandateId,
+          timestamp: new Date().toISOString(),
+        };
+        this.ledger.unshift(refusedTx);
+        this.recordAudit(
+          entity.id,
+          agent.name,
+          'X402_PAYMENT_MANDATE_REFUSED',
+          'blocked',
+          `${detail} (${listing.title})`
+        );
+        return { settled: false, reason: detail, challenge, transaction: refusedTx };
+      }
+    }
+
     // Apply debit & accounting (only after policy + on-chain + session key checks pass)
     entity.tusd8BalanceMicro -= challenge.amountMicro;
     entity.dailySpentMicro += challenge.amountMicro;
@@ -1166,8 +1279,12 @@ export class AbundanceBankEngine {
         ...(onchainVerified
           ? [{ rule: 'On-Chain Finality', passed: true, detail: 'tUSD8 Transfer verified on-chain' }]
           : [{ rule: 'On-Chain Finality', passed: true, detail: 'Sandbox mode — synthetic txHash' }]),
+        ...(mandateStamp
+          ? [{ rule: 'AP2 Mandate', passed: true, detail: `${mandateStamp.mandateId}: ${mandateStamp.mandatePurpose}` }]
+          : []),
       ],
       ...this.policyStamp(policy),
+      ...(mandateStamp ?? {}),
       timestamp: new Date().toISOString(),
     };
     this.ledger.unshift(transaction);
@@ -1176,7 +1293,8 @@ export class AbundanceBankEngine {
       agent.name,
       'X402_PAYMENT_SETTLED',
       'allowed',
-      `Settled ${formatTusd8(challenge.amountMicro)} tUSD8 to ${challenge.payeeName} (${mode}) — tx ${txHash.slice(0, 14)}…`
+      `Settled ${formatTusd8(challenge.amountMicro)} tUSD8 to ${challenge.payeeName} (${mode}) — tx ${txHash.slice(0, 14)}…` +
+        (mandateStamp ? ` under AP2 mandate ${mandateStamp.mandateId}` : '')
     );
 
     // Durable double-entry ledger: debit entity, credit payee (idempotent by paymentId).
@@ -2029,6 +2147,7 @@ export class AbundanceBankEngine {
       perTxLimitTusd8?: number;
       dailySpendLimitTusd8?: number;
       enforceAllowlist?: boolean;
+      requirePaymentMandate?: boolean;
       addAllowlistPayee?: string;
       depositTusd8?: number;
     },
@@ -2073,6 +2192,18 @@ export class AbundanceBankEngine {
     }
     if (typeof patch.enforceAllowlist === 'boolean') {
       entity.enforceAllowlist = patch.enforceAllowlist;
+    }
+    if (typeof patch.requirePaymentMandate === 'boolean') {
+      entity.requirePaymentMandate = patch.requirePaymentMandate;
+      this.recordAudit(
+        entity.id,
+        entity.sponsoringMember,
+        patch.requirePaymentMandate ? 'AP2_MANDATE_REQUIRED' : 'AP2_MANDATE_OPTIONAL',
+        'allowed',
+        patch.requirePaymentMandate
+          ? 'Every x402 payment now needs a signed AP2 mandate that covers it.'
+          : 'AP2 mandates are verified when supplied, but no longer mandatory.'
+      );
     }
     if (patch.addAllowlistPayee && patch.addAllowlistPayee.startsWith('0x')) {
       if (!entity.allowlistedPayees.includes(patch.addAllowlistPayee)) {
