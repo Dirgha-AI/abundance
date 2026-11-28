@@ -256,3 +256,31 @@ into this one:
 - **The "Delaware AIC" framing** if it appears anywhere — no such entity form exists.
 - **Further Android work** until a fleet or RaaS buyer asks for it. It compiles and it is not the
   bottleneck.
+
+---
+
+## 6. Disposition — what shipped against this study (2026-11-28)
+
+Recorded here because the study asked for a written decision before code, and for most of it the
+code came first. Each line names the file and the test that proves it; where a verdict was
+overruled, that is stated rather than smoothed over.
+
+| Item | Verdict in this study | What the repo does today | Remaining |
+|---|---|---|---|
+| 1.3 / S1 | Screening must fail closed, and must never name a provider it did not call | `src/compliance/sanctions.ts` throws `ScreeningUnavailableError` on unreachable host, HTTP 500, non-JSON body and a body without `responses.q.results` — no retry, no synthetic result. `screenedBy` is typed `'yente'` or `'none'` (`src/compliance/types.ts:104`), so a screen that called nobody cannot claim a provider. Tests: `tests/compliance/sanctions.test.ts` (four unavailable cases, hit, clear, rejected KYB recording `sanctions_hit`) | none |
+| 1.4 / S2 | Remove the fabricated CID and the "appears clear" default; make `seq` atomic | The CID is `string` or `null`, and only a real upload sets it. `seq` is allocated under `pg_advisory_xact_lock` with a unique index on `audit_events.seq`, so a lost race errors instead of forking. Tests: `tests/security/shared-audit-chain.test.ts` (8 concurrent appends from two services land on gapless 1–8 with every row linked; integrity view valid after a race; duplicate `seq` refused by the database) | none |
+| 2.1 / S3 | Three escrow defects: dispute-then-refund double spend, permanent freeze when the sponsor key is lost, no per-entity accounting | 1 and 2 are closed: `refundEscrow` requires `DISPUTED` or (`LOCKED` and past deadline) and sets `REFUNDED`, while `settleTaskEscrow` requires `LOCKED`, so one job cannot be paid twice; the payer can reclaim after expiry without the sponsor key. `test/AbundanceTreasuryEscrow.t.sol` covers dispute-then-refund | 3 is open — there is still no per-entity solvency statement at the contract level |
+| 2.2 / S4 | Per-entity split ratio bounded by an immutable ceiling | Not built: `WORKER_BPS` / `PROTOCOL_BPS` are constants in `contracts/AbundanceTreasuryEscrow.sol` | open — a contract change plus ABI regeneration |
+| 2.x / S5 | AP2 mandate object behind the EIP-712 approval | Not built | open |
+| 2.x / S6 | MCP payment wrapper (MPP) | Not built; MCP itself now speaks streamable HTTP with OAuth 2.1 (`src/mcp/http.ts`, A6.4) | open |
+| 4.3 / S7 | One test per `AGENTS.md` invariant, and a CI gate that proves the invariant rather than the string | Partly: `scripts/ci-local.mjs` runs typecheck, tests, contracts and build, and the invariant claims have tests scattered through `tests/`, but there is no `tests/invariants/` suite that maps one test to each invariant | open |
+| S8 | Non-custodial repositioning with a lawyer | Not a code task | needs the owner and a lawyer |
+| S9 | Choose the wedge (escrow-in-a-box vs. agent treasury) | Not decided | needs the owner |
+| S10 | Stop-building list (§5) | Followed for Lit, the bespoke 2-of-3 and `x402-aevum/1.0` (V2 now, V1 as adapter). **Overruled for the reputation registry**: a later instruction was to implement ERC-8004 properly, so `contracts/erc8004/` and `src/erc8004/` exist as the canonical registries, with revocable feedback and decimal-normalised scores rather than a bespoke 0–100 score | the owner should confirm that override stands |
+| S11 | ERC-8183 | Studied, not adopted; the expiry-plus-refund behaviour it wants is now in the escrow directly | open as research |
+| S12 | Licence gate and per-dependency record | `docs/research/OSS_INTEGRATION.md` records each dependency with its licence, including the Cedar comparison that became A6.1 and the Zodiac Roles decision that became A5.3 | open for any dependency added after this date |
+
+**The one claim in §3 that is still true as written:** the product is not a shippable treasury until
+item 3 of the escrow list (per-entity solvency accounting) and S4 exist. Everything else in the P0 and
+P1 tiers has shipped with a test; the P2 tier is complete except the SOC 2 observation window, which
+needs an auditor.
