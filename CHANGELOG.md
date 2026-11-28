@@ -88,6 +88,15 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   in place, unreferenced, because file deletion needs an approval this run could
   not obtain.
 
+- **SOC 2 readiness map** (`docs/SOC2_READINESS.md`). Every control that runs
+  today is listed with the file and test that evidence it (session and refresh
+  rotation, shared lockout and MFA, hashed API keys, per-route permissions, shared
+  rate limits, fail-closed sanctions screening, hash-chained audit log, backup and
+  chain verify, idempotent x402 settlement, escrow invariants, the release gate),
+  next to the seven gaps that block an observation window. No auditor is engaged
+  and the window has not started; the doc says so in the wording it asks callers
+  to use.
+
 ### Changed
   (`src/db/refresh-token-store.ts`, `src/db/migrations/013_refresh_tokens.sql`, `src/bank/auth.ts`,
   `src/routes/bank.ts`). Rotation and theft detection lived in process memory: a refresh token issued by
