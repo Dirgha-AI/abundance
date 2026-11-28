@@ -111,6 +111,11 @@ cmd_verify() {
   #    intentional error (a duplicate seq being refused), so its exit code is
   #    expected to be non-zero — the echoed results are what matter.
   local chain_out
+  # The fixture builds its own chain from fixed ids (a1..a3), so it needs an
+  # empty table: otherwise it collides with whatever the backup contained. The
+  # restored copy's own row count and head were already checked above, and this
+  # rehearsal database is dropped at the end, so clearing it here loses nothing.
+  psql "$target_url" -q -v ON_ERROR_STOP=1 -c 'TRUNCATE audit_events' >/dev/null
   chain_out="$(psql "$target_url" -v ON_ERROR_STOP=1 -f test/fixtures/audit_chain_check.sql 2>&1 || true)"
   if ! grep -q 'all_valid_restored' <<<"$chain_out"; then
     echo "$chain_out" | tail -20 >&2

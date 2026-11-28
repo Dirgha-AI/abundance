@@ -62,6 +62,24 @@ under a second, which says nothing about a production data volume. Record the
 verify output from the production host as the real RTO, and re-measure after any
 change to data volume, indexes or the chain views.
 
+A full rehearsal ran here on 2026-11-28 against a fresh database with all ten
+migrations applied and three chained audit rows:
+
+```
+dump:  abundance-20261128T034518Z.dump (28K)
+head:  3|58fffe7b10eb8a2a6ddb96206d081dab7e313ecfc2570816c565a59442bf0ec5
+backup time: 118 ms
+restored into abundance_restore_1795837529 in 228 ms
+audit rows restored: 3, chain valid: t
+head on disk == head restored
+verify: chain verified on the restored copy (tamper rehearsal included)
+```
+
+Treat 228 ms as the floor for an empty-ish ledger, not a production figure. A
+fresh database also needs `pgcrypto`, which `003_audit.sql` now creates itself;
+before that fix the chain migration could not be applied to a new database in
+order.
+
 ### What a backup does not cover
 
 - Keys. The sponsor key, manager key and `ABUNDANCE_SESSION_SECRET` live outside

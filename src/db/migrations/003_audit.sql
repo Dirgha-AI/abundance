@@ -1,6 +1,12 @@
 -- Migration: hash-chained immutable audit log
 -- Each row stores hash(prev_row || row_data) so tampering is detectable.
 -- Stream to WORM object storage (S3 Object Lock / GCS Bucket Lock) for regulatory inspection.
+--
+-- digest() below comes from pgcrypto, which this migration creates so the chain
+-- can be applied to a fresh database in order. Restores do the same: the dump
+-- carries the extension, and scripts/backup-db.sh creates it before verifying.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS audit_events (
   audit_id      TEXT PRIMARY KEY,

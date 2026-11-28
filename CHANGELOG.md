@@ -18,6 +18,18 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ## [Unreleased]
 
+### Fixed
+
+- **The audit-chain migration could not be applied to a fresh database** (`src/db/migrations/003_audit.sql`).
+  It used `digest()` without creating `pgcrypto`, so a restore rehearsal on a brand-new database failed at
+  migration 003. The migration now creates the extension itself, which is what `scripts/backup-db.sh verify`
+  already did for its restore target.
+- **`scripts/backup-db.sh verify` collided with the backup it was checking.** Its tamper fixture inserts a
+  fixed chain (`a1`–`a3`), so against a restored database that already held those rows it stopped with a
+  duplicate key. It now truncates the throwaway rehearsal copy first; the restored row count and audit head
+  are compared before that. A full rehearsal is recorded in `docs/OPERATIONS.md` (118 ms backup, 228 ms
+  restore + chain verify, tamper caught, heads equal).
+
 ### Changed
 
 - **One account lockout for every daemon, not one per process** (`src/db/login-lockout-store.ts`,
