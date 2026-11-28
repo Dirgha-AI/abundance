@@ -1,0 +1,7 @@
+{
+  "filter_paths": "contracts/zodiac|node_modules|test|script",
+  "detectors_to_exclude": "uninitialized-local,unused-return,timestamp,immutable-states,missing-inheritance,cyclomatic-complexity,low-level-calls",
+  "exclude_informational": false,
+  "exclude_low": false,
+  "exclude_medium": false
+}

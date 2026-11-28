@@ -44,3 +44,39 @@ jobs:
           name: ci-local
           path: artifacts/ci-local.json
           if-no-files-found: warn
+
+  contracts-static:
+    name: Contract static analysis
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # Slither 0.11.6 on solc 0.8.24, the versions the report in
+      # docs/security/SLITHER_REPORT.md was produced with. The config excludes the
+      # detectors whose findings were triaged as false positives; anything new at
+      # medium or above fails the job.
+      - name: Slither
+        run: |
+          export PATH="$HOME/.foundry/bin:$PATH"
+          if ! command -v slither >/dev/null; then
+            python3 -m pip install --user slither-analyzer==0.11.6
+            solc-select install 0.8.24
+            solc-select use 0.8.24
+          fi
+          slither . \
+            --filter-paths "contracts/zodiac|node_modules|test|script" \
+            --config-file slither.config.json \
+            --fail-medium \
+            --json artifacts/slither.json
+
+      - name: Upload Slither report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slither
+          path: artifacts/slither.json
+          if-no-files-found: warn

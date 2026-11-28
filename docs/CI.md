@@ -48,6 +48,16 @@ does in the GitHub `lint` and `foundry` jobs), run Slither, or enforce anything.
 choose to run — hence the habit: run `node scripts/ci-local.mjs --fast` before every push and the
 full run before tagging a release.
 
+Slither has its own job (`contracts-static` in `.github/workflows/ci.yml`) so a static-analysis
+finding cannot be mistaken for a slow unit test. It runs `slither 0.11.6` on solc 0.8.24 with
+`--fail-medium` and `slither.config.json`, which excludes the seven detectors triaged as false
+positives in [`security/SLITHER_REPORT.md`](security/SLITHER_REPORT.md). To run it by hand:
+
+```
+pip install slither-analyzer==0.11.6 && solc-select install 0.8.24 && solc-select use 0.8.24
+slither . --config-file slither.config.json --fail-medium
+```
+
 ## 2. Self-hosted GitHub runner — the actual replacement for hosted minutes
 
 GitHub-hosted minutes are billed; self-hosted runners are **not metered at all**. A runner is a

@@ -656,8 +656,10 @@ contract AbundanceTreasuryEscrow is EIP712 {
         require(deadline > block.timestamp, "INVALID_DEADLINE");
 
         _enforcePolicyAndTrackSpend(entityId, amount);
-        require(tusd8.transferFrom(msg.sender, address(this), amount), "TUSD8_LOCK_FAILED");
 
+        // Effects before the token call: a re-entrant or hook-bearing token sees
+        // this job as already locked. `nonReentrant` is the second line of
+        // defence; the transfer failure below reverts every write atomically.
         escrows[jobId] = EscrowJob({
             entityId: entityId,
             payer: msg.sender,
@@ -669,6 +671,8 @@ contract AbundanceTreasuryEscrow is EIP712 {
         });
         escrowedByEntity[entityId] += amount;
         totalEscrowed += amount;
+
+        require(tusd8.transferFrom(msg.sender, address(this), amount), "TUSD8_LOCK_FAILED");
 
         emit EscrowLocked(jobId, entityId, worker, amount, deadline);
     }

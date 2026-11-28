@@ -20,6 +20,14 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Fixed
 
+- **`lockTaskEscrow` now writes state before it moves tokens** (enterprise 2.2, Slither
+  `reentrancy-no-eth`). The job record, the per-entity total and the global total are
+  written before `tusd8.transferFrom`, so a re-entrant or hook-bearing token sees the job as
+  already locked; `nonReentrant` stays as the second line of defence, and a failed transfer
+  still reverts every write. `docs/security/SLITHER_REPORT.md` records the full triage of the
+  31 findings (one fixed, seven and one false positives, seventeen accepted timestamp checks),
+  and the new `contracts-static` CI job runs Slither with `--fail-medium` so a new finding at
+  medium or above fails the build.
 - **The anvil Safe test raced its own transaction** (`tests/contracts/safe.anvil.test.ts`).
   `executeTransaction` resolves with a hash, not a receipt, so the balance assertion could run
   before the transfer was mined and fail under load (it passed alone and failed in the full
