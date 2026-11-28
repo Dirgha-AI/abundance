@@ -19,6 +19,7 @@ import { LitMPCClient, MPCOperationType } from '../mpc/lit-client.js';
 import { createHash } from 'crypto';
 import { isAddress, verifyTypedData, type Hex, type TypedData } from 'viem';
 import { CHAINS, DEFAULT_CHAIN_KEY, type ChainConfig } from '../config/chains.js';
+import { MultisigStore, type StoredSignature } from '../db/multisig-store.js';
 
 export type MultisigSigner = {
   id: string;
@@ -153,26 +154,27 @@ export function custodyApprovalTypedData(proposal: {
  */
 export class TwoOfThreeCustody {
   private readonly mpcClient: LitMPCClient;
+  /**
+   * Policies, proposals and approval nonces live in the shared store (A4.1f):
+   * a proposal raised on one daemon must be signable and executable on another,
+   * and two daemons must never hand out the same Approval.nonce.
+   */
+  private readonly store: MultisigStore;
 
-  // In-memory stores (PostgreSQL in production)
-  private policies = new Map<string, MultisigPolicy>();
-  private proposals = new Map<string, MultisigProposal>();
-  private policyByEntity = new Map<string, string>(); // entityId -> policyId
-  private nonces = new Map<string, number>(); // entityId -> next Approval.nonce
-
-  constructor(mpcClient: LitMPCClient) {
+  constructor(mpcClient: LitMPCClient, store: MultisigStore = new MultisigStore()) {
     this.mpcClient = mpcClient;
+    this.store = store;
   }
 
   /**
    * Create a new 2-of-3 multisig policy for an entity.
    * The sponsoring member designates two additional signers.
    */
-  createPolicy(input: {
+  async createPolicy(input: {
     entityId: string;
     signers: MultisigSigner[];
     protectedActions?: string[];
-  }): MultisigPolicy {
+  }): Promise<MultisigPolicy> {
     if (input.signers.length !== 3) {
       throw new Error('2-of-3 multisig requires exactly 3 signers');
     }
@@ -223,22 +225,19 @@ export class TwoOfThreeCustody {
       active: true,
     };
 
-    this.policies.set(id, policy);
-    this.policyByEntity.set(input.entityId, id);
+    await this.store.savePolicy(policy);
 
     return policy;
   }
 
   /** Get a policy by ID. */
-  getPolicy(policyId: string): MultisigPolicy | null {
-    return this.policies.get(policyId) ?? null;
+  getPolicy(policyId: string): Promise<MultisigPolicy | null> {
+    return this.store.getPolicy(policyId);
   }
 
   /** Get the active policy for an entity. */
-  getPolicyByEntity(entityId: string): MultisigPolicy | null {
-    const policyId = this.policyByEntity.get(entityId);
-    if (!policyId) return null;
-    return this.policies.get(policyId) ?? null;
+  getPolicyByEntity(entityId: string): Promise<MultisigPolicy | null> {
+    return this.store.getPolicyByEntity(entityId);
   }
 
   /**
@@ -258,7 +257,7 @@ export class TwoOfThreeCustody {
     /** Unix-seconds deadline for approvals; defaults to the proposal expiry. */
     deadline?: number;
   }): Promise<MultisigProposal> {
-    const policy = this.getPolicyByEntity(input.entityId);
+    const policy = await this.getPolicyByEntity(input.entityId);
     if (!policy || !policy.active) {
       throw new Error(`No active 2-of-3 policy for entity ${input.entityId}`);
     }
@@ -293,8 +292,7 @@ export class TwoOfThreeCustody {
       ttlMs: input.ttlMs,
     });
 
-    const nonce = this.nonces.get(input.entityId) ?? 0;
-    this.nonces.set(input.entityId, nonce + 1);
+    const nonce = await this.store.allocateNonce(input.entityId);
 
     const proposal: MultisigProposal = {
       id,
@@ -324,7 +322,7 @@ export class TwoOfThreeCustody {
       status: 'pending',
     };
 
-    this.proposals.set(id, proposal);
+    await this.store.saveProposal(proposal);
     return proposal;
   }
 
@@ -338,7 +336,7 @@ export class TwoOfThreeCustody {
     signerWalletAddress: `0x${string}`;
     signature: string;
   }): Promise<{ accepted: boolean; signatureCount: number; thresholdReached: boolean }> {
-    const proposal = this.proposals.get(input.proposalId);
+    const proposal = await this.store.getProposal(input.proposalId);
     if (!proposal) {
       throw new Error(`Proposal not found: ${input.proposalId}`);
     }
@@ -348,17 +346,17 @@ export class TwoOfThreeCustody {
     }
 
     if (Date.now() > proposal.expiresAt) {
-      proposal.status = 'expired';
+      await this.store.setStatus(proposal.id, 'expired');
       throw new Error(`Proposal ${input.proposalId} has expired`);
     }
 
     if (Math.floor(Date.now() / 1000) > proposal.approval.deadline) {
-      proposal.status = 'expired';
+      await this.store.setStatus(proposal.id, 'expired');
       throw new Error(`Proposal ${input.proposalId} approval deadline has passed`);
     }
 
     // Verify the signer is part of the policy
-    const policy = this.policies.get(proposal.policyId);
+    const policy = await this.store.getPolicy(proposal.policyId);
     if (!policy) {
       throw new Error(`Policy not found for proposal`);
     }
@@ -390,17 +388,20 @@ export class TwoOfThreeCustody {
       throw new Error('Invalid signer signature for this chain, escrow and approval');
     }
 
-    // Prevent double-signing
-    if (proposal.signatures.has(input.signerId)) {
+    // Record the signature. The store only records it if this signer has not
+    // signed yet, so two daemons signing at once count the approval once.
+    const recorded = await this.store.addSignature(
+      proposal.id,
+      {
+        signerId: input.signerId,
+        signature: input.signature,
+        signedAt: Date.now(),
+      },
+      policy.threshold
+    );
+    if (!recorded.accepted) {
       throw new Error(`Signer ${input.signerId} has already signed this proposal`);
     }
-
-    // Record the signature
-    proposal.signatures.set(input.signerId, {
-      signerId: input.signerId,
-      signature: input.signature,
-      signedAt: Date.now(),
-    });
 
     // Also submit to MPC client for Lit network threshold tracking
     try {
@@ -413,17 +414,10 @@ export class TwoOfThreeCustody {
       // MPC client failure is non-fatal; local signatures are authoritative
     }
 
-    const signatureCount = proposal.signatures.size;
-    const thresholdReached = signatureCount >= policy.threshold;
-
-    if (thresholdReached) {
-      proposal.status = 'approved';
-    }
-
     return {
       accepted: true,
-      signatureCount,
-      thresholdReached,
+      signatureCount: recorded.signatureCount,
+      thresholdReached: recorded.thresholdReached,
     };
   }
 
@@ -432,7 +426,7 @@ export class TwoOfThreeCustody {
    * In production, this submits the combined threshold signature on-chain.
    */
   async executeProposal(proposalId: string): Promise<{ executed: boolean; reason?: string; txHash?: string }> {
-    const proposal = this.proposals.get(proposalId);
+    const proposal = await this.store.getProposal(proposalId);
     if (!proposal) {
       throw new Error(`Proposal not found: ${proposalId}`);
     }
@@ -445,65 +439,55 @@ export class TwoOfThreeCustody {
     }
 
     if (Date.now() > proposal.expiresAt) {
-      proposal.status = 'expired';
+      await this.store.setStatus(proposalId, 'expired');
       return { executed: false, reason: 'Proposal has expired' };
     }
 
     // In production, combine the 2+ signature shares using Lit Protocol's
     // combineShares and submit the threshold signature to the target
     // contract (e.g., AbundanceTreasuryEscrow.setKillSwitch).
-    proposal.status = 'executed';
-    proposal.executionResult = {
+    const executionResult = {
       success: true,
       txHash: `0x${createHash('sha256').update(`${proposalId}${Date.now()}`).digest('hex')}`,
     };
+    await this.store.setStatus(proposalId, 'executed', executionResult);
 
     return {
       executed: true,
-      txHash: proposal.executionResult.txHash,
+      txHash: executionResult.txHash,
     };
   }
 
   /** Get a proposal by ID (for the engine to apply its payload after execution). */
-  getProposal(proposalId: string): MultisigProposal | null {
-    return this.proposals.get(proposalId) ?? null;
+  getProposal(proposalId: string): Promise<MultisigProposal | null> {
+    return this.store.getProposal(proposalId);
   }
 
   /** Reject a proposal (any signer can reject before threshold is reached). */
-  rejectProposal(proposalId: string, rejectedBy: string): boolean {
-    const proposal = this.proposals.get(proposalId);
+  async rejectProposal(proposalId: string, rejectedBy: string): Promise<boolean> {
+    const proposal = await this.store.getProposal(proposalId);
     if (!proposal || proposal.status !== 'pending') {
       return false;
     }
 
-    const policy = this.policies.get(proposal.policyId);
+    const policy = await this.store.getPolicy(proposal.policyId);
     if (!policy) return false;
 
     const signer = policy.signers.find((s) => s.id === rejectedBy);
     if (!signer) return false;
 
-    proposal.status = 'rejected';
+    await this.store.setStatus(proposalId, 'rejected');
     return true;
   }
 
   /** List pending proposals for an entity. */
-  listPendingProposals(entityId: string): MultisigProposal[] {
-    return Array.from(this.proposals.values()).filter(
-      (p) => p.entityId === entityId && p.status === 'pending'
-    );
+  listPendingProposals(entityId: string): Promise<MultisigProposal[]> {
+    return this.store.listPending(entityId);
   }
 
   /** Expire old proposals (call via cron worker). */
-  expireOldProposals(): number {
-    let count = 0;
-    const now = Date.now();
-    for (const p of this.proposals.values()) {
-      if (p.status === 'pending' && now > p.expiresAt) {
-        p.status = 'expired';
-        count += 1;
-      }
-    }
-    return count;
+  expireOldProposals(): Promise<number> {
+    return this.store.expireOld(Date.now());
   }
 
   // ------------------------------------------------------------------

@@ -229,10 +229,10 @@ function treasuryTools(bank: AbundanceBankEngine): TreasuryTool[] {
           additionalProperties: false,
         },
       },
-      run: (args) => {
+      run: async (args) => {
         const parsed = listProposalsInput.safeParse(args);
         if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
-        return text(bank.listPendingCustodyProposals(parsed.data.entityId));
+        return text(await bank.listPendingCustodyProposals(parsed.data.entityId));
       },
     },
   ];

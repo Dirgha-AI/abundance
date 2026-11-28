@@ -1319,10 +1319,10 @@ export function createBankRouter(
     }
   });
 
-  app.get('/api/bank/custody/policy', (c) => {
+  app.get('/api/bank/custody/policy', async (c) => {
     const entityId = c.req.query('entityId');
     if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
-    return c.json(bank.getCustodyPolicy(entityId), 200);
+    return c.json(await bank.getCustodyPolicy(entityId), 200);
   });
 
   app.post('/api/bank/custody/propose/kill-switch', async (c) => {
@@ -1399,7 +1399,7 @@ export function createBankRouter(
     const entityId = c.req.query('entityId');
     if (!entityId) return c.json({ error: 'entityId query param required' }, 400);
     return c.json(
-      { proposals: bank.listPendingCustodyProposals(entityId, c.get('enterpriseSession')) },
+      { proposals: await bank.listPendingCustodyProposals(entityId, c.get('enterpriseSession')) },
       200
     );
   });

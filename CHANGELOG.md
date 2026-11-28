@@ -30,6 +30,24 @@ The through-line: *the rules are a program, not a policy document.* Every versio
   are compared before that. A full rehearsal is recorded in `docs/OPERATIONS.md` (118 ms backup, 228 ms
   restore + chain verify, tamper caught, heads equal).
 
+### Added
+
+- **Custody policies, proposals and approval nonces are shared by every daemon**
+  (`src/db/multisig-store.ts`, `src/db/migrations/014_multisig.sql`, `src/custody/two-of-three.ts`).
+  All three were process memory: a policy created on one daemon was unknown to the next, a proposal
+  raised on one could not be signed or executed on another, and two daemons each starting their nonce
+  counter at zero could emit two approvals carrying the same `Approval.nonce`. Policies, proposals
+  and a per-entity nonce counter now live in PostgreSQL behind `MultisigStore` (the usual process-local
+  `Map` fallback when `DATABASE_URL` is unset). A nonce is allocated by one atomic
+  `INSERT … ON CONFLICT DO UPDATE … RETURNING`, and `UNIQUE (entity_id, nonce)` turns a reused nonce
+  into a constraint violation. A signature is recorded by a conditional `UPDATE` that only matches
+  while the signer has none, so two daemons signing the same signer record it once. `createPolicy`,
+  `getPolicy`, `getPolicyByEntity`, `getProposal`, `rejectProposal`, `listPendingProposals` and
+  `expireOldProposals` are now `async`. `tests/security/shared-multisig.test.ts` — 5/5 against real
+  PostgreSQL: a policy created on one daemon and proposed against on another, a proposal raised on A
+  signed on B, a concurrent double-sign counted once, distinct nonces with a database-refused replay,
+  and a proposal approved on two daemons executed on a third.
+
 ### Changed
 
 - **Refresh-token families are shared by every daemon, and a replay kills the family everywhere**

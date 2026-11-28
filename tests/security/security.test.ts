@@ -797,9 +797,9 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
   }
 
   describe('policy creation', () => {
-    it('requires exactly 3 signers', () => {
+    it('requires exactly 3 signers', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      expect(() =>
+      await expect(
         custody.createPolicy({
           entityId: 'ent-1',
           signers: [
@@ -819,12 +819,12 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
             },
           ],
         })
-      ).toThrow(/exactly 3/);
+      ).rejects.toThrow(/exactly 3/);
     });
 
-    it('requires all three roles', () => {
+    it('requires all three roles', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      expect(() =>
+      await expect(
         custody.createPolicy({
           entityId: 'ent-1',
           signers: [
@@ -851,12 +851,12 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
             },
           ],
         })
-      ).toThrow(/sponsoring_member, trusted_third_party, backup_guardian/);
+      ).rejects.toThrow(/sponsoring_member, trusted_third_party, backup_guardian/);
     });
 
-    it('creates valid 2-of-3 policy', () => {
+    it('creates valid 2-of-3 policy', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      const policy = custody.createPolicy({
+      const policy = await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -869,7 +869,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
   describe('proposal flow', () => {
     it('requires 2-of-3 signatures to approve', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -892,7 +892,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
       expect(r1.thresholdReached).toBe(false);
       expect(r1.signatureCount).toBe(1);
 
-      const p1 = custody.proposals.get(proposal.id);
+      const p1 = await custody.getProposal(proposal.id);
       expect(p1!.status).toBe('pending');
 
       const r2 = await custody.signProposal({
@@ -904,13 +904,13 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
       expect(r2.thresholdReached).toBe(true);
       expect(r2.signatureCount).toBe(2);
 
-      const p2 = custody.proposals.get(proposal.id);
+      const p2 = await custody.getProposal(proposal.id);
       expect(p2!.status).toBe('approved');
     });
 
     it('binds approvals to the custody chain and escrow', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -946,12 +946,12 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
           signature: crossChainSig,
         })
       ).rejects.toThrow(/Invalid signer signature/);
-      expect(custody.proposals.get(proposal.id)!.signatures.size).toBe(0);
+      expect((await custody.getProposal(proposal.id))!.signatures.size).toBe(0);
     });
 
     it('rejects an approval signed for a different escrow deployment', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -979,7 +979,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
 
     it('refuses to propose with a deadline in the past', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -997,7 +997,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
 
     it('rejects approvals after the EIP-712 deadline but before proposal expiry', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -1007,29 +1007,29 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         action: 'kill_switch_toggle',
         payload: { killSwitchActive: true },
         proposedBy: sponsorAccount.address,
-        deadline: Math.floor(Date.now() / 1000) + 600,
+        deadline: Math.floor(Date.now() / 1000) + 1,
       });
 
-      // Age the stored proposal past its deadline without touching the proposal
-      // expiry: the signature below is valid for the message it covers, so the
-      // deadline gate alone must reject it.
-      const stored = custody.proposals.get(proposal.id)!;
-      stored.approval.deadline = Math.floor(Date.now() / 1000) - 1;
-      expect(Date.now()).toBeLessThan(stored.expiresAt);
+      // Wait past the approval deadline while the proposal itself (24h expiry)
+      // is still live: the signature below is valid for the message it covers,
+      // so the deadline gate alone must reject it.
+      const waitMs = (proposal.approval.deadline + 1) * 1000 - Date.now() + 50;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(waitMs, 0)));
+      expect(Date.now()).toBeLessThan(proposal.expiresAt);
 
       await expect(
         custody.signProposal({
           proposalId: proposal.id,
           signerId: 's1',
           signerWalletAddress: sponsorAccount.address,
-          signature: await signAs(sponsorPrivateKey, stored),
+          signature: await signAs(sponsorPrivateKey, proposal),
         })
       ).rejects.toThrow(/deadline has passed/);
     });
 
     it('rejects double-signing by same signer', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -1060,7 +1060,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
 
     it('rejects non-signer from signing', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -1084,7 +1084,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
 
     it('allows any signer to reject pending proposal', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -1096,16 +1096,16 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         proposedBy: sponsorAccount.address,
       });
 
-      const result = custody.rejectProposal(proposal.id, 's2');
+      const result = await custody.rejectProposal(proposal.id, 's2');
       expect(result).toBe(true);
 
-      const p = custody.proposals.get(proposal.id);
+      const p = await custody.getProposal(proposal.id);
       expect(p!.status).toBe('rejected');
     });
 
     it('cannot execute rejected proposal', async () => {
       const custody = new TwoOfThreeCustody(new LitMPCClient());
-      custody.createPolicy({
+      await custody.createPolicy({
         entityId: 'ent-1',
         signers: makeSigners(),
       });
@@ -1117,7 +1117,7 @@ describe('TwoOfThreeCustody — Multisig Policy', () => {
         proposedBy: sponsorAccount.address,
       });
 
-      custody.rejectProposal(proposal.id, 's2');
+      await custody.rejectProposal(proposal.id, 's2');
 
       const result = await custody.executeProposal(proposal.id);
       expect(result.executed).toBe(false);

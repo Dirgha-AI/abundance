@@ -1922,7 +1922,7 @@ export class AbundanceBankEngine {
       this.requirePermission(authSession, 'kill_switch:toggle');
 
       // Kill switch changes require 2-of-3 MPC custody approval (not direct execution)
-      const custody = this.getCustodyPolicy(entityId);
+      const custody = await this.getCustodyPolicy(entityId);
       if (custody.policy) {
         throw new Error(
           'Kill Switch changes require 2-of-3 MPC custody approval. Use proposeKillSwitchToggle + signCustodyProposal + executeCustodyProposal instead of direct updateEntityPolicy.'
@@ -2068,7 +2068,7 @@ export class AbundanceBankEngine {
     this.getEntity(input.entityId);
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, input.entityId);
-    const policy = this.custody.createPolicy({
+    const policy = await this.custody.createPolicy({
       entityId: input.entityId,
       signers: input.signers,
       protectedActions: input.protectedActions,
@@ -2077,11 +2077,11 @@ export class AbundanceBankEngine {
   }
 
   /** Get the custody policy for an entity. */
-  getCustodyPolicy(entityId: string): {
+  async getCustodyPolicy(entityId: string): Promise<{
     policyId: string | null;
     policy: import('../custody/two-of-three.js').MultisigPolicy | null;
-  } {
-    const policy = this.custody.getPolicyByEntity(entityId);
+  }> {
+    const policy = await this.custody.getPolicyByEntity(entityId);
     return {
       policyId: policy?.id ?? null,
       policy,
@@ -2164,7 +2164,7 @@ export class AbundanceBankEngine {
     signatureCount: number;
     thresholdReached: boolean;
   }> {
-    const proposal = this.custody.getProposal(input.proposalId);
+    const proposal = await this.custody.getProposal(input.proposalId);
     if (!proposal) throw new Error(`Proposal ${input.proposalId} not found`);
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, proposal.entityId);
@@ -2180,7 +2180,7 @@ export class AbundanceBankEngine {
     reason?: string;
     txHash?: string;
   }> {
-    const proposal = this.custody.getProposal(proposalId);
+    const proposal = await this.custody.getProposal(proposalId);
     if (!proposal) throw new Error(`Proposal ${proposalId} not found`);
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, proposal.entityId);
@@ -2212,12 +2212,12 @@ export class AbundanceBankEngine {
   }
 
   /** Reject a pending custody proposal. */
-  rejectCustodyProposal(
+  async rejectCustodyProposal(
     proposalId: string,
     rejectedBy: string,
     authSession?: EnterpriseAuthSession | null
-  ): boolean {
-    const proposal = this.custody.getProposal(proposalId);
+  ): Promise<boolean> {
+    const proposal = await this.custody.getProposal(proposalId);
     if (!proposal) return false;
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, proposal.entityId);
@@ -2225,17 +2225,17 @@ export class AbundanceBankEngine {
   }
 
   /** List pending custody proposals for an entity. */
-  listPendingCustodyProposals(
+  async listPendingCustodyProposals(
     entityId: string,
     authSession?: EnterpriseAuthSession | null
-  ): import('../custody/two-of-three.js').MultisigProposal[] {
+  ): Promise<import('../custody/two-of-three.js').MultisigProposal[]> {
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, entityId);
     return this.custody.listPendingProposals(entityId);
   }
 
   /** Expire old custody proposals (call via cron worker). */
-  expireCustodyProposals(): number {
+  expireCustodyProposals(): Promise<number> {
     return this.custody.expireOldProposals();
   }
 
