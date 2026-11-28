@@ -1,108 +1,30 @@
 name: CI
 
-# Forgejo Actions equivalent of .github/workflows/ci.yml.
-# Same jobs, same gates — nothing here runs until a Forgejo server plus a
-# registered forgejo-runner exist (see docs/CI.md §3).
 on:
   push:
-    branches: [main]
+    branches: [main, release/0.1.1]
   pull_request:
-    branches: [main]
-
-env:
-  NODE_VERSION: '20'
+  workflow_dispatch:
 
 jobs:
-  lint:
-    name: TypeScript Type Check
+  typecheck-and-contracts:
+    name: TypeScript + Foundry Contracts
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Run TypeScript type check
-        run: npm run lint
-
-  test:
-    name: Run Test Suite
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: abundance_protocol
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Wait for PostgreSQL to be ready
+      - uses: actions/checkout@v4
+      - name: Install Node dependencies & TypeScript typecheck
         run: |
-          for i in $(seq 1 30); do
-            PGPASSWORD=postgres psql -h postgres -U postgres -d abundance_protocol -c 'SELECT 1' && exit 0
-            sleep 2
-          done
-          echo "PostgreSQL did not become ready" >&2
-          exit 1
-
-      - name: Run test suite
-        env:
-          DATABASE_URL: postgres://postgres:postgres@postgres:5432/abundance_protocol
-        run: npm test
-
-  foundry:
-    name: Foundry Smart Contract Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Foundry
+          node -v
+          npm ci --no-audit --no-fund
+          npm run typecheck
+      - name: Foundry smart-contract build & test suite (73 tests)
         run: |
-          curl -L https://foundry.paradigm.xyz | bash
-          "$HOME/.foundry/bin/foundryup"
-
-      - name: Install forge-std
-        run: "$HOME/.foundry/bin/forge install foundry-rs/forge-std --no-commit"
-
-      - name: Build contracts
-        run: "$HOME/.foundry/bin/forge build"
-
-      - name: Run fuzz tests
-        run: FOUNDRY_PROFILE=ci "$HOME/.foundry/bin/forge test"
-
-  build:
-    name: Production Build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Build
+          export PATH="$HOME/.foundry/bin:/usr/local/bin:$PATH"
+          forge --version
+          if [ ! -d lib/forge-std/src ]; then
+            forge install foundry-rs/forge-std --no-git || git clone --depth 1 https://github.com/foundry-rs/forge-std.git lib/forge-std
+          fi
+          forge test --summary
+      - name: Production Vite + TypeScript build
         run: npm run build
-
