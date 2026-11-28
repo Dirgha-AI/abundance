@@ -29,6 +29,7 @@
     "demo:first-run": "tsx --tsconfig tsconfig.runtime.json scripts/first-run-smoke.ts"
   },
   "dependencies": {
+    "@cedar-policy/cedar-wasm": "^4.15.0",
     "@chainsafe/libp2p-gossipsub": "^14.1.2",
     "@chainsafe/libp2p-noise": "^16.0.0",
     "@chainsafe/libp2p-yamux": "^7.0.0",

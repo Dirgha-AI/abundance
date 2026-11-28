@@ -39,6 +39,12 @@ export interface LedgerTransactionInput {
   type: LedgerTxType;
   description: string;
   status?: 'pending' | 'settled' | 'blocked';
+  /** Cedar engine that decided the payment (A6.1). */
+  policyEngine?: string;
+  /** sha256 over the policy set compiled for this decision. */
+  policyVersionHash?: string;
+  /** Cedar policy ids that determined the decision. */
+  determiningPolicies?: string[];
 }
 
 export interface AuditEventInput {
@@ -135,6 +141,11 @@ export class LedgerService {
         );
         CREATE INDEX IF NOT EXISTS ledger_transactions_entity_idx ON ledger_transactions(entity_id);
         CREATE INDEX IF NOT EXISTS ledger_transactions_type_idx ON ledger_transactions(type);
+        -- A6.1: the policy set that decided each payment (015_policy_evidence.sql).
+        -- ALTER rather than a fresh CREATE so existing ledgers gain the columns.
+        ALTER TABLE ledger_transactions ADD COLUMN IF NOT EXISTS policy_engine TEXT;
+        ALTER TABLE ledger_transactions ADD COLUMN IF NOT EXISTS policy_version_hash TEXT;
+        ALTER TABLE ledger_transactions ADD COLUMN IF NOT EXISTS determining_policies JSONB;
       `);
       // entity_policies
       await client.query(`
@@ -334,9 +345,18 @@ export class LedgerService {
 
         // Insert transaction header
         await client.query(
-          `INSERT INTO ledger_transactions (transaction_id, entity_id, type, description, status)
-           VALUES ($1,$2,$3,$4,$5)`,
-          [input.transaction.transactionId, input.transaction.entityId, input.transaction.type, input.transaction.description, input.transaction.status || 'settled']
+          `INSERT INTO ledger_transactions (transaction_id, entity_id, type, description, status, policy_engine, policy_version_hash, determining_policies)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            input.transaction.transactionId,
+            input.transaction.entityId,
+            input.transaction.type,
+            input.transaction.description,
+            input.transaction.status || 'settled',
+            input.transaction.policyEngine ?? null,
+            input.transaction.policyVersionHash ?? null,
+            input.transaction.determiningPolicies ? JSON.stringify(input.transaction.determiningPolicies) : null,
+          ]
         );
 
         // Insert entries + update accounts

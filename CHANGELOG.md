@@ -32,6 +32,56 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **Every treasury payment is decided by a versioned Cedar policy set, and the
+  decision names the rules that made it** (`src/policy/cedar.ts`,
+  `AbundanceBankEngine.evaluateOutboundPolicy`, migration `015_policy_evidence.sql`).
+  The engine's guardrails were a hand-written list of if-statements: they could
+  refuse a payment but could not say which rule refused it or prove the same
+  rules would refuse it again. They are now compiled into a Cedar policy set
+  (`cedar-wasm@4.15.0`, Apache-2.0) — one baseline `permit`, one `forbid` per
+  guardrail — and evaluated once per spend. Approver sets and cumulative budgets
+  are part of that set: a payment above an approver set's threshold needs the
+  quorum, and an approval from outside the set is not a quorum; a cumulative
+  budget's committed amount is summed from the ledger for the current window,
+  never read from a mutable counter. Each decision returns
+  `policyVersionHash` (sha256 over the compiled policy text) and
+  `determiningPolicies` (Cedar's own diagnostics), which are stored on the ledger
+  row (`policy_engine`, `policy_version_hash`, `determining_policies`) and
+  appended to the audit-chain detail. An engine failure is a denial
+  (`determiningPolicies: ['engine-error']`), never an allow.
+  15 tests (`tests/policy/cedar.test.ts`) cover determinism, each guardrail, the
+  approver quorum and outsider case, budgets on the boundary, the fail-closed
+  path, and the PostgreSQL round-trip.
+
+- **A6.4 — MCP over Streamable HTTP with OAuth 2.1 and RFC 8707 resource binding**
+  (`src/mcp/http.ts`). Remote MCP clients can now discover the server
+  (`/.well-known/oauth-protected-resource` per RFC 9728,
+  `/.well-known/oauth-authorization-server` per RFC 8414), register through
+  dynamic client registration, and obtain tokens with authorization code + PKCE
+  S256 only. The `resource` parameter is required on both the authorization and
+  the token request, bound into the code, and becomes the token audience, so a
+  token minted for one MCP server is refused by another. Access tokens are
+  HS256 JWTs; refresh tokens rotate and the rotated token is dead. `tools/call`
+  additionally requires the `treasury:execute` scope. No signing secret and no
+  explicit `allowEphemeralKey` is a startup error, and with no consent handler
+  every authorize request is refused. Stated limit: codes, refresh tokens and
+  sessions are per-process — not durable across daemons. 13 tests
+  (`tests/mcp/http-oauth.test.ts`) drive the wire protocol end to end.
+
+- **A6.5 — travel-rule capture and wallet address screening**
+  (`src/compliance/travel-rule.ts`, `src/compliance/address-screening.ts`,
+  migration `016_travel_rule_records.sql`). Name screening was half the control.
+  Address screening now screens the payee wallet before value moves, against a
+  configured vendor adapter, and fails closed: no provider, a timeout, a 5xx or a
+  verdict this build does not understand all refuse the settlement, and the
+  result names only the provider that actually answered. The travel-rule gate
+  decides by jurisdiction (EU CASP no threshold; EU self-hosted €1,000 plus
+  ownership proof; UK £800; US $3,000; FATF 1,000), validates the IVMS-101
+  originator/beneficiary fields, and stores the payload with a sha256 over its
+  canonical form in `travel_rule_records`. `ComplianceService.assessOutboundTransfer`
+  runs both halves and records a compliance event for each outcome. 22 tests
+  (`tests/compliance/travel-rule.test.ts`).
+
 - **The hot path is bounded by a Zodiac Roles module, not by trust in the agent**
   (`contracts/zodiac/`, `test/ZodiacRoles.t.sol`, `docs/CUSTODY.md`).
   Roles v2.1.1 (LGPL) is vendored unmodified from the upstream commit because it

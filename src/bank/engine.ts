@@ -12,6 +12,8 @@ import { LitMPCClient } from '../mpc/lit-client.js';
 import type { MultisigPolicy, MultisigProposal } from '../custody/two-of-three.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
+import { authorizeSpend, policyEvidence } from '../policy/cedar.js';
+import type { CumulativeBudgetRule } from '../policy/cedar.js';
 import {
   AEVUM_NETWORK,
   type AgentPassport,
@@ -41,6 +43,29 @@ export function toMicroTusd8(amount: number): number {
 /** Format micro-tUSD8 integer to fixed 2-decimal string */
 export function formatTusd8(micro: number): string {
   return (micro / TUSD8_UNIT).toFixed(2);
+}
+
+/** Start of the current budget window, in epoch milliseconds (UTC). */
+export function budgetWindowStart(window: 'day' | 'week' | 'month', now: Date): number {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (window === 'week') {
+    // ISO weeks start on Monday.
+    const weekday = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - weekday);
+  } else if (window === 'month') {
+    d.setUTCDate(1);
+  }
+  return d.getTime();
+}
+
+/** Result of the bank's outbound policy call site (Cedar-backed). */
+export interface OutboundPolicyDecision {
+  allowed: boolean;
+  reason?: string;
+  checks: PolicyCheckResult[];
+  policyEngine: string;
+  policyVersionHash: string;
+  determiningPolicies: string[];
 }
 
 /** Compute exact 70/20/10 split in micro-tUSD8 with zero rounding dust loss */
@@ -596,6 +621,8 @@ export class AbundanceBankEngine {
     idempotencyKey: string;
     counterparty?: string;
     counterpartyAddr?: string;
+    /** Policy set that authorised this transaction (A6.1). */
+    policy?: OutboundPolicyDecision;
     /** x402 replay keys to mark committed in the same ledger transaction. */
     commitClaims?: string[];
   }): Promise<void> {
@@ -608,6 +635,9 @@ export class AbundanceBankEngine {
           type: input.type,
           description: input.description,
           status: 'settled',
+          policyEngine: input.policy?.policyEngine,
+          policyVersionHash: input.policy?.policyVersionHash,
+          determiningPolicies: input.policy?.determiningPolicies,
         },
         entries: [
           {
@@ -674,12 +704,29 @@ export class AbundanceBankEngine {
     }
   }
 
+  /**
+   * Ledger fields that record which policy set decided a payment. Every ledger
+   * row produced after a policy decision carries them, so `/ledger` and the
+   * database agree on the exact rules that were applied.
+   */
+  private policyStamp(policy: OutboundPolicyDecision): Pick<
+    LedgerTransaction,
+    'policyEngine' | 'policyVersionHash' | 'determiningPolicies'
+  > {
+    return {
+      policyEngine: policy.policyEngine,
+      policyVersionHash: policy.policyVersionHash,
+      determiningPolicies: policy.determiningPolicies,
+    };
+  }
+
   /** Evaluate Delaware AIC Act treasury guardrails before allowing any outbound payment */
   evaluateOutboundPolicy(
     entity: AutonomousEntity,
     amountMicro: number,
-    payeeAddress: string
-  ): { allowed: boolean; reason?: string; checks: PolicyCheckResult[] } {
+    payeeAddress: string,
+    approvals: string[] = []
+  ): OutboundPolicyDecision {
     const checks: PolicyCheckResult[] = [];
 
     const killOk = !entity.killSwitchActive;
@@ -733,12 +780,62 @@ export class AbundanceBankEngine {
       });
     }
 
+    // The rows above narrate the guardrails for a human. Cedar is the authority:
+    // it evaluates the same facts as a versioned policy set, so the decision
+    // carries the exact rules that produced it and can be replayed later.
+    const decision = authorizeSpend({
+      entityId: entity.id,
+      amountMicro,
+      perTxLimitMicro: entity.perTxLimitMicro,
+      dailyLimitMicro: entity.dailySpendLimitMicro,
+      dailySpentMicro: entity.dailySpentMicro,
+      balanceMicro: entity.tusd8BalanceMicro,
+      killSwitchActive: entity.killSwitchActive,
+      payeeTrusted: trustOk,
+      enforceAllowlist: entity.enforceAllowlist,
+      payeeAllowlisted: inList,
+      approvers: approvals,
+      approverSets: entity.approverSets,
+      budgets: this.committedBudgets(entity),
+    });
+    checks.push({ rule: 'Cedar Authorization', passed: decision.decision === 'allow', detail: decision.detail });
+
     const failed = checks.find((c) => !c.passed);
+    const allowed = decision.decision === 'allow';
     return {
-      allowed: !failed,
-      reason: failed ? `${failed.rule}: ${failed.detail}` : undefined,
+      allowed,
+      reason: allowed
+        ? undefined
+        : failed
+          ? `${failed.rule}: ${failed.detail}`
+          : `Cedar Authorization: ${decision.detail}`,
       checks,
+      policyEngine: decision.engine,
+      policyVersionHash: decision.policyVersionHash,
+      determiningPolicies: decision.determiningPolicies,
     };
+  }
+
+  /**
+   * Compute the committed amount for each of an entity's cumulative budgets from
+   * the ledger, over the budget's window. Never from a mutable counter: a
+   * restarted daemon must reach the same number as the one that was running.
+   */
+  committedBudgets(entity: AutonomousEntity): CumulativeBudgetRule[] {
+    return (entity.cumulativeBudgets ?? []).map((budget) => {
+      const windowStart = budgetWindowStart(budget.window, new Date());
+      const committedMicro = this.ledger
+        .filter(
+          (tx) =>
+            tx.entityId === entity.id &&
+            tx.direction === 'outbound' &&
+            tx.status === 'settled' &&
+            (!budget.agentId || tx.agentId === budget.agentId) &&
+            new Date(tx.timestamp).getTime() >= windowStart
+        )
+        .reduce((sum, tx) => sum + tx.amountMicro, 0);
+      return { id: budget.id, capMicro: budget.capMicro, committedMicro };
+    });
   }
 
   /** Create a genuine HTTP 402 Payment Required challenge for a marketplace resource */
@@ -833,6 +930,7 @@ export class AbundanceBankEngine {
         settlementMode: mode,
         txHash: '0x0',
         policyChecks: policy.checks,
+        ...this.policyStamp(policy),
         timestamp: new Date().toISOString(),
       };
       this.ledger.unshift(blockedTx);
@@ -841,7 +939,7 @@ export class AbundanceBankEngine {
         agent.name,
         'X402_PAYMENT_BLOCKED',
         'blocked',
-        `${policy.reason} (${listing.title}, ${formatTusd8(challenge.amountMicro)} tUSD8)`
+        `${policy.reason} (${listing.title}, ${formatTusd8(challenge.amountMicro)} tUSD8); ${policyEvidence(policy)}`
       );
       return { settled: false, reason: policy.reason, challenge, transaction: blockedTx };
     }
@@ -1025,6 +1123,7 @@ export class AbundanceBankEngine {
             ...policy.checks,
             ...validation.checks,
           ],
+          ...this.policyStamp(policy),
           timestamp: new Date().toISOString(),
         };
         this.ledger.unshift(blockedTx);
@@ -1068,6 +1167,7 @@ export class AbundanceBankEngine {
           ? [{ rule: 'On-Chain Finality', passed: true, detail: 'tUSD8 Transfer verified on-chain' }]
           : [{ rule: 'On-Chain Finality', passed: true, detail: 'Sandbox mode — synthetic txHash' }]),
       ],
+      ...this.policyStamp(policy),
       timestamp: new Date().toISOString(),
     };
     this.ledger.unshift(transaction);
@@ -1092,6 +1192,7 @@ export class AbundanceBankEngine {
       idempotencyKey: `x402-${challenge.paymentId ?? transaction.id}`,
       counterparty: challenge.payeeName,
       counterpartyAddr: challenge.payeeAddress,
+      policy,
       commitClaims: input.claimsToCommit,
     });
 
@@ -1262,10 +1363,17 @@ export class AbundanceBankEngine {
         settlementMode: mode,
         txHash: '0x0',
         policyChecks: policy.checks,
+        ...this.policyStamp(policy),
         timestamp: new Date().toISOString(),
       };
       this.ledger.unshift(blockedTx);
-      this.recordAudit(entity.id, payerAgent.name, 'ESCROW_LOCK_BLOCKED', 'blocked', policy.reason ?? 'Policy rejected');
+      this.recordAudit(
+        entity.id,
+        payerAgent.name,
+        'ESCROW_LOCK_BLOCKED',
+        'blocked',
+        `${policy.reason ?? 'Policy rejected'}; ${policyEvidence(policy)}`
+      );
       return { created: false, reason: policy.reason, transaction: blockedTx };
     }
 
@@ -1328,6 +1436,7 @@ export class AbundanceBankEngine {
             ...policy.checks,
             ...validation.checks,
           ],
+          ...this.policyStamp(policy),
           timestamp: new Date().toISOString(),
         };
         this.ledger.unshift(blockedTx);
@@ -1397,6 +1506,7 @@ export class AbundanceBankEngine {
       settlementMode: mode,
       txHash,
       policyChecks: policy.checks,
+      ...this.policyStamp(policy),
       timestamp: new Date().toISOString(),
     };
     this.ledger.unshift(tx);
@@ -1421,6 +1531,7 @@ export class AbundanceBankEngine {
       idempotencyKey: `escrow-${escrow.id}`,
       counterparty: escrow.workerName,
       counterpartyAddr: escrow.workerAddress,
+      policy,
     });
 
     // Record spend against session key daily limit (if session key was used).
@@ -1729,11 +1840,18 @@ export class AbundanceBankEngine {
           settlementMode,
           txHash: '0x0',
           policyChecks: policy.checks,
+          ...this.policyStamp(policy),
           timestamp: new Date().toISOString(),
         };
         this.ledger.unshift(btx);
         blocked.push(btx);
-        this.recordAudit(entity.id, 'Payroll Engine', 'PAYROLL_BLOCKED', 'blocked', `${sch.payeeName}: ${policy.reason}`);
+        this.recordAudit(
+          entity.id,
+          'Payroll Engine',
+          'PAYROLL_BLOCKED',
+          'blocked',
+          `${sch.payeeName}: ${policy.reason}; ${policyEvidence(policy)}`
+        );
         continue;
       }
 
@@ -1759,6 +1877,7 @@ export class AbundanceBankEngine {
         settlementMode,
         txHash,
         policyChecks: policy.checks,
+        ...this.policyStamp(policy),
         timestamp: new Date().toISOString(),
       };
       this.ledger.unshift(tx);
@@ -1784,6 +1903,7 @@ export class AbundanceBankEngine {
         idempotencyKey: `payroll-${sch.id}-${sch.runCount}`,
         counterparty: sch.payeeName,
         counterpartyAddr: sch.payeeAddress,
+        policy,
       });
 
       // Record spend against session key daily limit (if session key was used).

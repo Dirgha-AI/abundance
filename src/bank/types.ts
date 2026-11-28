@@ -24,7 +24,33 @@ export interface AutonomousEntity {
   killSwitchActive: boolean;
   enforceAllowlist: boolean;
   allowlistedPayees: string[];
+  /**
+   * Approver sets for this entity. A spend above `thresholdMicro` is refused
+   * unless `quorum` distinct members approved it (enforced in Cedar, see
+   * `src/policy/cedar.ts`).
+   */
+  approverSets?: ApproverSetConfig[];
+  /**
+   * Cumulative ceilings. `committedMicro` is derived from the ledger for the
+   * current window at decision time, never trusted from a counter.
+   */
+  cumulativeBudgets?: CumulativeBudgetConfig[];
   createdAt: string;
+}
+
+export interface ApproverSetConfig {
+  id: string;
+  members: string[];
+  quorum: number;
+  thresholdMicro: number;
+}
+
+export interface CumulativeBudgetConfig {
+  id: string;
+  capMicro: number;
+  window: 'day' | 'week' | 'month';
+  /** Optional agent filter: the budget then counts only that agent's spend. */
+  agentId?: string;
 }
 
 export interface AgentPassport {
@@ -130,6 +156,12 @@ export interface LedgerTransaction {
   settlementMode: SettlementMode;
   txHash: string;
   policyChecks: PolicyCheckResult[];
+  /** Cedar engine that produced the decision, e.g. `cedar-wasm@4.15.0`. */
+  policyEngine?: string;
+  /** sha256 over the exact policy set evaluated for this payment. */
+  policyVersionHash?: string;
+  /** Cedar policy ids that determined the decision. */
+  determiningPolicies?: string[];
   timestamp: string;
 }
 

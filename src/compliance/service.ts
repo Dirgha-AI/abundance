@@ -10,10 +10,26 @@
  */
 
 import { createHash, randomBytes } from 'crypto';
+import { Pool } from 'pg';
 import { LedgerService } from '../db/ledger.js';
 import { RateLimitStore } from '../db/rate-limit-store.js';
 import { APIKeyStore, KYBStore } from '../db/credential-store.js';
 import { recordRateLimitViolation } from '../metrics/registry.js';
+import {
+  AddressScreeningService,
+  AddressScreeningUnavailableError,
+  type AddressScreeningRequest,
+  type AddressScreeningResult,
+} from './address-screening.js';
+import {
+  TravelRuleService,
+  TravelRuleError,
+  assessTravelRuleRequirement,
+  type CounterpartyType,
+  type Jurisdiction,
+  type TravelRulePayloadInput,
+  type TravelRuleRecord,
+} from './travel-rule.js';
 import {
   SanctionsScreener,
   ScreeningUnavailableError,
@@ -52,6 +68,8 @@ interface RateLimitEntry {
 export class ComplianceService {
   private readonly dbLedger: LedgerService;
   private screener?: SanctionsScreener;
+  private addressScreener?: AddressScreeningService;
+  private travelRule?: TravelRuleService;
 
   // In-memory stores (PostgreSQL in production)
   private events: ComplianceEvent[] = [];
@@ -66,9 +84,196 @@ export class ComplianceService {
     blockDurationMs: 15 * 60 * 1000, // 15 minutes
   };
 
-  constructor(dbLedger: LedgerService, options: { screener?: SanctionsScreener } = {}) {
+  constructor(
+    dbLedger: LedgerService,
+    options: {
+      screener?: SanctionsScreener;
+      addressScreener?: AddressScreeningService;
+      travelRule?: TravelRuleService;
+    } = {}
+  ) {
     this.dbLedger = dbLedger;
     this.screener = options.screener;
+    this.addressScreener = options.addressScreener;
+    this.travelRule = options.travelRule;
+  }
+
+  /**
+   * Address-layer screening for the payee of an outbound transfer (A6.5).
+   * Unavailable screening throws, exactly as name screening does: a payment
+   * must not settle because the vendor was down.
+   */
+  private addressScreeningService(): AddressScreeningService {
+    if (!this.addressScreener) this.addressScreener = new AddressScreeningService();
+    return this.addressScreener;
+  }
+
+  private travelRuleService(): TravelRuleService {
+    if (!this.travelRule) {
+      const url = process.env.DATABASE_URL ?? process.env.NEON_DATABASE_URL;
+      this.travelRule = new TravelRuleService({ pool: url ? new Pool({ connectionString: url }) : null });
+    }
+    return this.travelRule;
+  }
+
+  async screenCounterpartyAddress(
+    input: AddressScreeningRequest & { entityId: string; actorId?: string }
+  ): Promise<AddressScreeningResult> {
+    let result: AddressScreeningResult;
+    try {
+      result = await this.addressScreeningService().screenAddress(input);
+    } catch (err) {
+      const reason =
+        err instanceof AddressScreeningUnavailableError ? err.reason : (err as Error).message;
+      this.recordEvent({
+        eventType: 'address_screening_unavailable',
+        outcome: 'blocked',
+        actorType: 'system',
+        entityId: input.entityId,
+        actorId: input.actorId,
+        detail: `Address screening unavailable, refusing to settle: ${reason}`,
+        action: 'address_screening',
+        resource: input.address,
+        requiresReview: true,
+      });
+      throw new AddressScreeningUnavailableError(reason);
+    }
+
+    this.recordEvent({
+      eventType: result.canSettle ? 'address_screening_clear' : 'address_screening_hit',
+      outcome: result.canSettle ? 'allowed' : 'blocked',
+      actorType: 'system',
+      entityId: input.entityId,
+      actorId: input.actorId,
+      detail: result.detail,
+      action: 'address_screening',
+      resource: input.address,
+      riskScore: result.riskScore,
+      requiresReview: !result.canSettle,
+      metadata: {
+        provider: result.provider,
+        datasetVersion: result.datasetVersion,
+        categories: result.categories,
+      },
+    });
+    return result;
+  }
+
+  async captureTravelRule(
+    input: TravelRulePayloadInput & { actorId?: string }
+  ): Promise<TravelRuleRecord> {
+    try {
+      const record = await this.travelRuleService().capture(input);
+      this.recordEvent({
+        eventType: 'travel_rule_captured',
+        outcome: 'allowed',
+        actorType: 'system',
+        entityId: input.entityId,
+        actorId: input.actorId,
+        detail: `Travel-rule payload stored for transfer ${input.transferId} (${record.payloadHash})`,
+        action: 'travel_rule_capture',
+        resource: input.transferId,
+        metadata: { jurisdiction: input.jurisdiction, payloadHash: record.payloadHash },
+      });
+      return record;
+    } catch (err) {
+      const missing = err instanceof TravelRuleError ? err.missing : [];
+      this.recordEvent({
+        eventType: 'travel_rule_missing',
+        outcome: 'blocked',
+        actorType: 'system',
+        entityId: input.entityId,
+        actorId: input.actorId,
+        detail: (err as Error).message,
+        action: 'travel_rule_capture',
+        resource: input.transferId,
+        requiresReview: true,
+        metadata: { missing },
+      });
+      throw err;
+    }
+  }
+
+  /**
+   * The pre-settlement gate for a cross-border outbound transfer: address
+   * screening plus travel rule, in one call, with both halves recorded as
+   * compliance events. Returns blockers instead of throwing so a caller can
+   * show the operator every reason at once.
+   */
+  async assessOutboundTransfer(input: {
+    entityId: string;
+    transferId: string;
+    address: string;
+    chain: string;
+    amountMicro: number;
+    jurisdiction: Jurisdiction;
+    counterpartyType: CounterpartyType;
+    counterpartyName?: string;
+    actorId?: string;
+    travelRule?: Omit<TravelRulePayloadInput, 'transferId' | 'entityId' | 'jurisdiction' | 'counterpartyType' | 'amountMicro' | 'chain'>;
+  }): Promise<{
+    canSettle: boolean;
+    blockers: string[];
+    requirement: ReturnType<typeof assessTravelRuleRequirement>;
+    address: AddressScreeningResult | null;
+    travelRule: TravelRuleRecord | null;
+  }> {
+    const blockers: string[] = [];
+
+    let address: AddressScreeningResult | null = null;
+    try {
+      address = await this.screenCounterpartyAddress({
+        entityId: input.entityId,
+        address: input.address,
+        chain: input.chain,
+        counterpartyName: input.counterpartyName,
+        actorId: input.actorId,
+      });
+      if (!address.canSettle) blockers.push(`address screening: ${address.detail}`);
+    } catch (err) {
+      blockers.push(`address screening unavailable: ${(err as Error).message}`);
+    }
+
+    const requirement = assessTravelRuleRequirement({
+      jurisdiction: input.jurisdiction,
+      counterpartyType: input.counterpartyType,
+      amountMicro: input.amountMicro,
+    });
+
+    let travelRule: TravelRuleRecord | null = null;
+    if (requirement.required) {
+      if (!input.travelRule) {
+        blockers.push(`travel rule required: ${requirement.reason}`);
+        this.recordEvent({
+          eventType: 'travel_rule_missing',
+          outcome: 'blocked',
+          actorType: 'system',
+          entityId: input.entityId,
+          actorId: input.actorId,
+          detail: `No travel-rule payload supplied for transfer ${input.transferId}: ${requirement.reason}`,
+          action: 'travel_rule_capture',
+          resource: input.transferId,
+          requiresReview: true,
+        });
+      } else {
+        try {
+          travelRule = await this.captureTravelRule({
+            ...input.travelRule,
+            transferId: input.transferId,
+            entityId: input.entityId,
+            jurisdiction: input.jurisdiction,
+            counterpartyType: input.counterpartyType,
+            amountMicro: input.amountMicro,
+            chain: input.chain,
+            actorId: input.actorId,
+          });
+        } catch (err) {
+          blockers.push(`travel rule rejected: ${(err as Error).message}`);
+        }
+      }
+    }
+
+    return { canSettle: blockers.length === 0, blockers, requirement, address, travelRule };
   }
 
   /**

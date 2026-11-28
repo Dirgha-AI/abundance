@@ -709,6 +709,10 @@ no SOC 2 observation window started. Do not use this software with funds you can
 | Pre-spend scan | Scanner unreachable, timeout, non-2xx or malformed body blocks the task instead of passing it | `src/bridge/arniko-bridge.ts`, `tests/security/arniko-gate.test.ts` |
 | Durability guard | Production refuses to boot without a reachable PostgreSQL | `src/daemon/startup-guard.ts` |
 | Sanctions screening | Self-hosted OpenSanctions `yente` client; every failure path throws and blocks onboarding | `src/compliance/sanctions.ts` |
+| Policy decision | Every outbound payment is judged by a Cedar policy set; the ledger row and the audit detail carry `policyVersionHash` and the deciding policy ids; an engine failure denies | `src/policy/cedar.ts`, `tests/policy/cedar.test.ts` |
+| Address screening | Payee wallet screened before value moves; no provider, timeout, 5xx or unknown verdict blocks settlement, and the result names only the provider that answered | `src/compliance/address-screening.ts`, `tests/compliance/travel-rule.test.ts` |
+| Travel rule | Jurisdiction thresholds (EU/UK/US/FATF), IVMS-101 fields validated and stored with a payload hash; EU self-hosted above €1,000 needs ownership proof | `src/compliance/travel-rule.ts`, `016_travel_rule_records.sql` |
+| MCP transport | Streamable HTTP with OAuth 2.1 (PKCE S256 only) and RFC 8707 resource binding: the token audience is the MCP resource URI | `src/mcp/http.ts`, `tests/mcp/http-oauth.test.ts` |
 | Audit chain | Row content hash plus cross-row link check; edit and deletion fail separately | `src/db/migrations/004_audit_chain.sql` |
 | Append integrity | Advisory lock on `MAX(seq)` and a unique index on `seq` | `src/db/ledger.ts`, `004_audit_chain.sql` |
 | Ledger | Double-entry, unique idempotency key, every query filtered by entity | `src/db/migrations/002_ledger.sql` |
