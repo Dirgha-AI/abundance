@@ -15,7 +15,7 @@ test('compute702010Split conserves exact 6-decimal tUSD8 total with zero dust lo
 });
 
 test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   bank.updateEntityPolicy('ent-helios-aic', { killSwitchActive: true });
 
   const blocked = await bank.settleX402Payment({
@@ -42,7 +42,7 @@ test('Delaware AIC Kill Switch blocks x402 payments and payroll until disarmed',
 });
 
 test('Per-transaction cap rejects oversized escrow locks', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const res = await bank.createEscrowJob({
     entityId: 'ent-helios-aic',
     payerAgentId: 'agt-helios-cfo',
@@ -56,7 +56,7 @@ test('Per-transaction cap rejects oversized escrow locks', async () => {
 });
 
 test('Escrow lifecycle settles 70/20/10 after commit-reveal and supports dispute refunds', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const before = bank.getEntity('ent-helios-aic').tusd8BalanceMicro;
 
   const locked = await bank.createEscrowJob({
@@ -96,7 +96,7 @@ test('Escrow lifecycle settles 70/20/10 after commit-reveal and supports dispute
 });
 
 test('HTTP x402 gateway returns genuine 402 Payment Required then 200 OK with X-PAYMENT', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const app = createBankRouter(bank);
 
   // Obtain a scoped sandbox_operator token (sandbox settlement requires auth now).
@@ -132,7 +132,7 @@ test('HTTP x402 gateway returns genuine 402 Payment Required then 200 OK with X-
 });
 
 test('x402 settlement without authentication is rejected (drain fix)', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const app = createBankRouter(bank);
   const unpaid = await app.request('/api/x402/resource/mkt-charge-bay-12');
   const challenge = JSON.parse(unpaid.headers.get('X-PAYMENT-REQUIRED')!);

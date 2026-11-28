@@ -21,7 +21,7 @@ async function waitFor(fn: () => Promise<boolean>, timeoutMs = 8000): Promise<bo
 }
 
 async function main() {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const app = createBankRouter(bank);
 
   // Get a sandbox token and settle an x402 payment (moves funds + writes ledger/audit)

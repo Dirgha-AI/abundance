@@ -65,7 +65,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
   let csrfToken: string;
 
   beforeEach(async () => {
-    bank = new AbundanceBankEngine();
+    bank = AbundanceBankEngine.withDemoState();
     auth = new BankAuthService('test-integration-secret');
     comp = new ComplianceService((null as unknown) as import('../../src/db/ledger.js').LedgerService);
     app = createBankRouter(bank, auth, undefined, comp);

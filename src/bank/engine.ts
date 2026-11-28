@@ -79,7 +79,22 @@ export interface BankSnapshot {
   auditLog: AuditEvent[];
 }
 
+export interface BankEngineOptions {
+  /** Populate the Helios/Veridian demo fixtures. Refused when NODE_ENV=production. */
+  seedDemo?: boolean;
+}
+
 export class AbundanceBankEngine {
+  /** An engine carrying the demo fixtures, for tests and `--seed-demo` runs. */
+  static withDemoState(
+    taskManager?: TaskManager,
+    consensus?: ConsensusEngine,
+    identity?: EnterpriseIdentityService,
+    mpcClient?: LitMPCClient
+  ): AbundanceBankEngine {
+    return new AbundanceBankEngine(taskManager, consensus, identity, mpcClient, { seedDemo: true });
+  }
+
   private entities = new Map<string, AutonomousEntity>();
   private agents = new Map<string, AgentPassport>();
   private listings = new Map<string, MarketListing>();
@@ -108,9 +123,18 @@ export class AbundanceBankEngine {
     private readonly taskManager?: TaskManager,
     private readonly consensus?: ConsensusEngine,
     identity?: EnterpriseIdentityService,
-    mpcClient?: LitMPCClient
+    mpcClient?: LitMPCClient,
+    options: BankEngineOptions = {}
   ) {
-    this.seedDemoState();
+    // Demo fixtures are opt-in and never in production: a real deployment renders
+    // empty states until its own entities exist, and refuses to be seeded at boot.
+    const production = process.env.NODE_ENV === 'production';
+    if (production && options.seedDemo) {
+      throw new Error(
+        'Refusing to seed demo data with NODE_ENV=production; start without --seed-demo'
+      );
+    }
+    if (options.seedDemo) this.seedDemoState();
     // Initialize the durable PostgreSQL ledger (non-blocking; no-op when DATABASE_URL is unset).
     this.dbLedger.init().catch(() => {
       // Fall back to in-memory state if PostgreSQL is unavailable.

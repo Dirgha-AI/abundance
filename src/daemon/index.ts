@@ -91,6 +91,7 @@ async function main(): Promise<void> {
     httpPort,
     meshPort,
     hardware: caps,
+    seedDemo: process.argv.includes('--seed-demo'),
     getMeshStatus: () => meshStatus,
   });
 

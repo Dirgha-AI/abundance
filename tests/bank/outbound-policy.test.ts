@@ -18,7 +18,7 @@ const WITHIN_CAP_MICRO = 1_000; // 0.00001 tUSD8 — far under every cap
 
 describe('evaluateOutboundPolicy — Payee Settlement History (A0.1)', () => {
   it('refuses an unknown payee instead of defaulting to a pass', () => {
-    const bank = new AbundanceBankEngine();
+    const bank = AbundanceBankEngine.withDemoState();
     const entity = bank.getEntity(HELIOS_ENTITY_ID);
 
     const result = bank.evaluateOutboundPolicy(entity, WITHIN_CAP_MICRO, UNKNOWN_PAYEE);
@@ -28,7 +28,7 @@ describe('evaluateOutboundPolicy — Payee Settlement History (A0.1)', () => {
   });
 
   it('allows a payee on the entity allowlist even before any settlement', () => {
-    const bank = new AbundanceBankEngine();
+    const bank = AbundanceBankEngine.withDemoState();
     const entity = bank.getEntity(HELIOS_ENTITY_ID);
 
     const result = bank.evaluateOutboundPolicy(entity, WITHIN_CAP_MICRO, VOLTDOCK_ADDRESS);
@@ -38,7 +38,7 @@ describe('evaluateOutboundPolicy — Payee Settlement History (A0.1)', () => {
   });
 
   it('derives the settlement count from the ledger, not a constant', () => {
-    const bank = new AbundanceBankEngine();
+    const bank = AbundanceBankEngine.withDemoState();
 
     const stats = bank.payeeSettlementStats(VOLTDOCK_ADDRESS);
     const settledLedgerRows = bank

@@ -20,6 +20,14 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **Demo fixtures are opt-in** (`src/bank/engine.ts`, `src/daemon/app.ts`, `src/daemon/index.ts`).
+  `new AbundanceBankEngine()` now starts with no entities, no listings and an empty ledger;
+  `AbundanceBankEngine.withDemoState()` and the daemon's `--seed-demo` flag are the only ways to load
+  the Helios/Veridian fixtures, and `NODE_ENV=production` refuses to seed at boot ("Refusing to seed
+  demo data…"). A deployment renders empty states until its own entities exist. The daemon enables
+  the ledger sandbox for x402 settlement outside production only; production keeps the secure
+  defaults. `tests/bank/demo-seed.test.ts` pins all of it.
+
 - **Settlement waits for the chain's `finalized` block, not a confirmation count**
   (`src/payments/onchain-verifier.ts`, `src/config/chains.ts`, `docs/CROSSCHAIN.md`). A receipt is
   credited only when its block number is at or below `getBlock({ blockTag: 'finalized' })`; an RPC
@@ -49,6 +57,11 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **A payer-side example** (`examples/pay-x402.ts`). Reads the 402, signs an EIP-3009
+  `TransferWithAuthorization` with the SDK's exact-EVM client scheme (no gas, no funded account),
+  resends `PAYMENT-SIGNATURE`, and prints the settlement or the server's exact refusal with exit 2.
+  `--sandbox` settles the same challenge in the ledger when the daemon has no chain, which is how a
+  fresh clone sees a receipt.
 - **A typed escrow client and its Anvil proof** (`src/contracts/escrow-client.ts`,
   `src/contracts/escrow-abi.ts`, `scripts/generate-escrow-abi.ts`,
   `tests/contracts/escrow-client.anvil.test.ts`). The ABI is generated from the Foundry artifact, so

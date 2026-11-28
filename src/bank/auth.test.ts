@@ -7,7 +7,7 @@ import { BankAuthService } from './auth.js';
 import { createBankRouter } from '../routes/bank.js';
 
 test('BankAuthService enforces first-run setup lock, scrypt password check, and token revocation', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const auth = new BankAuthService('test-session-secret-only');
   const app = createBankRouter(bank, auth);
 
@@ -72,7 +72,7 @@ test('BankAuthService enforces first-run setup lock, scrypt password check, and 
 });
 
 test('BankAuthService verifies real EIP-191 SIWE wallet signatures and blocks nonce replay', async () => {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const auth = new BankAuthService('test-siwe-secret-only');
   const app = createBankRouter(bank, auth);
 

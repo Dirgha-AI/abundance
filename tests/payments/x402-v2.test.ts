@@ -185,7 +185,7 @@ describe('x402 V2 cutover', () => {
 
   beforeEach(async () => {
     x402ReplayRegistry.reset();
-    bank = new AbundanceBankEngine();
+    bank = AbundanceBankEngine.withDemoState();
     adapter = makeAdapter();
     app = buildRouter(adapter);
     sandboxToken = await sandboxBearer(app);
@@ -288,7 +288,7 @@ describe('x402 V2 cutover', () => {
 
     expect(response.status).toBe(402);
     expect(bank.getEntity(ENTITY_ID).tusd8BalanceMicro).toBe(
-      new AbundanceBankEngine().getEntity(ENTITY_ID).tusd8BalanceMicro
+      AbundanceBankEngine.withDemoState().getEntity(ENTITY_ID).tusd8BalanceMicro
     );
   });
 

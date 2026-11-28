@@ -121,6 +121,11 @@ the gaps above and the audit are the real status.
 
 ## Quick start
 
+Five minutes from a clone to a settled payment, with no funded wallet:
+`npm install && npm run demo:first-run` — see [docs/QUICKSTART.md](docs/QUICKSTART.md).
+To pay a resource from the payer's side, run [examples/pay-x402.ts](examples/pay-x402.ts)
+(`npx tsx --tsconfig tsconfig.runtime.json examples/pay-x402.ts --url … --key …`).
+
 ```bash
 git clone https://github.com/salikshah/abundance-2.0.git
 cd abundance-2.0

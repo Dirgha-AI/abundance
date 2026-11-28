@@ -6,7 +6,7 @@ import { AbundanceBankEngine } from '../src/bank/engine.js';
 import { createBankRouter } from '../src/routes/bank.js';
 
 async function main() {
-  const bank = new AbundanceBankEngine();
+  const bank = AbundanceBankEngine.withDemoState();
   const app = createBankRouter(bank);
 
   const beforeBalance = bank.getSnapshot().entities.find((e) => e.id === 'ent-helios-aic')!.tusd8BalanceMicro;

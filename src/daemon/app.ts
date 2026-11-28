@@ -15,6 +15,8 @@ export interface DaemonMeta {
   httpPort: number;
   meshPort: number;
   hardware: HardwareCapabilities;
+  /** Populate the demo fixtures at boot (`--seed-demo`); refused when NODE_ENV=production. */
+  seedDemo?: boolean;
   getMeshStatus: () => 'running' | 'starting' | 'offline';
 }
 
@@ -122,8 +124,21 @@ export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono 
   app.get('/metrics', metricsEndpoint());
 
   // Mount Abundance Bank autonomous treasury, auth, x402 gateway, marketplace, escrow, payroll & Delaware AIC routes
-  const bank = new AbundanceBankEngine(services.taskManager, services.consensus);
-  app.route('/', createBankRouter(bank));
+  const bank = new AbundanceBankEngine(services.taskManager, services.consensus, undefined, undefined, {
+    seedDemo: meta.seedDemo ?? false,
+  });
+  app.route(
+    '/',
+    createBankRouter(
+      bank,
+      undefined,
+      undefined,
+      undefined,
+      // A dev box has no funded facilitator; the ledger sandbox is how a payer
+      // example settles locally. Production keeps the secure defaults.
+      { allowClientSandbox: process.env.NODE_ENV !== 'production' }
+    )
+  );
 
   // Mount existing daemon routes (/health, /peers, /tasks, /balance, /stake, /v1/chat/completions, /vm/*, /code/*, /governance/*)
   registerDaemonRoutes(app, services, {
