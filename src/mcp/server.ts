@@ -25,6 +25,7 @@
  * same zod schema before calling the engine.
  *
  * Run: `npx tsx src/mcp/server.ts` (stdio transport).
+ *   `npx tsx src/mcp/server.ts --help` prints usage and exits immediately.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -34,9 +35,41 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AbundanceBankEngine } from '../bank/engine.js';
 
+const SERVER_VERSION = '2.0.0';
+
 interface TreasuryTool {
   definition: Tool;
   run: (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>;
+}
+
+/** ASCII-only usage, printed before any transport is opened. */
+function printUsage(): void {
+  console.log(`Abundance Bank MCP server
+
+Usage:
+  npx tsx src/mcp/server.ts [options]
+
+With no options, the server speaks MCP over stdin/stdout (stdio transport).
+stdout is the protocol channel; startup logs go to stderr.
+
+Options:
+  -h, --help     Print this usage and exit 0
+  -v, --version  Print the server version and exit 0
+
+Tools (6):
+  get_state          Full treasury snapshot, optionally scoped by entityId
+  get_entity         One entity's policy and balances
+  list_listings      Marketplace listings, optionally filtered by category
+  create_escrow      Lock funds in a 70/20/10 compute escrow
+  propose_kill_switch  Propose a 2-of-3 custody kill-switch toggle
+  list_proposals     Pending custody proposals for an entity
+
+Environment:
+  NODE_ENV=production          Production policy checks
+  DATABASE_URL, NEON_DATABASE_URL  Optional durable persistence
+  LIT_API_KEY, LIT_HUB_URL     Optional Lit signing credentials
+  MCP_OAUTH_SIGNING_SECRET     OAuth signing secret for the HTTP transport
+`);
 }
 
 function text(value: unknown): CallToolResult {
@@ -243,7 +276,7 @@ export function createAbundanceMcpServer(
 ): McpServer {
   const server = new McpServer({
     name: 'abundance-bank',
-    version: '2.0.0',
+    version: SERVER_VERSION,
   });
 
   const tools = treasuryTools(bank);
@@ -264,6 +297,18 @@ export function createAbundanceMcpServer(
 
 /** Run the MCP server over stdio (for Claude Desktop / AAIF clients). */
 async function main() {
+  // Answer probes before connecting stdio. Without this fast path, `--help`
+  // starts a live transport that reads stdin forever and prints nothing.
+  const flags = process.argv.slice(2);
+  if (flags.includes('--help') || flags.includes('-h')) {
+    printUsage();
+    return;
+  }
+  if (flags.includes('--version') || flags.includes('-v')) {
+    console.log(`abundance-bank-mcp ${SERVER_VERSION}`);
+    return;
+  }
+
   const server = createAbundanceMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
