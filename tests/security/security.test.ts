@@ -121,42 +121,42 @@ describe('BankAuthService — Authentication', () => {
   });
 
   describe('password login', () => {
-    it('rejects wrong password', () => {
+    it('rejects wrong password', async () => {
       const auth = new BankAuthService('test-secret');
       auth.claimFirstRunAdmin({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
       });
-      expect(() =>
+      await expect(
         auth.loginWithPassword({
           email: 'ops@company.ai',
           password: 'WrongPassword123!',
         })
-      ).toThrow(/Invalid/);
+      ).rejects.toThrow(/Invalid/);
     });
 
-    it('rejects wrong email (case-insensitive)', () => {
+    it('rejects wrong email (case-insensitive)', async () => {
       const auth = new BankAuthService('test-secret');
       auth.claimFirstRunAdmin({
         email: 'Ops@Company.AI',
         password: 'StrongPassword123!',
       });
-      expect(() =>
+      await expect(
         auth.loginWithPassword({
           email: 'wrong@company.ai',
           password: 'StrongPassword123!',
         })
-      ).toThrow(/Invalid/);
+      ).rejects.toThrow(/Invalid/);
     });
 
-    it('accepts correct credentials', () => {
+    it('accepts correct credentials', async () => {
       const auth = new BankAuthService('test-secret');
       auth.claimFirstRunAdmin({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
         displayName: 'Sponsor',
       });
-      const result = auth.loginWithPassword({
+      const result = await auth.loginWithPassword({
         email: 'OPS@COMPANY.AI',
         password: 'StrongPassword123!',
       });
@@ -167,13 +167,13 @@ describe('BankAuthService — Authentication', () => {
   });
 
   describe('token lifecycle', () => {
-    it('issues valid bearer token with jti and expiry', () => {
+    it('issues valid bearer token with jti and expiry', async () => {
       const auth = new BankAuthService('test-secret');
       auth.claimFirstRunAdmin({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
       });
-      const loginResult = auth.loginWithPassword({
+      const loginResult = await auth.loginWithPassword({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
       });
@@ -185,13 +185,13 @@ describe('BankAuthService — Authentication', () => {
       expect(session.expiresAt - session.issuedAt).toBe(8 * 60 * 60 * 1000);
     });
 
-    it('revokes token on logout', () => {
+    it('revokes token on logout', async () => {
       const auth = new BankAuthService('test-secret');
       auth.claimFirstRunAdmin({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
       });
-      const { token } = auth.loginWithPassword({
+      const { token } = await auth.loginWithPassword({
         email: 'ops@company.ai',
         password: 'StrongPassword123!',
       });

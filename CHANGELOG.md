@@ -20,6 +20,16 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **One account lockout for every daemon, not one per process** (`src/db/login-lockout-store.ts`,
+  `src/db/migrations/010_login_lockouts.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). Five wrong
+  passwords used to lock only the replica that saw them, and a restart cleared the count, so guessing
+  could move to the other daemon. The count and the lock now live in `login_lockouts`, incremented in
+  a single UPSERT so two replicas guessing at once cannot both read the old count; the local map stays
+  as the no-database fallback. `loginWithPassword`, `isAccountLocked`, `recordFailedLogin`,
+  `clearFailedLogins` and `verifyPasswordForMFAEnrollment` are now `async`; every caller and test
+  awaits them. `tests/security/shared-lockout.test.ts` — 3/3 against real PostgreSQL: five failures on
+  daemon A make B refuse the sixth with the right password, the lock survives a fresh service (a
+  restart) and clears from any daemon, and ten concurrent failures across two daemons count as ten.
 - **API keys and KYB applications are shared by every daemon** (`src/db/credential-store.ts`,
   `src/db/migrations/008_api_keys.sql`, `src/db/migrations/009_kyb_applications.sql`,
   `src/compliance/service.ts`). Both were per-process `Map`s: a key minted on one replica was unknown

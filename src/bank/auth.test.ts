@@ -164,20 +164,20 @@ function generateTotp(base32Secret: string, step: number): string {
 
 // --- Account Lockout Tests ---
 
-test('BankAuthService locks account after failed login attempts', () => {
+test('BankAuthService locks account after failed login attempts', async () => {
   const auth = new BankAuthService('test-lockout-secret');
   const email = 'locked@helios.aic';
 
   // Account should not be locked initially
-  const initialStatus = auth.isAccountLocked(email);
+  const initialStatus = await auth.isAccountLocked(email);
   assert.equal(initialStatus.locked, false);
 
   const firstFailedLogin = new BankAuthService('test-integrated-lockout-secret');
   firstFailedLogin.claimFirstRunAdmin({ email, password: 'strong-password' });
   for (let attempt = 1; attempt <= 5; attempt++) {
-    assert.throws(() => firstFailedLogin.loginWithPassword({ email, password: 'wrong-password' }));
+    await assert.rejects(() => firstFailedLogin.loginWithPassword({ email, password: 'wrong-password' }));
   }
-  assert.throws(
+  await assert.rejects(
     () => firstFailedLogin.loginWithPassword({ email, password: 'strong-password' }),
     /locked/i,
     'Correct credentials must not bypass an active lockout'
@@ -185,25 +185,25 @@ test('BankAuthService locks account after failed login attempts', () => {
 
   // Record failed attempts up to the limit
   for (let i = 0; i < 4; i++) {
-    const result = auth.recordFailedLogin(email);
+    const result = await auth.recordFailedLogin(email);
     assert.equal(result.locked, false, `Attempt ${i + 1} should not lock`);
     assert.equal(result.remainingAttempts, 4 - i, `Remaining after attempt ${i + 1}`);
   }
 
   // 5th attempt should lock
-  const lockResult = auth.recordFailedLogin(email);
+  const lockResult = await auth.recordFailedLogin(email);
   assert.equal(lockResult.locked, true, '5th failed attempt should lock account');
   assert.equal(lockResult.remainingAttempts, 0);
   assert.ok(lockResult.lockedUntil, 'Locked until timestamp should be set');
 
   // Account should now be locked
-  const lockedStatus = auth.isAccountLocked(email);
+  const lockedStatus = await auth.isAccountLocked(email);
   assert.equal(lockedStatus.locked, true);
   assert.ok(lockedStatus.lockedUntil);
 
   // Clearing failed logins should unlock
-  auth.clearFailedLogins(email);
-  const clearedStatus = auth.isAccountLocked(email);
+  await auth.clearFailedLogins(email);
+  const clearedStatus = await auth.isAccountLocked(email);
   assert.equal(clearedStatus.locked, false, 'Account should be unlocked after clearing');
 });
 
@@ -237,7 +237,7 @@ test('BankAuthService session fixation protection', () => {
   assert.equal(count, 0, 'Invalidating non-existent user should return 0');
 });
 
-test('password login with MFA issues only an opaque one-time challenge until MFA succeeds', () => {
+test('password login with MFA issues only an opaque one-time challenge until MFA succeeds', async () => {
   const auth = new BankAuthService('test-mfa-login-secret');
   auth.claimFirstRunAdmin({ email: 'mfa@helios.aic', password: 'strong-password' });
   const enrollment = auth.beginMFAEnrollment('operator:mfa@helios.aic');
@@ -245,7 +245,7 @@ test('password login with MFA issues only an opaque one-time challenge until MFA
   const enrollmentCode = generateTotp(enrollment.secret, enrollmentStep);
   assert.equal(auth.confirmMFAEnrollment('operator:mfa@helios.aic', enrollmentCode), true);
 
-  const pending = auth.loginWithPassword({ email: 'mfa@helios.aic', password: 'strong-password' });
+  const pending = await auth.loginWithPassword({ email: 'mfa@helios.aic', password: 'strong-password' });
   assert.equal(pending.mfaRequired, true);
   assert.equal(pending.token, '');
   assert.ok(pending.mfaChallengeId);

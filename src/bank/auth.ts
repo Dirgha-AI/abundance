@@ -1,6 +1,7 @@
 import { createHmac, createHash, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { verifyMessage, getAddress, isAddress } from 'viem';
 import { AuthSessionStore } from '../db/session-store.js';
+import { LoginLockoutStore } from '../db/login-lockout-store.js';
 
 export type AuthMethod =
   | 'password'
@@ -141,12 +142,16 @@ export class BankAuthService {
   private pendingMfaEnrollments = new Map<string, MFAEnrollment & { expiresAt: number }>();
   private pendingMfaChallenges = new Map<string, PendingMFAChallenge>();
 
-  // Failed login attempts: email -> FailedLoginAttempt
-  private failedLoginAttempts = new Map<string, FailedLoginAttempt>();
-
   // Account lockout config
   private readonly MAX_FAILED_ATTEMPTS = 5;
   private readonly LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+
+  // Failed login attempts live in PostgreSQL (A4.2b), so a lockout holds on
+  // every daemon and survives a restart; the store keeps a local map fallback.
+  private readonly lockoutStore = new LoginLockoutStore({
+    maxAttempts: this.MAX_FAILED_ATTEMPTS,
+    lockoutMs: this.LOCKOUT_DURATION_MS,
+  });
 
   // Active sessions per userId for session fixation protection
   private userSessions = new Map<string, UserSessions>();
@@ -342,21 +347,21 @@ export class BankAuthService {
     return this.mfaEnrollments.has(userId);
   }
 
-  verifyPasswordForMFAEnrollment(emailInput: string, password: string): boolean {
+  async verifyPasswordForMFAEnrollment(emailInput: string, password: string): Promise<boolean> {
     const email = emailInput.trim().toLowerCase();
-    if (this.isAccountLocked(email)) return false;
+    if ((await this.isAccountLocked(email)).locked) return false;
     const envPassword = this.getEnvAdminPassword();
     if (envPassword) {
       const valid = this.constantTimeEquals(email, this.getEnvAdminEmail()) && this.constantTimeEquals(password, envPassword);
-      if (!valid) this.recordFailedLogin(email);
-      else this.clearFailedLogins(email);
+      if (!valid) await this.recordFailedLogin(email);
+      else await this.clearFailedLogins(email);
       return valid;
     }
     if (!this.claimedAdmin) return false;
     const valid = this.constantTimeEquals(email, this.claimedAdmin.email) &&
       this.constantTimeEquals(this.hashPassword(password || '', this.claimedAdmin.saltHex), this.claimedAdmin.hashHex);
-    if (!valid) this.recordFailedLogin(email);
-    else this.clearFailedLogins(email);
+    if (!valid) await this.recordFailedLogin(email);
+    else await this.clearFailedLogins(email);
     return valid;
   }
 
@@ -420,49 +425,22 @@ export class BankAuthService {
   // Account Lockout (Failed Login Tracking)
   // ========================================================================
 
-  /** Record a failed login attempt for an email. Returns true if account is now locked. */
-  recordFailedLogin(email: string): { locked: boolean; remainingAttempts: number; lockedUntil?: number } {
-    const now = Date.now();
-    let entry = this.failedLoginAttempts.get(email);
-
-    if (!entry) {
-      entry = { email, count: 0, lockedUntil: 0 };
-      this.failedLoginAttempts.set(email, entry);
-    } else if (entry.lockedUntil > 0 && now >= entry.lockedUntil) {
-      // Lockout expired, reset counter
-      entry = { email, count: 0, lockedUntil: 0 };
-      this.failedLoginAttempts.set(email, entry);
-    }
-
-    entry.count += 1;
-    const remaining = Math.max(0, this.MAX_FAILED_ATTEMPTS - entry.count);
-
-    if (entry.count >= this.MAX_FAILED_ATTEMPTS) {
-      entry.lockedUntil = now + this.LOCKOUT_DURATION_MS;
-      return { locked: true, remainingAttempts: 0, lockedUntil: entry.lockedUntil };
-    }
-
-    return { locked: false, remainingAttempts: remaining };
+  /**
+   * Record a failed login attempt for an email. Returns whether the account is
+   * now locked. The count is shared by every daemon on this database.
+   */
+  async recordFailedLogin(email: string): Promise<{ locked: boolean; remainingAttempts: number; lockedUntil?: number }> {
+    return this.lockoutStore.recordFailure(email);
   }
 
   /** Check if an email is currently locked out. */
-  isAccountLocked(email: string): { locked: boolean; lockedUntil?: number } {
-    const entry = this.failedLoginAttempts.get(email);
-    if (!entry) return { locked: false };
-    const now = Date.now();
-    if (entry.lockedUntil > 0 && now >= entry.lockedUntil) {
-      // Lockout expired; clear the expired lock and its accumulated attempts.
-      this.failedLoginAttempts.delete(email);
-      return { locked: false };
-    }
-    return entry.lockedUntil > now
-      ? { locked: true, lockedUntil: entry.lockedUntil }
-      : { locked: false };
+  async isAccountLocked(email: string): Promise<{ locked: boolean; lockedUntil?: number }> {
+    return this.lockoutStore.status(email);
   }
 
   /** Clear failed login attempts on successful login. */
-  clearFailedLogins(email: string): void {
-    this.failedLoginAttempts.delete(email);
+  async clearFailedLogins(email: string): Promise<void> {
+    return this.lockoutStore.clear(email);
   }
 
   // ========================================================================
@@ -503,21 +481,21 @@ export class BankAuthService {
   isSessionValid(jti: string): boolean {
     return !this.revokedJtis.has(jti) && !this.sessionStore.isRevoked(jti);
   }
-  loginWithPassword(input: {
+  async loginWithPassword(input: {
     email: string;
     password: string;
     entityId?: string;
-  }): {
+  }): Promise<{
     token: string;
     session: AuthSession;
     mfaRequired?: boolean;
     mfaChallengeId?: string;
-  } {
+  }> {
     const email = input.email.trim().toLowerCase();
     const password = typeof input.password === 'string' ? input.password : '';
 
     // Check account lockout before validating credentials
-    const lockout = this.isAccountLocked(email);
+    const lockout = await this.isAccountLocked(email);
     if (lockout.locked) {
       throw new Error(
         `Account is locked due to multiple failed login attempts. Try again at ${new Date(lockout.lockedUntil!).toISOString()}.`
@@ -530,14 +508,14 @@ export class BankAuthService {
       const emailMatches = this.constantTimeEquals(email, expectedEmail);
       const passMatches = this.constantTimeEquals(password, envPassword);
       if (!emailMatches || !passMatches) {
-        const result = this.recordFailedLogin(email);
+        const result = await this.recordFailedLogin(email);
         throw new Error(
           result.locked
             ? 'Invalid operator email or password. Account locked.'
             : 'Invalid operator email or password.'
         );
       }
-      this.clearFailedLogins(email);
+      await this.clearFailedLogins(email);
 
       const userId = `operator:${expectedEmail}`;
       // Check MFA enrollment
@@ -582,14 +560,14 @@ export class BankAuthService {
     const emailMatches = this.constantTimeEquals(email, this.claimedAdmin.email);
     const hashMatches = this.constantTimeEquals(candidateHash, this.claimedAdmin.hashHex);
     if (!emailMatches || !hashMatches) {
-      const result = this.recordFailedLogin(email);
+      const result = await this.recordFailedLogin(email);
       throw new Error(
         result.locked
           ? 'Invalid operator email or password. Account locked.'
           : 'Invalid operator email or password.'
       );
     }
-    this.clearFailedLogins(email);
+    await this.clearFailedLogins(email);
 
     const userId = `operator:${this.claimedAdmin.email}`;
     // Check MFA enrollment
