@@ -61,7 +61,7 @@ export function metricsEndpoint() {
  * e.g. /api/x402/resource/abc-123 -> /api/x402/resource/:id
  *      /api/bank/session-keys/def-456 -> /api/bank/session-keys/:id
  */
-function normalizeRoute(path: string): string {
+export function normalizeRoute(path: string): string {
   // Replace UUIDs / hex hashes with :id
   let route = path
     .replace(

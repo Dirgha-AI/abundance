@@ -126,6 +126,7 @@ advance) are already correct — no change, and no reason to replace them with a
 | 24 | MCP over HTTP + OAuth 2.1 + RFC 8707 | `@modelcontextprotocol/sdk` (already installed) exposes `StreamableHTTPServerTransport`; we only use `StdioServerTransport` (`src/mcp/server.ts:268`) | MIT | 2 days |
 | 7 | ERC-8183 job escrow | the Draft's interface — make our escrow interface-compatible so an outside evaluator can settle a job | — | 2 days |
 | 2 | `finalized` block tag | `viem` (`finalized` block tag support) or plain `eth_getBlockByNumber` | MIT | 0.5 day |
+| 26 | OTLP traces for `/api/bank/*` | `@opentelemetry/api@1.10.0`, `@opentelemetry/sdk-trace-base@2.3.0`, `@opentelemetry/resources@2.3.0`, `@opentelemetry/exporter-trace-otlp-http@0.209.0` — **Apache-2.0**, no install scripts in the four direct packages, one copy of each after pinning; used by `src/observability/otel.ts` and `src/middleware/tracing.ts`. The SDK's `@opentelemetry/api` peer range is `>=1.3.0 <1.10.0` while the tree already carries 1.10.0 (no 1.9 satisfies the other dependents); 1.10 is a minor bump of a stable API and the tracing suite exercises the real calls, but `npm ls` will keep printing that peer warning until upstream widens the range | **Apache-2.0** | 0.5 day (done) |
 
 ## 10. What no repository gives us
 

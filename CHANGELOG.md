@@ -64,6 +64,17 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Added
 
+- **Every HTTP request is a trace span, once a collector is configured** (enterprise 2.1,
+  `src/observability/otel.ts`, `src/middleware/tracing.ts`). With `OTEL_EXPORTER_OTLP_ENDPOINT`
+  set the daemon exports OTLP/HTTP traces (SigNoz, Jaeger, any collector); without it the
+  OpenTelemetry API returns no-op spans, so a laptop run pays nothing. Each span carries the
+  method, the route template, the status code, and the exception on failure, and handlers run
+  inside its context so settlement and database work appear as children. Identifiers never
+  reach the span: the route template comes from the app's route table
+  (`/api/bank/accounts/:id`), falling back to the metrics normalizer, so a trace backend cannot
+  be used to enumerate accounts. `tests/observability/tracing.test.ts` asserts one span per
+  request, the 5xx error status, the recorded exception, and that no account id appears in any
+  attribute.
 - **A payment can show *why* it was authorised** (S5, `src/payments/ap2-mandate.ts`,
   `src/db/mandate-store.ts`). An AP2 `ap2/0.2` mandate is the principal's signed grant: one
   payee, a single-payment ceiling, the chain and escrow it is bound to, the agent it

@@ -120,6 +120,17 @@ Counters and blocks live in `rate_limit_windows`, one row per identifier, locked
 `FOR UPDATE` per request so replicas share one limit. `GET /metrics` reports the
 blocked count across all replicas. Without `DATABASE_URL` the limit is per process.
 
+## Traces (enterprise 2.1)
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (for example `http://signoz:4318`) and the daemon
+exports one OTLP/HTTP span per request to `<endpoint>/v1/traces`; `OTEL_SERVICE_NAME`
+defaults to `abundance-daemon`. Unset means no exporter and no span allocation beyond
+the API's no-op. The span name is the route **template** (`POST /api/bank/pay`), never
+the caller's path, so account and payment identifiers do not land in the trace store.
+A 5xx sets the span status to error; a thrown handler records the exception and
+rethrows. Spans are flushed on shutdown, so a deploy that sends `SIGTERM` keeps the
+last batch.
+
 ## Rotating the token signing keys (A4.4)
 
 Access and refresh tokens are compact JWS (HS256), and the JWS header names the

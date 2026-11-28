@@ -9,6 +9,7 @@ import { createBankRouter } from '../routes/bank.js';
 import { BankAuthService } from '../bank/auth.js';
 import { info, error } from '../utils/logger.js';
 import { metricsMiddleware, metricsEndpoint } from '../middleware/metrics.js';
+import { tracingMiddleware } from '../middleware/tracing.js';
 
 export interface DaemonMeta {
   nodeId: string;
@@ -120,6 +121,9 @@ export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono 
 
   // Prometheus metrics middleware — records every HTTP request
   app.use('*', metricsMiddleware());
+
+  // OpenTelemetry span per request — no-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set
+  app.use('*', tracingMiddleware(() => app.routes));
 
   // Prometheus metrics endpoint
   app.get('/metrics', metricsEndpoint());

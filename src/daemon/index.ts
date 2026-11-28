@@ -10,6 +10,7 @@ import { setupEventHandlers } from './handlers.js';
 import { createDaemonApp } from './app.js';
 import { info, error, logError } from '../utils/logger.js';
 import { secretsVault } from '../security/secrets.js';
+import { startTracing, stopTracing } from '../observability/otel.js';
 import { checkDatabase, checkSettlementChain } from './startup-guard.js';
 
 function log(msg: string, fields: Record<string, unknown> = {}): void {
@@ -18,6 +19,13 @@ function log(msg: string, fields: Record<string, unknown> = {}): void {
 
 async function main(): Promise<void> {
   const httpPort = parseInt(process.env.PORT || '3000', 10);
+
+  if (startTracing()) {
+    log('OpenTelemetry traces exported to OTLP collector', {
+      endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+      service: process.env.OTEL_SERVICE_NAME || 'abundance-daemon',
+    });
+  }
   const meshPort = parseInt(process.env.BUCKY_PORT || '3002', 10);
 
   log('Detecting hardware...');
@@ -143,6 +151,7 @@ async function main(): Promise<void> {
     if (peersInterval) clearInterval(peersInterval);
     if (rotationInterval) clearInterval(rotationInterval);
     server.close();
+    await stopTracing().catch(() => {});
     await services.node.stop().catch(() => {});
     process.exit(0);
   };
