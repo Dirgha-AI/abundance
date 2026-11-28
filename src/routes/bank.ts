@@ -347,7 +347,7 @@ export function createBankRouter(
     try {
       const body = await c.req.json();
       const refreshToken = String(body.refreshToken || '');
-      const result = auth.refreshAccessToken(refreshToken);
+      const result = await auth.refreshAccessToken(refreshToken);
       if (!result) {
         comp.recordEvent({
           eventType: 'auth_failure', outcome: 'blocked', actorType: 'user',

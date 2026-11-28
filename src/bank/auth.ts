@@ -4,6 +4,7 @@ import { AuthSessionStore } from '../db/session-store.js';
 import { LoginLockoutStore } from '../db/login-lockout-store.js';
 import { MFAStore } from '../db/mfa-store.js';
 import { WalletChallengeStore } from '../db/wallet-challenge-store.js';
+import { RefreshTokenStore } from '../db/refresh-token-store.js';
 
 /**
  * Parse `AUTH_SIGNING_KEYS="kid1:secret1,kid2:secret2"`. The last key signs and
@@ -884,8 +885,7 @@ export class BankAuthService {
 
   /** JWT access token claims (defined at top level) */
 
-  private refreshTokens = new Map<string, RefreshTokenRecord>();
-  private refreshTokenFamilies = new Map<string, RefreshTokenFamily>();
+  private readonly refreshStore = new RefreshTokenStore();
 
   /** Base64URL encode without padding */
   private base64UrlEncode(data: string): string {
@@ -992,19 +992,21 @@ export class BankAuthService {
    * Issue a long-lived JWT refresh token (7 days TTL) with family tracking.
    * Refresh tokens are used to obtain new access tokens without re-authenticating.
    */
-  issueJWTRefreshToken(claims: {
+  async issueJWTRefreshToken(claims: {
     sub: string;
     email?: string;
     role: OperatorRole;
     method: AuthMethod;
     walletAddress?: `0x${string}`;
     familyId?: string;
-  }): { token: string; refreshToken: string; jti: string; familyId: string; expiresAt: number } {
+    /** Lifetime override in seconds; the default is `REFRESH_TOKEN_TTL_MS`. */
+    expiresInSeconds?: number;
+  }): Promise<{ token: string; refreshToken: string; jti: string; familyId: string; expiresAt: number }> {
     this.assertValidRoleAndMethod(claims.role, claims.method);
     const jti = randomBytes(16).toString('hex');
     const familyId = claims.familyId ?? randomBytes(16).toString('hex');
     const now = Math.floor(Date.now() / 1000);
-    const exp = now + Math.floor(this.REFRESH_TOKEN_TTL_MS / 1000);
+    const exp = now + Math.floor((claims.expiresInSeconds ?? this.REFRESH_TOKEN_TTL_MS / 1000));
 
     const payload: JWTPayload = {
       sub: claims.sub,
@@ -1026,23 +1028,14 @@ export class BankAuthService {
       payload
     );
 
-    // Store refresh token record server-side for revocation checks
-    this.refreshTokens.set(jti, {
+    // Store refresh token and its family server-side, shared by every daemon,
+    // so rotation and theft detection see all of them.
+    await this.refreshStore.issue(familyId, {
       jti,
       userId: claims.sub,
       familyId,
       expiresAt: exp * 1000,
-      revoked: false,
     });
-
-    // Track family for theft detection
-    if (!this.refreshTokenFamilies.has(familyId)) {
-      this.refreshTokenFamilies.set(familyId, {
-        familyId,
-        revoked: false,
-        createdAt: now * 1000,
-      });
-    }
 
     return { token, refreshToken: token, jti, familyId, expiresAt: exp * 1000 };
   }
@@ -1068,14 +1061,14 @@ export class BankAuthService {
   /**
    * Verify a JWT refresh token. Returns the payload if valid and not revoked.
    */
-  verifyJWTRefreshToken(token: string): JWTPayload | null {
+  async verifyJWTRefreshToken(token: string): Promise<JWTPayload | null> {
     const payload = this.verifyJWT<JWTPayload>(token);
     if (!payload || payload.type !== 'refresh') return null;
 
-    const record = this.refreshTokens.get(payload.jti);
+    const record = await this.refreshStore.get(payload.jti);
     if (!record || record.revoked) return null;
 
-    const family = this.refreshTokenFamilies.get(record.familyId);
+    const family = await this.refreshStore.getFamily(record.familyId);
     if (!family || family.revoked) return null;
 
     return payload;
@@ -1087,33 +1080,33 @@ export class BankAuthService {
    * a new one is issued with the same familyId. If the same refresh token is
    * presented twice (token theft), the entire family is revoked.
    */
-  refreshAccessToken(
+  async refreshAccessToken(
     refreshToken: string
-  ): {
+  ): Promise<{
     accessToken: string;
     refreshToken: string;
     expiresAt: number;
-  } | null {
+  } | null> {
     // Decode the JWT to get the jti without checking revocation
     const payload = this.verifyJWT<JWTPayload>(refreshToken);
     if (!payload || payload.type !== 'refresh') return null;
 
-    const record = this.refreshTokens.get(payload.jti);
+    const record = await this.refreshStore.get(payload.jti);
     if (!record) return null;
 
-    const family = this.refreshTokenFamilies.get(record.familyId);
+    const family = await this.refreshStore.getFamily(record.familyId);
     if (!family) return null;
 
     if (family.revoked) return null;
 
-    // If token is already revoked, this is theft - revoke entire family
-    if (record.revoked) {
-      family.revoked = true;
+    // Rotate in one atomic UPDATE: of two daemons presenting the same token
+    // exactly one rotates, and the other has seen a replay.
+    const rotation = await this.refreshStore.rotate(payload.jti);
+    if (rotation.status === 'missing') return null;
+    if (rotation.status === 'already_revoked') {
+      await this.refreshStore.revokeFamily(rotation.familyId);
       return null;
     }
-
-    // Revoke the old refresh token (rotation)
-    record.revoked = true;
 
     // Issue new access token
     const access = this.issueJWTAccessToken({
@@ -1125,13 +1118,13 @@ export class BankAuthService {
     });
 
     // Issue new refresh token with same family
-    const refresh = this.issueJWTRefreshToken({
+    const refresh = await this.issueJWTRefreshToken({
       sub: payload.sub,
       email: payload.email,
       role: payload.role,
       method: payload.method,
       walletAddress: payload.walletAddress,
-      familyId: record.familyId,
+      familyId: rotation.familyId,
     });
 
     return {
@@ -1146,45 +1139,25 @@ export class BankAuthService {
    * If a refresh token is presented after revocation, all tokens in its
    * family are considered compromised.
    */
-  revokeRefreshToken(token: string): boolean {
+  async revokeRefreshToken(token: string): Promise<boolean> {
     const payload = this.verifyJWT<JWTPayload>(token);
     if (!payload || payload.type !== 'refresh') return false;
 
-    const record = this.refreshTokens.get(payload.jti);
+    const record = await this.refreshStore.get(payload.jti);
     if (!record) return false;
 
-    // Mark the family as revoked (theft detection)
-    const family = this.refreshTokenFamilies.get(record.familyId);
-    if (family) {
-      family.revoked = true;
-    }
-
-    // Revoke all tokens in the family
-    for (const [jti, rec] of this.refreshTokens) {
-      if (rec.familyId === record.familyId) {
-        rec.revoked = true;
-      }
-    }
-
-    record.revoked = true;
-    return true;
+    // Mark the family revoked: one statement revokes every token in it, on
+    // every daemon (theft detection).
+    return this.refreshStore.revokeFamily(record.familyId);
   }
 
   /** Get all active refresh token families for audit. */
-  getRefreshTokenFamilies(): RefreshTokenFamily[] {
-    return Array.from(this.refreshTokenFamilies.values());
+  async getRefreshTokenFamilies(): Promise<RefreshTokenFamily[]> {
+    return this.refreshStore.listFamilies();
   }
 
   /** Clean up expired refresh tokens (call via cron worker). */
-  expireExpiredRefreshTokens(): number {
-    let count = 0;
-    const now = Date.now();
-    for (const [jti, record] of this.refreshTokens) {
-      if (now > record.expiresAt) {
-        this.refreshTokens.delete(jti);
-        count += 1;
-      }
-    }
-    return count;
+  async expireExpiredRefreshTokens(): Promise<number> {
+    return this.refreshStore.purgeExpired();
   }
 }

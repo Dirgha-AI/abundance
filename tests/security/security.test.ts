@@ -1665,9 +1665,9 @@ describe('JWT with Refresh Token Rotation', () => {
       expect(auth.verifyJWTAccessToken(tampered)).toBeNull();
     });
 
-    it('rejects refresh token used as access token', () => {
+    it('rejects refresh token used as access token', async () => {
       const auth = new BankAuthService('test-secret');
-      const { token: refreshToken } = auth.issueJWTRefreshToken({
+      const { token: refreshToken } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
@@ -1678,9 +1678,9 @@ describe('JWT with Refresh Token Rotation', () => {
   });
 
   describe('JWT refresh token', () => {
-    it('issues valid refresh token', () => {
+    it('issues valid refresh token', async () => {
       const auth = new BankAuthService('test-secret');
-      const result = auth.issueJWTRefreshToken({
+      const result = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
@@ -1695,22 +1695,22 @@ describe('JWT with Refresh Token Rotation', () => {
       expect(result.expiresAt - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
     });
 
-    it('verifies valid refresh token', () => {
+    it('verifies valid refresh token', async () => {
       const auth = new BankAuthService('test-secret');
-      const { token } = auth.issueJWTRefreshToken({
+      const { token } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
         method: 'password',
       });
-      const payload = auth.verifyJWTRefreshToken(token);
+      const payload = await auth.verifyJWTRefreshToken(token);
       expect(payload).not.toBeNull();
       expect(payload!.sub).toBe('user-1');
       expect(payload!.type).toBe('refresh');
       expect(payload!.familyId).toBeDefined();
     });
 
-    it('rejects access token used as refresh token', () => {
+    it('rejects access token used as refresh token', async () => {
       const auth = new BankAuthService('test-secret');
       const { token: accessToken } = auth.issueJWTAccessToken({
         sub: 'user-1',
@@ -1718,33 +1718,33 @@ describe('JWT with Refresh Token Rotation', () => {
         role: 'sponsoring_admin',
         method: 'password',
       });
-      expect(auth.verifyJWTRefreshToken(accessToken)).toBeNull();
+      expect(await auth.verifyJWTRefreshToken(accessToken)).toBeNull();
     });
   });
 
   describe('refresh token rotation', () => {
-    it('rotates refresh token on refresh', () => {
+    it('rotates refresh token on refresh', async () => {
       const auth = new BankAuthService('test-secret');
-      const { refreshToken } = auth.issueJWTRefreshToken({
+      const { refreshToken } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
         method: 'password',
       });
 
-      const result = auth.refreshAccessToken(refreshToken);
+      const result = await auth.refreshAccessToken(refreshToken);
       expect(result).not.toBeNull();
       expect(result!.accessToken).toBeDefined();
       expect(result!.refreshToken).toBeDefined();
       expect(result!.refreshToken).not.toBe(refreshToken); // New token (rotation)
 
       // Old refresh token should be revoked
-      expect(auth.verifyJWTRefreshToken(refreshToken)).toBeNull();
+      expect(await auth.verifyJWTRefreshToken(refreshToken)).toBeNull();
     });
 
-    it('detects refresh token theft (reuse after rotation)', () => {
+    it('detects refresh token theft (reuse after rotation)', async () => {
       const auth = new BankAuthService('test-secret');
-      const { refreshToken } = auth.issueJWTRefreshToken({
+      const { refreshToken } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
@@ -1752,21 +1752,21 @@ describe('JWT with Refresh Token Rotation', () => {
       });
 
       // First rotation — valid
-      auth.refreshAccessToken(refreshToken);
+      await auth.refreshAccessToken(refreshToken);
 
       // Second attempt with same old token — should be rejected (theft detected)
-      const result = auth.refreshAccessToken(refreshToken);
+      const result = await auth.refreshAccessToken(refreshToken);
       expect(result).toBeNull();
 
       // Family should be revoked
-      const families = auth.getRefreshTokenFamilies();
+      const families = await auth.getRefreshTokenFamilies();
       const revokedFamily = families.find((f) => f.revoked);
       expect(revokedFamily).toBeDefined();
     });
 
-    it('issues new access token with same claims', () => {
+    it('issues new access token with same claims', async () => {
       const auth = new BankAuthService('test-secret');
-      const { refreshToken } = auth.issueJWTRefreshToken({
+      const { refreshToken } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
@@ -1774,7 +1774,7 @@ describe('JWT with Refresh Token Rotation', () => {
         walletAddress: '0x1234567890123456789012345678901234567890',
       });
 
-      const result = auth.refreshAccessToken(refreshToken);
+      const result = await auth.refreshAccessToken(refreshToken);
       expect(result).not.toBeNull();
 
       const payload = auth.verifyJWTAccessToken(result!.accessToken);
@@ -1785,9 +1785,9 @@ describe('JWT with Refresh Token Rotation', () => {
       expect(payload!.walletAddress).toBe('0x1234567890123456789012345678901234567890');
     });
 
-    it('revokes entire family on token theft', () => {
+    it('revokes entire family on token theft', async () => {
       const auth = new BankAuthService('test-secret');
-      const { refreshToken } = auth.issueJWTRefreshToken({
+      const { refreshToken } = await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
@@ -1795,13 +1795,13 @@ describe('JWT with Refresh Token Rotation', () => {
       });
 
       // Rotate once (valid)
-      auth.refreshAccessToken(refreshToken);
+      await auth.refreshAccessToken(refreshToken);
 
       // Try to use the original token again (theft)
-      auth.revokeRefreshToken(refreshToken);
+      await auth.revokeRefreshToken(refreshToken);
 
       // All tokens in the family should now be revoked
-      const families = auth.getRefreshTokenFamilies();
+      const families = await auth.getRefreshTokenFamilies();
       expect(families.some((f) => f.revoked)).toBe(true);
     });
   });
@@ -1809,19 +1809,17 @@ describe('JWT with Refresh Token Rotation', () => {
   describe('refresh token expiration and cleanup', () => {
     it('expires expired refresh tokens', async () => {
       const auth = new BankAuthService('test-secret');
-      const { refreshToken } = auth.issueJWTRefreshToken({
+      // Issued already expired, so the purge has something real to remove
+      // without reaching into the store's internals.
+      await auth.issueJWTRefreshToken({
         sub: 'user-1',
         email: 'user@example.com',
         role: 'sponsoring_admin',
         method: 'password',
+        expiresInSeconds: -60,
       });
 
-      // Manually expire the token
-      const payload = auth.verifyJWTRefreshToken(refreshToken);
-      const record = auth['refreshTokens'].get(payload!.jti);
-      record.expiresAt = Date.now() - 1000; // Expired
-
-      const count = auth.expireExpiredRefreshTokens();
+      const count = await auth.expireExpiredRefreshTokens();
       expect(count).toBe(1);
     });
   });

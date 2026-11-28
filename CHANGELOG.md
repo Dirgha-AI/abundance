@@ -32,6 +32,20 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ### Changed
 
+- **Refresh-token families are shared by every daemon, and a replay kills the family everywhere**
+  (`src/db/refresh-token-store.ts`, `src/db/migrations/013_refresh_tokens.sql`, `src/bank/auth.ts`,
+  `src/routes/bank.ts`). Rotation and theft detection lived in process memory: a refresh token issued by
+  one daemon was unknown to the next, and a replayed token was only caught by the replica that issued
+  it. Tokens and their families now live in two tables, and rotation is one conditional `UPDATE … WHERE
+  revoked = FALSE RETURNING family_id`, so of two daemons presenting the same token exactly one rotates
+  and the other is treated as reuse, which revokes the family for everyone. `issueJWTRefreshToken`,
+  `verifyJWTRefreshToken`, `refreshAccessToken`, `revokeRefreshToken`, `getRefreshTokenFamilies` and
+  `expireExpiredRefreshTokens` are now `async`. `issueJWTRefreshToken` also takes an optional
+  `expiresInSeconds`, so a test can create a genuinely expired token instead of editing the store's
+  internals. `tests/security/shared-refresh-tokens.test.ts` — 5/5 against real PostgreSQL: rotation on
+  another daemon, a replay revoking the family and killing the honest successor, two racing daemons
+  producing exactly one rotation, a revoke on one daemon honoured by the other, and the purge removing
+  only the expired family.
 - **Wallet sign-in challenges are shared by every daemon, and redeemable once** (`src/db/wallet-challenge-store.ts`,
   `src/db/migrations/012_wallet_challenges.sql`, `src/bank/auth.ts`, `src/routes/bank.ts`). The SIWE
   nonce was a per-process map: the daemon that issued it was the only one that could redeem it, so a
