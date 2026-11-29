@@ -30,6 +30,7 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **The x402 settlement integration test decoded `PAYMENT-REQUIRED` as raw JSON.** The header is a base64 x402 V2 value from `encodePaymentRequiredHeader`; `tests/routes/bank.integration.test.ts` called `JSON.parse` on it and failed with `Unexpected token 'e'`, so a correct challenge read as a broken one. It now uses `decodePaymentRequiredHeader` from `@x402/core/http`, the same decoder the V2 suite already uses. `tests/routes/bank.integration.test.ts` and `tests/security/security.test.ts`: 98 passed.
 - **`lockTaskEscrow` now writes state before it moves tokens** (enterprise 2.2, Slither
   `reentrancy-no-eth`). The job record, the per-entity total and the global total are
   written before `tusd8.transferFrom`, so a re-entrant or hook-bearing token sees the job as

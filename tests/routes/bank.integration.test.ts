@@ -20,6 +20,7 @@ import { BankAuthService } from '../../src/bank/auth.js';
 import { ComplianceService } from '../../src/compliance/service.js';
 import { createBankRouter } from '../../src/routes/bank.js';
 import { parseMppChallenge } from '../../src/payments/mpp.js';
+import { decodePaymentRequiredHeader } from '@x402/core/http';
 import { privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
 
 const sponsorPrivateKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80' as Hex;
@@ -412,7 +413,8 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
         const mpp = parseMppChallenge(wwwAuthenticate);
         expect(mpp?.method).toBe('exact');
         expect(mpp?.intent).toBe('charge');
-        expect(mpp?.request).toEqual(JSON.parse(v2Offer));
+        // PAYMENT-REQUIRED is a base64 x402 V2 header, not raw JSON.
+        expect(mpp?.request).toEqual(decodePaymentRequiredHeader(v2Offer));
       } else {
         expect(wwwAuthenticate).toBeNull();
         expect((await challengeRes.clone().json()).v2Unavailable).toBeTruthy();
