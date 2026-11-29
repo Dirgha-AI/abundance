@@ -1,10 +1,10 @@
-<p align="center">
+<div align="center">
   <img src="assets/banner.png" alt="Abundance — Spend Authority and Payment Rail for AI Agents" width="100%">
-</p>
 
-# Abundance
+  <h1>Abundance</h1>
 
-**Security, payment, and control harness for autonomous agents and robots.**
+  <p><strong>Security, payment, and control harness for autonomous agents and robots.</strong></p>
+</div>
 
 Abundance is the wallet and payment layer of that harness: budgeted wallets, spending caps, and dual-signature escrow for autonomous agents.
 
