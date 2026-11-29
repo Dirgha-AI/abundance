@@ -4,7 +4,9 @@
 
 # Abundance
 
-**Non-custodial spend bounds, dual-signature escrow, and payment rails for AI agents.**
+**Security, payment, and control harness for autonomous agents and robots.**
+
+Abundance is the wallet and payment layer of that harness: budgeted wallets, spending caps, and dual-signature escrow for autonomous agents.
 
 When an AI agent pays for compute, APIs, data, or contracted work, giving it a raw private key exposes the entire wallet balance. Abundance enforces per-transaction and UTC-day spending limits the agent cannot raise, routes larger transfers through on-chain dual-signature approvals and a 2-of-3 Safe, and writes an offline-verifiable audit trace for every payment.
 
@@ -47,7 +49,18 @@ forge test --summary
 | Hash-chained audit log (edit & deletion detection) | **Enforced** on PostgreSQL + WORM export | `src/db/migrations/004_audit_chain.sql` |
 | Native Android client | **Compiles** (Kotlin/Compose + StrongBox/Biometric/Play Integrity scaffolds) | `android/`, `docs/ANDROID_BUILD.md` |
 | Direct card/bank fiat rails (Stripe, Razorpay, UPI, ACH) | **Not built yet.** Current rails cover Base/EVM x402 V2, AP2 mandates, MPP, and Bitcoin Lightning / Strike API (`src/payments/strike.ts`). | Roadmap |
-| Independent smart-contract audit & penetration test | **Not completed yet.** Slither (`docs/security/SLITHER_REPORT.md`) and 73 Foundry contract tests pass, but external audit is required before real mainnet funds. | Pre-mainnet blocker |
+| Independent smart-contract audit & penetration test | **Roadmap — not yet obtained.** Slither (`docs/security/SLITHER_REPORT.md`) and 73 Foundry contract tests pass. External audit is the pre-mainnet gate before real funds. | Compliance & Audit Roadmap |
+
+### Compliance & Audit Roadmap
+
+| Item | Status | Next milestone |
+|---|---|---|
+| **SOC 2 Type I & II** | Roadmap — scheduled post-pilot | Agree the control scope with a design partner, then appoint an auditor. |
+| **ISO 27001** | Roadmap | Complete a gap assessment and set the certification boundary. |
+| **Independent Penetration Test** | Roadmap | Scope an engagement across the treasury engine, escrow contracts and on-prem console. |
+| **External Smart-Contract Audit** | Pre-mainnet roadmap gate | Commission an independent review before holding production mainnet funds. |
+
+The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [security page](https://dirgha.ai/security).
 
 ---
 
