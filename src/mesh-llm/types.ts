@@ -48,6 +48,15 @@ export interface InferenceJob {
   minPeers?: number;
 }
 
+/**
+ * How the `verified` flag on an {@link InferenceResponse} was decided.
+ *
+ * `peer-consensus` is the only value that means "an independent quorum agreed".
+ * `local-trust` means the result was produced on this machine and accepted
+ * without independent verification — it is NOT verification.
+ */
+export type VerificationMode = 'peer-consensus' | 'local-trust' | 'none';
+
 export interface InferenceResponse {
   jobId: string;
   content: string;
@@ -55,7 +64,12 @@ export interface InferenceResponse {
   tokensPerSecond: number;
   latencyMs: number;
   peerId: string;
+  /** True only when an independent peer quorum agreed with this result. */
   verified: boolean;
+  /** Basis for `verified`. `local-trust` is explicitly not peer verification. */
+  verificationMode: VerificationMode;
+  /** Why verification did not run, when it did not. */
+  verificationSkippedReason?: string;
   verifications: VerificationResult[];
   cost: number;
   paymentSplit: {

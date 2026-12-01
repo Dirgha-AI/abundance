@@ -11,6 +11,7 @@ export type {
   InferenceJob,
   InferenceResponse,
   VerificationResult,
+  VerificationMode,
   MeshLLMConfig,
   MeshLLMOptions,
 } from './mesh-llm/index.js'

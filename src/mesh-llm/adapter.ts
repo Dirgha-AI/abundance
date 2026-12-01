@@ -12,6 +12,27 @@ import type {
 } from './types.js'
 import { selectPeers, PeerSelectionResult } from './routing.js'
 
+/**
+ * Raised when a verification request reaches a path that has no real
+ * implementation behind it.
+ *
+ * Callers must read this as "not verified", never as agreement. It exists so a
+ * verification that did not run can never be mistaken for one that passed —
+ * which is the failure mode an always-true stub produces.
+ */
+export class VerificationNotImplementedError extends Error {
+  readonly verifierId: string
+
+  constructor(verifierId: string) {
+    super(
+      `Peer verification is not implemented: cannot independently verify job output with peer ${verifierId}. ` +
+        `A verification that did not run must not report a match.`
+    )
+    this.name = 'VerificationNotImplementedError'
+    this.verifierId = verifierId
+  }
+}
+
 export interface MeshLLMOptions {
   buckyNode: BuckyNode
   consensus: ConsensusEngine
@@ -162,6 +183,8 @@ export class MeshLLMAdapter extends EventEmitter {
       latencyMs,
       peerId: peer.peerId,
       verified: false,
+      verificationMode: 'none',
+      verificationSkippedReason: 'executed directly on a peer without requesting verification',
       verifications: [],
       cost,
       paymentSplit: {
@@ -183,7 +206,7 @@ export class MeshLLMAdapter extends EventEmitter {
 
     // Request verifications from other peers
     const verifications: VerificationResult[] = []
-    
+
     if (selection.verifiers.length > 0) {
       const verificationPromises = selection.verifiers.map(async (verifier) => {
         try {
@@ -191,6 +214,11 @@ export class MeshLLMAdapter extends EventEmitter {
           verifications.push(v)
           return v
         } catch (err) {
+          // A verifier that did not verify must never be counted as agreeing.
+          // Surface the failure rather than swallowing it, then let consensus
+          // fall to `false` below because no match was recorded.
+          const reason = err instanceof Error ? err.message : String(err)
+          this.emit('verification:failed', { verifier, job, error: reason })
           return null
         }
       })
@@ -199,10 +227,11 @@ export class MeshLLMAdapter extends EventEmitter {
       await Promise.all(verificationPromises)
     }
 
-    // Check consensus
+    // Check consensus. An empty verifier set is NOT a pass: a job that asked for
+    // verification and got none back is unverified, not verified by default.
     const matches = verifications.filter(v => v.matches).length
     const requiredMatches = Math.ceil(selection.verifiers.length * 0.66)
-    const verified = matches >= requiredMatches || selection.verifiers.length === 0
+    const verified = selection.verifiers.length > 0 && matches >= requiredMatches
 
     // Calculate verification costs
     const verificationCost = verifications.reduce((sum, v) => {
@@ -244,6 +273,12 @@ export class MeshLLMAdapter extends EventEmitter {
       latencyMs,
       peerId: selection.primary.peerId,
       verified,
+      verificationMode: verified ? 'peer-consensus' : 'none',
+      verificationSkippedReason: verified
+        ? undefined
+        : selection.verifiers.length === 0
+          ? 'no verifier peers were available'
+          : `no peer verification quorum (${matches}/${selection.verifiers.length} verifiers agreed)`,
       verifications,
       cost: totalCost,
       paymentSplit: {
@@ -254,6 +289,15 @@ export class MeshLLMAdapter extends EventEmitter {
     }
   }
 
+  /**
+   * Fallback inference on the local node (Ollama).
+   *
+   * This result is produced and accepted by the same machine, so it carries
+   * local trust and nothing more. It is deliberately NOT reported as `verified`:
+   * elsewhere `verified: true` means an independent peer quorum agreed, and
+   * conflating the two is the defect this field split removes. Callers that need
+   * independent verification must route through `executeWithConsensus`.
+   */
   private async executeLocalInference(job: InferenceJob): Promise<InferenceResponse> {
     // Call local Ollama
     const startTime = Date.now()
@@ -287,7 +331,9 @@ export class MeshLLMAdapter extends EventEmitter {
       tokensPerSecond: (tokensGenerated / latencyMs) * 1000,
       latencyMs,
       peerId: 'local',
-      verified: true,
+      verified: false,
+      verificationMode: 'local-trust',
+      verificationSkippedReason: 'executed on the local node; no independent peer verification was performed',
       verifications: [],
       cost: 0,
       paymentSplit: { worker: 0, verifiers: 0, treasury: 0 }
@@ -303,21 +349,36 @@ export class MeshLLMAdapter extends EventEmitter {
     return { content: raw.content as string, tokensGenerated: raw.tokensGenerated as number }
   }
 
+  /**
+   * Request that a peer independently verify an inference result.
+   *
+   * This is a refusal, not an implementation: emitting the request event and
+   * then throwing `VerificationNotImplementedError`. It deliberately does not
+   * return `{ matches: true }` — a verification that did not run must not be
+   * reported as a match, and a hard-coded approval is the one defect this
+   * project cannot ship.
+   *
+   * Why the existing `requestVerification` in `../verification/mesh.ts` is not a
+   * drop-in substitute: it hashes the result and delegates to
+   * `ConsensusEngine.proposeVerification`. In the single-node deployment this
+   * adapter always runs in (`services/core.ts` builds `new ConsensusEngine(nodeId)`,
+   * so `nodes.length === 0`), that method auto-verifies with score 1.0, and
+   * otherwise simulates votes it never collects. Wiring it in would move the
+   * always-true result rather than remove it. `BuckyNode` also exposes no
+   * commitment/reveal protocol — only `/bucky/inference/1.0.0`, which re-runs the
+   * prompt — and LLM output is not deterministic, so comparing text proves nothing.
+   *
+   * Until a real commitment/reveal protocol exists, callers get a rejection.
+   * `executeWithConsensus` counts only genuine matches, so this yields
+   * `verified: false` and an empty `verifications` array rather than a pass.
+   */
   private async requestVerification(
-    verifier: GPUPeer, 
-    job: InferenceJob, 
+    verifier: GPUPeer,
+    job: InferenceJob,
     result: string
   ): Promise<VerificationResult> {
     this.emit('verification:request', { verifier, job })
-    
-    // Placeholder
-    return {
-      verifierId: verifier.nodeId,
-      peerId: verifier.peerId,
-      matches: true,
-      confidence: 0.95,
-      timestamp: new Date()
-    }
+    throw new VerificationNotImplementedError(verifier.nodeId)
   }
 
   private handlePeerDiscovery(peer: any): void {

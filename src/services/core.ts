@@ -4,7 +4,6 @@ import { ConsensusEngine } from '../consensus/engine.js';
 import { TaskManager } from '../tasks/manager.js';
 import { LightningService } from '../payments/lightning.js';
 import { createArnikoMiddleware } from '../middleware/arniko.js';
-import { BuckyMeshV01 } from '../mesh-v01/adapter.js';
 import { FirecrackerClient } from '../vm/firecracker-client.js';
 import { FirecrackerAPI } from '../sandbox/firecracker-client.js';
 import { CodeRegistry } from '../code/registry.js';
@@ -29,7 +28,6 @@ export interface CoreServices {
   taskManager: TaskManager;
   lightning: LightningService;
   arniko: ReturnType<typeof createArnikoMiddleware>;
-  meshV01: BuckyMeshV01;
   firecracker: FirecrackerClient;
   firecrackerAPI: FirecrackerAPI;
   codeRegistry: CodeRegistry;
@@ -65,7 +63,6 @@ export function initializeCoreServices(config: BuckyNodeConfig): CoreServices {
   const taskManager = new TaskManager(config.nodeId, config.capabilities);
   const lightning = new LightningService(config.lightning);
   const arniko = createArnikoMiddleware({ autoQuarantine: true });
-  const meshV01 = new BuckyMeshV01(config.nodeId, bootstrapPeers);
   const firecracker = new FirecrackerClient();
   const firecrackerAPI = new FirecrackerAPI(process.env.FIRECRACKER_SOCKET || '/var/run/firecracker.sock');
   const codeParser = new CodeParser();
@@ -101,7 +98,7 @@ export function initializeCoreServices(config: BuckyNodeConfig): CoreServices {
 
   return {
     node, peerStore, consensus, taskManager, lightning, arniko,
-    meshV01, firecracker, firecrackerAPI, codeRegistry, contentRouter: (() => { const r = new ContentRouter(); r.attach(node); return r; })(),
+    firecracker, firecrackerAPI, codeRegistry, contentRouter: (() => { const r = new ContentRouter(); r.attach(node); return r; })(),
     lnd, lightningV2, vmOrchestrator, jailer, consensusVerifier, threatScanner,
     governance, meshProvider, dedupEngine
   };

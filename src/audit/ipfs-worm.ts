@@ -14,7 +14,12 @@
  */
 
 import { createHash } from 'crypto';
-import type { AuditEvent } from '../bank/types.js';
+
+/** Minimal shape of a record that can be committed to WORM: a stable id and a timestamp. */
+export interface WormRecord {
+  id: string;
+  timestamp: string;
+}
 
 /** Minimal IPFS client interface (so we don't hard-depend on a specific SDK). */
 export interface IpfsAddResult {
@@ -26,12 +31,25 @@ export interface IpfsClient {
   add(data: Uint8Array | string): Promise<IpfsAddResult>;
 }
 
+/** Recursively sort object keys so the serialized batch (and therefore the CID) is stable. */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
- * Content-addressed WORM export for audit events.
+ * Content-addressed WORM export for audit records.
  *
  * Each batch is serialized deterministically, hashed, and added to IPFS.
  * The returned CID is the immutable address of that exact batch — any
- * change to the events produces a different CID.
+ * change to the records produces a different CID.
  */
 export class IpfsAuditWorm {
   private lastCid: string | null = null;
@@ -44,11 +62,11 @@ export class IpfsAuditWorm {
   }
 
   /**
-   * Export a batch of audit events to IPFS.
+   * Export a batch of records to IPFS.
    * Returns the CID (content identifier) of the immutable batch, or null when no IPFS client is
    * configured — a null CID must be read as "not exported", never as an address.
    */
-  async export(events: AuditEvent[]): Promise<{
+  async export(events: WormRecord[]): Promise<{
     cid: string | null;
     count: number;
     batchHash: string;
@@ -57,19 +75,11 @@ export class IpfsAuditWorm {
       throw new Error('No audit events to export');
     }
 
-    // Deterministic serialization (sorted by id) so the CID is stable.
-    const canonical = events
-      .slice()
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((e) => ({
-        id: e.id,
-        entityId: e.entityId,
-        actor: e.actor,
-        action: e.action,
-        outcome: e.outcome,
-        detail: e.detail,
-        timestamp: e.timestamp,
-      }));
+    // Deterministic serialization: sort by id and canonicalize key order so the
+    // CID is stable for a given batch and changes if any event changes.
+    const canonical = canonicalize(
+      events.slice().sort((a, b) => a.id.localeCompare(b.id))
+    );
 
     const serialized = JSON.stringify(canonical);
     const batchHash = createHash('sha256').update(serialized).digest('hex');

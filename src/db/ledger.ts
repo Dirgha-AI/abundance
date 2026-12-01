@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import { Pool, type PoolClient, type QueryResult } from 'pg';
+import { IpfsAuditWorm, createIpfsAuditWormFromEnv } from '../audit/ipfs-worm.js';
 
 /** micro-tUSD8 (6 decimals): 1_000_000 = 1.00 tUSD8 */
 export type MicroTusd8 = number;
@@ -88,6 +89,8 @@ export class LedgerService {
   private auditLog: any[] = [];
   private auditSeq = 0;
   private prevHash = '';
+  /** WORM export target, built from IPFS_API_URL on first use. Null means "not configured". */
+  private worm?: IpfsAuditWorm;
 
   constructor(databaseUrl?: string) {
     const url = databaseUrl || process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
@@ -549,20 +552,71 @@ export class LedgerService {
     });
   }
 
-  /** Stream audit rows to WORM object storage placeholder (implement S3/GCS upload here). */
-  async streamAuditToWorm(sinceSeq?: number): Promise<{ streamed: number; fromSeq: number }> {
-    // Production implementation: query audit_events WHERE seq > sinceSeq, write JSONL to S3/GCS Object Lock.
-    // For now, return the count that would be streamed.
-    if (!this.usePostgres) {
-      const fromSeq = sinceSeq ?? 0;
-      const streamed = this.auditLog.filter((r) => r.seq > fromSeq).length;
-      return { streamed, fromSeq };
+  /** WORM export target, built from IPFS_API_URL on first use. */
+  private wormExporter(): IpfsAuditWorm {
+    if (!this.worm) this.worm = createIpfsAuditWormFromEnv();
+    return this.worm;
+  }
+
+  /**
+   * Export audit rows to immutable storage.
+   *
+   * When `IPFS_API_URL` is set, the batch is written to IPFS and its CID is
+   * returned. With no backend configured the result carries `cid: null` and
+   * `exported: false` — the rows are counted but explicitly not written, so a
+   * caller can never read a bare count as a successful immutable export.
+   */
+  async streamAuditToWorm(sinceSeq?: number): Promise<{
+    streamed: number;
+    fromSeq: number;
+    cid: string | null;
+    exported: boolean;
+  }> {
+    const fromSeq = sinceSeq ?? 0;
+
+    const rows: Array<{
+      id: string;
+      entityId: string;
+      actor: string;
+      action: string;
+      outcome: string;
+      detail: string;
+      timestamp: string;
+    }> = !this.usePostgres
+      ? this.auditLog
+          .filter((r) => r.seq > fromSeq)
+          .map((r) => ({
+            id: r.auditId,
+            entityId: r.entityId,
+            actor: r.actor,
+            action: r.action,
+            outcome: r.outcome,
+            detail: r.detail,
+            timestamp: r.timestamp,
+          }))
+      : await this.withClient(async (client) => {
+          const res = await client.query(
+            `SELECT audit_id, entity_id, actor, action, outcome, detail, timestamp
+               FROM audit_events WHERE seq > $1 ORDER BY seq ASC`,
+            [fromSeq]
+          );
+          return res.rows.map((r: any) => ({
+            id: r.audit_id,
+            entityId: r.entity_id,
+            actor: r.actor,
+            action: r.action,
+            outcome: r.outcome,
+            detail: r.detail,
+            timestamp: r.timestamp instanceof Date ? r.timestamp.toISOString() : String(r.timestamp),
+          }));
+        });
+
+    if (rows.length === 0) {
+      return { streamed: 0, fromSeq, cid: null, exported: false };
     }
-    return this.withClient(async (client) => {
-      const fromSeq = sinceSeq ?? 0;
-      const res = await client.query(`SELECT COUNT(*) AS cnt FROM audit_events WHERE seq > $1`, [fromSeq]);
-      return { streamed: Number(res.rows[0].cnt), fromSeq };
-    });
+
+    const result = await this.wormExporter().export(rows);
+    return { streamed: result.count, fromSeq, cid: result.cid, exported: result.cid !== null };
   }
 }
 

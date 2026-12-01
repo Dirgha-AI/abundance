@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { MeshLLMAdapter } from '../src/mesh-llm/adapter.js'
+import { MeshLLMAdapter, VerificationNotImplementedError } from '../src/mesh-llm/adapter.js'
 import { selectPeers } from '../src/mesh-llm/routing.js'
 import type { GPUPeer, InferenceJob, MeshLLMConfig } from '../src/mesh-llm/types.js'
 
@@ -279,5 +279,96 @@ describe('Payment calculations', () => {
       enableAutoScaling: false, fallbackToLocal: true,
     })
     expect(result.estimatedCost).toBeGreaterThan(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T0.1 — verification must never be faked
+//
+// `MeshLLMAdapter.requestVerification` used to return a hard-coded
+// `{ matches: true, confidence: 0.95 }`. These tests fail if that ever comes
+// back: a verification that did not run must not be reported as a match.
+// ---------------------------------------------------------------------------
+describe('MeshLLMAdapter — verification is never faked', () => {
+  const job: InferenceJob = {
+    id: 'job-verify', prompt: 'Hello world', model: 'llama3.2',
+    maxTokens: 100, temperature: 0.7, userId: 'user-1', priority: 'normal',
+  }
+
+  function makeAdapter() {
+    const node = {
+      getNodeId: () => 'test-node-id',
+      getPeers: vi.fn(() => []),
+      onPeerDiscovered: vi.fn(),
+      sendInferenceToPeer: vi.fn().mockResolvedValue({
+        content: 'primary output', tokensGenerated: 12, success: true,
+      }),
+    }
+    const adapter = new MeshLLMAdapter({
+      buckyNode: node as any,
+      consensus: mockConsensus as any,
+      lightning: mockLightning as any,
+      config: { fallbackToLocal: false, defaultVerificationPeers: 2 },
+    })
+    // Seed GPU peers through the real discovery handler so routing has peers.
+    for (const p of mockPeers) {
+      ;(adapter as any).handlePeerDiscovery({
+        peerId: p.peerId, nodeId: p.nodeId, capabilities: p.capabilities,
+        models: p.models, load: p.load, latencyMs: p.latencyMs,
+        reputation: p.reputation, pricing: p.pricing,
+      })
+    }
+    return { adapter }
+  }
+
+  it('requestVerification refuses instead of returning matches: true', async () => {
+    const { adapter } = makeAdapter()
+    const verifier = mockPeers[1]
+    const call = (adapter as any).requestVerification(verifier, job, 'some result')
+    await expect(call).rejects.toBeInstanceOf(VerificationNotImplementedError)
+    await expect(call).rejects.toThrow(/not implemented/i)
+  })
+
+  it('routeInference reports verified: false and no verifications when it cannot verify', async () => {
+    const { adapter } = makeAdapter()
+    const failed: unknown[] = []
+    adapter.on('verification:failed', (e) => failed.push(e))
+
+    const response = await adapter.routeInference(job)
+
+    expect(response.verified).toBe(false)
+    expect(response.verifications).toHaveLength(0)
+    // The failure is surfaced, not silently swallowed.
+    expect(failed).toHaveLength(1)
+  })
+
+  it('local fallback is local-trust, never reported as independently verified', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ response: 'local answer', eval_count: 7 }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const adapter = new MeshLLMAdapter({
+        buckyNode: mockNode as any,
+        consensus: mockConsensus as any,
+        lightning: mockLightning as any,
+        config: { fallbackToLocal: true },
+      })
+
+      const response = await adapter.routeInference({
+        id: 'job-local', prompt: 'hi', model: 'llama3.2',
+        maxTokens: 16, temperature: 0.2, userId: 'user-1', priority: 'normal',
+      })
+
+      expect(response.peerId).toBe('local')
+      // Local inference is local trust, not independent verification.
+      expect(response.verified).toBe(false)
+      expect(response.verificationMode).toBe('local-trust')
+      expect(response.verificationMode).not.toBe('peer-consensus')
+      expect(response.verificationSkippedReason).toMatch(/local/i)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

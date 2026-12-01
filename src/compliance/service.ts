@@ -13,6 +13,7 @@ import { createHash, randomBytes } from 'crypto';
 import { Pool } from 'pg';
 import { getPool } from '../db/pool.js';
 import { LedgerService } from '../db/ledger.js';
+import { IpfsAuditWorm, createIpfsAuditWormFromEnv } from '../audit/ipfs-worm.js';
 import { RateLimitStore } from '../db/rate-limit-store.js';
 import { APIKeyStore, KYBStore } from '../db/credential-store.js';
 import { recordRateLimitViolation } from '../metrics/registry.js';
@@ -71,6 +72,8 @@ export class ComplianceService {
   private screener?: SanctionsScreener;
   private addressScreener?: AddressScreeningService;
   private travelRule?: TravelRuleService;
+  /** WORM export target, built from IPFS_API_URL on first use. Null means "not configured". */
+  private worm?: IpfsAuditWorm;
 
   // In-memory stores (PostgreSQL in production)
   private events: ComplianceEvent[] = [];
@@ -395,21 +398,41 @@ export class ComplianceService {
     return this.events.filter((e) => e.requiresReview);
   }
 
-  /** Stream compliance events to WORM object storage (S3 Object Lock / GCS Bucket Lock). */
+  /** WORM export target, built from IPFS_API_URL on first use. */
+  private wormExporter(): IpfsAuditWorm {
+    if (!this.worm) this.worm = createIpfsAuditWormFromEnv();
+    return this.worm;
+  }
+
+  /**
+   * Export compliance events to immutable storage.
+   *
+   * When `IPFS_API_URL` is set, this writes the batch to IPFS and returns its CID
+   * (content-addressed, tamper-evident). With no backend configured it returns
+   * `cid: null` / `exported: false` — never a fabricated address, and never a bare
+   * count that reads as though the events were written when they were not.
+   */
   async streamEventsToWorm(sinceTimestamp?: string): Promise<{
     streamed: number;
     fromTimestamp: string;
+    cid: string | null;
+    exported: boolean;
   }> {
     const fromTimestamp = sinceTimestamp ?? '1970-01-01T00:00:00.000Z';
     const eventsToStream = this.events.filter(
       (e) => e.timestamp >= fromTimestamp
     );
 
-    // Production: write JSONL to S3 Object Lock / GCS Bucket Lock
-    // For now, return count that would be streamed
+    if (eventsToStream.length === 0) {
+      return { streamed: 0, fromTimestamp, cid: null, exported: false };
+    }
+
+    const result = await this.wormExporter().export(eventsToStream);
     return {
-      streamed: eventsToStream.length,
+      streamed: result.count,
       fromTimestamp,
+      cid: result.cid,
+      exported: result.cid !== null,
     };
   }
 

@@ -127,16 +127,20 @@ const ESCROW_ABI = [
   }
 ] as const;
 
-// Contract addresses by network
-const ESCROW_CONTRACTS: Record<number, Address> = {
-  [polygon.id]: '0x0000000000000000000000000000000000000000', // TODO: Deploy mainnet
-  [polygonAmoy.id]: '0x0000000000000000000000000000000000000000' // TODO: Deploy testnet
-};
+// Escrow contract addresses by network. Deployed addresses are added here as each
+// network goes live. An absent entry means "not deployed" — callers must not be
+// handed the zero address as though it settled funds, so the constructor refuses
+// rather than defaulting to `0x0000…0000`.
+const ESCROW_CONTRACTS: Record<number, Address | undefined> = {};
+
+const ZERO_ADDRESS = /^0x0{40}$/i;
 
 export interface EscrowConfig {
   rpcUrl: string;
   privateKey: `0x${string}`;
   chainId: number;
+  /** Deployed escrow contract for this chain. Falls back to ESCROW_CONTRACTS[chainId]. */
+  escrowContractAddress?: Address;
 }
 
 export class ManufacturingEscrow {
@@ -149,7 +153,15 @@ export class ManufacturingEscrow {
   constructor(config: EscrowConfig) {
     // Select chain based on chainId
     this.chain = config.chainId === polygon.id ? polygon : polygonAmoy;
-    this.contractAddress = ESCROW_CONTRACTS[this.chain.id];
+
+    const resolved = config.escrowContractAddress ?? ESCROW_CONTRACTS[config.chainId];
+    if (!resolved || ZERO_ADDRESS.test(resolved)) {
+      throw new Error(
+        `No escrow contract deployed for chain ${config.chainId}. ` +
+          `Pass escrowContractAddress (or add it to ESCROW_CONTRACTS); refusing to operate against a zero address.`
+      );
+    }
+    this.contractAddress = resolved;
 
     const account = privateKeyToAccount(config.privateKey);
 
