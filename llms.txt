@@ -1,36 +1,48 @@
-# Abundance Protocol 2.0
+# Abundance
 
-> The treasury that AI agents can't rob. Programmable, zero-human treasury for autonomous AI companies and robotics fleets — spend caps, 2-of-3 custody, and on-chain settlement enforced by code, not by trusting an operator.
+> Spend authority and a payment rail for AI agents: budgeted wallets, per-transaction and UTC-day caps, and dual-signature escrow. Non-custodial — it never holds funds.
 
-Abundance Bank is an institutional treasury platform for autonomous entities (AI companies, robot fleets) on QDay Aevum (Chain ID 44005), settling in tUSD8 stablecoin. It solves the core problem of agentic payments: AI agents are becoming economic actors, but you cannot hand an agent a bank account without guardrails. Abundance Bank provides per-transaction and daily caps, a 2-of-3 MPC kill switch, payee allowlists, 70/20/10 escrow, x402 machine-to-machine payments with on-chain finality verification, ERC-4337 scoped session keys, and a hash-chained SOC 2 audit ledger.
+Abundance is the payment layer for autonomous agents. Agents are becoming economic actors, and you cannot hand one a private key to an entire balance: a retry loop, a prompt injection, or anyone who has read the agent's context can move everything. Abundance puts the limits somewhere the agent cannot reach. Caps are enforced outside the model in the treasury engine and in the contracts; larger transfers need on-chain dual-signature approval; every payment appends to a hash-chained audit log with a WORM export.
+
+Abundance is strictly **non-custodial**. It is not a bank and does not hold customer funds: your wallets, Safe multisigs and escrow contracts hold the funds, and Abundance enforces policy, verifies settlement and keeps the log around them.
 
 ## Key facts
 
-- **Category:** Zero-human treasury / agentic payments infrastructure
-- **Settlement:** tUSD8 stablecoin on QDay Aevum (Chain ID 44005)
-- **Core contract:** AbundanceTreasuryEscrow.sol (Solidity 0.8.24) — 70/20/10 split, caps, dual-control kill switch
-- **Payments:** x402 (HTTP 402) with on-chain receipt + ERC-20 Transfer verification
-- **Custody:** 2-of-3 MPC multisig (kill switch, wind-down beneficiary)
+- **Category:** spend control and payment rail for autonomous agents
+- **Settlement:** Base by default (`base:USDC`). The **QDay Aevum testnet** (`qday-aevum:tUSD8`) is supported for x402 and is a testnet, not production settlement.
+- **Core contract:** `AbundanceTreasuryEscrow.sol` (Solidity 0.8.24) — 70/20/10 split, caps, dual-control kill switch
+- **Payments:** x402 (HTTP 402) with on-chain receipt and ERC-20 `Transfer` verification
+- **Approvals:** dual-signature EIP-712 (`sponsor` + `manager`) on `settleX402Payment`, with policy bounds, splits and a kill switch; plus a 2-of-3 Safe and Zodiac Roles v2.1.1. Threshold signing (MPC) is **not implemented**.
+- **Replay protection:** exact-once settlement on `paymentId`, enforced in PostgreSQL across restarts and replicas
 - **Auth:** SIWE, scrypt, MFA/TOTP, JWT rotation, RBAC (4 roles), entity scoping
-- **Audit:** PostgreSQL double-entry ledger, hash-chained, WORM export
-- **Tests:** 253 Vitest + 9 Foundry, all passing; TypeScript clean
-- **License:** Apache 2.0
+- **Audit:** PostgreSQL double-entry ledger, hash-chained, with a WORM export. **Not a SOC 2 artefact** — SOC 2 is roadmap, not obtained.
+- **Tests:** 73 Foundry contract tests across 7 suites, 0 failed, including 1,000-run split-conservation fuzzing. Vitest suite passes; `npx tsc --noEmit` is clean.
+- **License:** Apache-2.0
+
+## What is not built
+
+- Direct card and bank fiat rails (Stripe, Razorpay, UPI, ACH). The live rails are Base/EVM x402 V2, AP2 mandates, MPP, and Bitcoin Lightning / Strike.
+- Threshold signing / MPC custody.
+- An independent smart-contract audit and a penetration test. Both are pre-mainnet gates, not obtained. Slither and the Foundry suite have been run; external audit has not.
 
 ## Docs
 
-- [README.md](README.md) — overview, problem/solution, quick start, proof
-- [ENTERPRISE_ROADMAP.md](ENTERPRISE_ROADMAP.md) — 8-week path to enterprise-grade via open-source integration
-- [CHANGELOG.md](CHANGELOG.md) — narrative of what changed and why
+- [README.md](README.md) — what is enforced today, quick start, verified proof
+- [CHANGELOG.md](CHANGELOG.md) — what changed and why
+- [ROADMAP.md](ROADMAP.md) — what is planned, and clearly marked as planned
+- [docs/X402.md](docs/X402.md) — the x402 payment path
+- [docs/SANCTIONS.md](docs/SANCTIONS.md) — the sanctions gate
+- [docs/research/VERDICTS.md](docs/research/VERDICTS.md) — what each claim rests on, including what is simulated
 - [AGENTS.md](AGENTS.md) — guidance for AI coding agents
 - [SECURITY.md](SECURITY.md) — vulnerability disclosure policy
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 
 ## The problem it solves
 
-AI agents need to spend money autonomously (compute, data, other agents) but cannot be trusted with raw account keys. Keeping a human in the loop defeats autonomy. Abundance Bank makes the treasury's rules a program: caps, custody, and settlement are enforced by code and cryptography, so they cannot be bypassed by the entity they govern.
+An agent needs to buy compute, data and other agents' work, and keeping a human in the loop for every payment defeats the point. Abundance makes the treasury's rules a program: caps, approvals and settlement verified by code and cryptography, so the agent cannot raise its own limit.
 
 ## Who it's for
 
-- Builders of autonomous AI companies and robotics fleets
-- DePIN and agentic-commerce projects needing treasury + compliance
-- Anyone integrating x402 / AP2 / stablecoin agent payments who needs the governing treasury layer
+- Builders of autonomous agents and robotics fleets that spend money
+- DePIN and agentic-commerce projects that need a governing treasury layer
+- Anyone integrating x402, AP2 or stablecoin agent payments
