@@ -43,5 +43,5 @@ the more resilient it gets.
 ## Questions
 
 - Issues: https://github.com/Dirgha-AI/abundance/issues
-- Security: security@dirgha.ai
+- Security: hello@dirgha.ai
 - General: hello@dirgha.ai

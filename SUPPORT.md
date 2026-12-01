@@ -19,7 +19,7 @@ Most "how do I…" questions are answered in the docs. Quick links:
 | Report a bug | [Open an issue → Bug report](https://github.com/Dirgha-AI/abundance/issues/new?template=bug.md) |
 | Request a feature | [Open an issue → Feature request](https://github.com/Dirgha-AI/abundance/issues/new?template=feature.md) |
 | Report a security vulnerability | See [SECURITY.md](SECURITY.md) — **do not** use public issues |
-| Talk about commercial / enterprise use | `enterprise@dirgha.ai` |
+| Talk about commercial / enterprise use | `hello@dirgha.ai` |
 | Press, partnerships, general questions | `hello@dirgha.ai` |
 
 ## Response times
@@ -41,4 +41,4 @@ These are targets, not guarantees, unless you have a commercial agreement.
 
 ## Commercial support
 
-For on-premise deployment, custom integrations, SLAs, or indemnification, contact `enterprise@dirgha.ai`.
+For on-premise deployment, custom integrations, SLAs, or indemnification, contact `hello@dirgha.ai`.

@@ -30,7 +30,7 @@ This Code of Conduct applies within all project spaces — the repository, issue
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the maintainers at **`conduct@dirgha.ai`**. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the maintainers at **`hello@dirgha.ai`**. All complaints will be reviewed and investigated promptly and fairly.
 
 Maintainers who do not follow or enforce this Code in good faith may face temporary or permanent repercussions as determined by other members of the project's leadership.
 

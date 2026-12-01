@@ -90,8 +90,8 @@ Four columns plus a legal row.
 **Column 4 — Company**
 - About → `/about`
 - Pricing → `/pricing`
-- Enterprise enquiries → `mailto:enterprise@dirgha.ai`
-- Security reports → `mailto:security@dirgha.ai`
+- Enterprise enquiries → `mailto:hello@dirgha.ai`
+- Security reports → `mailto:hello@dirgha.ai`
 
 **Legal row**
 `Apache-2.0 · © 2026 Dirgha LLC · Abundance is not a custodian and holds no customer funds or keys.
@@ -416,7 +416,7 @@ list.
 - Dispute-then-refund defect: `docs/research/VERDICTS.md` §2.1 and `/security`.
 - Market figure: `docs/research/MARKET_POSITION.md` §3.1, Grand View Research (2026-08). Researched, not verified here.
 
-**CTA.** "Talk to us about a single-site pilot" → `mailto:enterprise@dirgha.ai?subject=RaaS pilot`.
+**CTA.** "Talk to us about a single-site pilot" → `mailto:hello@dirgha.ai?subject=RaaS pilot`.
 
 **Metadata**
 - Title tag: `For robotics — settlement and dispute evidence for RaaS billing`
@@ -501,7 +501,7 @@ it.
 - Contract dual control: `contracts/AbundanceTreasuryEscrow.sol` (`setKillSwitch`), `testKillSwitchRequiresBothSponsorAndManager`.
 - Study: `docs/research/MARKET_POSITION.md` §2.2, The Defiant 2026-10-27. Researched externally.
 
-**CTA.** "Read the gap list, then talk to us" → `/security` and `mailto:enterprise@dirgha.ai?subject=Agent spend control`.
+**CTA.** "Read the gap list, then talk to us" → `/security` and `mailto:hello@dirgha.ai?subject=Agent spend control`.
 
 **Metadata**
 - Title tag: `For agents — spend control when the agent holds the channel`
@@ -814,7 +814,7 @@ deployment beyond the recorded testnet, any uptime or performance figure.
 
 ## Disclosure
 
-Report a vulnerability to `security@dirgha.ai`. We acknowledge within three working days. Do not open a
+Report a vulnerability to `hello@dirgha.ai`. We acknowledge within three working days. Do not open a
 public issue for a security defect. `SECURITY.md` carries the policy; dependency advisories are tracked
 in `docs/SECURITY_ADVISORIES.md` and their counts are deliberately not quoted on this site, because they
 move with the advisory database.
@@ -825,7 +825,7 @@ move with the advisory database.
 - Gap list provenance: `docs/research/VERDICTS.md` §1 and §2.1, `docs/HANDOFF.md`, `docs/X402.md`.
 - Test names: `tests/security/arniko-gate.test.ts`, `tests/identity/webauthn.test.ts`, `tests/identity/oidc.test.ts`, `test/AbundanceTreasuryEscrow.t.sol`.
 
-**CTA.** "Read the source" → repository, and "Report a vulnerability" → `mailto:security@dirgha.ai`.
+**CTA.** "Read the source" → repository, and "Report a vulnerability" → `mailto:hello@dirgha.ai`.
 
 **Metadata**
 - Title tag: `Security — what Abundance enforces, and what is still open`
@@ -1009,7 +1009,7 @@ three design partners, and this page will change when we do.
 - No numbers, by design. The only factual claims are about what the product does, backed as on `/product`.
 - Non-custody and no-warranty statements match `docs/research/MARKET_POSITION.md` §4.4 and the positioning constraint.
 
-**CTA.** "Scope a pilot" → `mailto:enterprise@dirgha.ai?subject=Pricing scoping`.
+**CTA.** "Scope a pilot" → `mailto:hello@dirgha.ai?subject=Pricing scoping`.
 
 **Metadata**
 - Title tag: `Pricing — per governed entity, model only, not set`
@@ -1074,7 +1074,7 @@ If you are evaluating the technology, read [`/security`](/security) and then
 `/compare`. If you are evaluating whether this market exists, read
 `docs/research/MARKET_POSITION.md`, which is the most sceptical document in the repository.
 
-Contact: `hello@dirgha.ai` · security: `security@dirgha.ai` · enterprise: `enterprise@dirgha.ai`
+Contact: `hello@dirgha.ai` · security: `hello@dirgha.ai` · enterprise: `hello@dirgha.ai`
 ```
 
 **Proof points**

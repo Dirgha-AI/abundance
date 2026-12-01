@@ -43,4 +43,4 @@ Include the following text in the description of any pull request you open:
 
 ---
 
-Questions? Email legal@dirgha.ai.
+Questions? Email hello@dirgha.ai.

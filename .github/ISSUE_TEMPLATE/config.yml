@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/Dirgha-AI/abundance/security/policy
     about: Please do not file public issues for security reports. See SECURITY.md.
   - name: Commercial support
-    url: mailto:enterprise@dirgha.ai
+    url: mailto:hello@dirgha.ai
     about: On-prem deployment, SLAs, custom integrations.
