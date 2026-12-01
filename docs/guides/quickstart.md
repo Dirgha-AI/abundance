@@ -15,7 +15,7 @@ title: Quickstart
 ## Install and run
 
 ```bash
-npm install @dirgha/abundance-protocol
+npm install @dirgha/abundance
 
 export ABUNDANCE_ADMIN_EMAIL=treasury@company.ai
 export ABUNDANCE_ADMIN_PASSWORD=strong-password

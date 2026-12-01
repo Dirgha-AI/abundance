@@ -1,5 +1,5 @@
-# Temporary: uses @salikshah until @dirghaai/maintainers team is created on GitHub.
-# When teams exist, sed -i 's#@salikshah#@dirghaai/maintainers#' then commit.
+# Temporary: uses @salikshah until @Dirgha-AI/maintainers team is created on GitHub.
+# When teams exist, sed -i 's#@salikshah#@Dirgha-AI/maintainers#' then commit.
 
 # Code owners for Abundance Protocol
 # GitHub uses this to auto-request reviews on PRs.
