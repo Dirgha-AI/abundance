@@ -179,6 +179,7 @@ export type MandateRefusalCode =
   | 'agent-mismatch'
   | 'payee-mismatch'
   | 'amount-exceeds-mandate'
+  | 'amount-invalid'
   | 'asset-mismatch'
   | 'chain-mismatch'
   | 'escrow-mismatch'
@@ -251,6 +252,17 @@ export function assertMandateCovers(
 ): void {
   assertMandateShape(mandate);
   const skew = options.clockSkewSeconds ?? 60;
+
+  // A payment amount that is not a positive integer cannot be judged by a
+  // ceiling comparison: `NaN > maxAmountMicro` and `-Infinity > maxAmountMicro`
+  // are both false, so a naive check silently *covers* them. Refuse before
+  // comparing rather than authorise an amount nobody can price.
+  if (!Number.isInteger(payment.amountMicro) || payment.amountMicro <= 0) {
+    throw new MandateRefusedError(
+      'amount-invalid',
+      `${String(payment.amountMicro)} is not a positive integer amount; no ceiling can authorise it`
+    );
+  }
 
   if (mandate.issuedAt > nowSeconds + skew) {
     throw new MandateRefusedError('not-yet-valid', `issuedAt ${mandate.issuedAt} is in the future`);
