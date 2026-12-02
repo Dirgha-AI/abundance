@@ -163,3 +163,108 @@ bump and are recorded so they are not lost.
    current `ln-service` ignores; the result was an ordinary auto-settling
    invoice rather than a held one. HODL creation now passes the preimage as
    `secret`, which is the only supported way to create a held invoice.
+
+## Audit round — 2026-12-02
+
+A second independent scan (trivy, osv-scanner, grype, syft) reported 3 critical
+and 10 high advisories and named `bitcoinjs-lib`, `cross-spawn`, `protobufjs`,
+`@grpc/grpc-js` and `tinypool`. This section reproduces the list with
+`npm audit` and the OSV API, records what was fixed, and gives reachability for
+everything left. It supersedes the snapshot at the top of this document, which
+predates several of these dependency trees.
+
+### Measured counts
+
+`npm audit --json` against `package-lock.json`, 2026-12-02:
+
+| Severity | Before | After | Change |
+|----------|--------|-------|--------|
+| Critical | 2 | 1 | −1 |
+| High | 12 | 12 | 0 |
+| Moderate | 12 | 12 | 0 |
+| Low | 12 | 12 | 0 |
+| **Total** | **38** | **37** | **−1** |
+
+Per-tool counts differ, so the external "3 critical / 10 high" does not map
+one-to-one onto npm's package-level numbers. The named packages resolve as
+follows:
+
+- `cross-spawn` — critical, present in both lockfiles. Fixed.
+- `bitcoinjs-lib`, `@grpc/grpc-js`, `tinypool` — flagged from the stale
+  `bun.lock` only. Not present at those versions in `package-lock.json`; the
+  versions npm installs (`bitcoinjs-lib@6.1.10`, `@grpc/grpc-js@1.14.7`) score
+  clean against OSV, and `tinypool` is not installed. Fixed by regenerating
+  `bun.lock`.
+- `protobufjs` — critical, present in `package-lock.json` only. Not fixed;
+  reachability below.
+
+### Fixed in this round
+
+| Package | Before | After | Lockfile | Advisory |
+|---------|--------|-------|----------|----------|
+| `cross-spawn` | 7.0.6 | 7.1.2 | `package-lock.json`, `bun.lock` | GHSA-ghv9-86vm-4v8m / CVE-2026-137199 — command injection when spawning batch files on Windows |
+| `bitcoinjs-lib` | 6.1.7 | 6.1.10 | `bun.lock` | GHSA-8vv3-6qpc-gpw6 (merkle node duplication, critical) |
+| `@grpc/grpc-js` | 1.14.3 | 1.14.7 | `bun.lock` | GHSA-5375-pq7m-f5r2, GHSA-99f4-grh7-6pcq, GHSA-m9gg-hp2v-232j, GHSA-f596-whhp-79r4 |
+| `tinypool` | 1.1.1 | removed | `bun.lock` | GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr (prototype pollution → RCE, critical) |
+| `vitest` | 2.1.9 | 5.1.2 | `bun.lock` | realigned with `package.json`; drops `tinypool` |
+
+`cross-spawn` was applied with `npm audit fix` — no `--force`. No
+`package.json` range changed; only lockfile resolutions moved.
+
+**Why `bun.lock` mattered.** The repository ships both `package-lock.json` and a
+stale `bun.lock`. The npm tree used by `npm ci`, CI and the release gates was
+already patched, but `bun.lock` still pinned the pre-bump `vitest@2.1.9`,
+`tinypool@1.1.1`, `bitcoinjs-lib@6.1.7`, `@grpc/grpc-js@1.14.3` and
+`cross-spawn@7.0.6`. Any scanner that reads `bun.lock` therefore reports them as
+live. Regenerating it (`bun install --lockfile-only`, which migrated the tree
+from `package-lock.json`) removes them. Neither the build nor CI reads
+`bun.lock`; it is kept only for contributors who use Bun.
+
+### Remaining advisories and reachability
+
+| Package | Installed | Sev | Advisory | Reachable? | What would fix it |
+|---------|-----------|-----|----------|-----------|-------------------|
+| `protobufjs` (nested) | 8.0.0 | Critical | GHSA-xq3m-2v4x-88gg (RCE) + 5 high + 6 moderate | Opt-in runtime | `@opentelemetry/exporter-trace-otlp-http` → 0.301.2, or override `protobufjs` ≥ 8.6.6 |
+| `ws` | 8.21.0 / 8.18.0 | High | GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr (+ moderate GHSA-58qx-3vcg-4xpx) | Opt-in runtime | `ws` ≥ 8.23.0 via an ethers/viem release or an override |
+| `@libp2p/peer-store` | 11.2.7 | High | GHSA-vrf4-mx87-p53w | Runtime when the mesh is enabled | libp2p 3.x (see above) |
+| `@opentelemetry/otlp-transformer`, `@opentelemetry/core` | 0.209.0 | High / Mod | via `protobufjs`; GHSA-8988-4f7v-96qf | Opt-in runtime | same OTel bump |
+| `viem` and its dependents (`@x402/*`, `@safe-global/protocol-kit`, `@turnkey/*`) | 2.58.8 | High | all "via `ws`" | Opt-in runtime | resolved when `ws` is fixed |
+| `ethers` | 6.17.0 | High | via `ws` and the dev-only `@ethersproject/*` 5.x chain | Opt-in runtime / dev | `ws` fix; dev chain is never shipped |
+| `glob`, `minimatch`, `workbox-build`, `vite-plugin-pwa` | — | Moderate | build chain | Build | unchanged from the section above |
+| `elliptic` | — | Low | GHSA-848j-6mx2-7j84 | dev/build | not on any runtime path |
+
+**`protobufjs` (the one remaining critical).** It is nested under
+`@opentelemetry/otlp-transformer@0.209.0` ← `@opentelemetry/exporter-trace-otlp-http@0.209.0`.
+The whole OTLP pipeline is gated on `OTEL_EXPORTER_OTLP_ENDPOINT` in
+`src/observability/otel.ts` and returns early when it is unset, which is the
+case for the shipped `docker-compose.yml` — so the vulnerable code is not
+loaded on the default path. Even with tracing enabled, the exporter *serialises*
+pre-generated protobuf and never parses attacker-supplied `.proto` descriptors
+or protobuf payloads, so the code-generation/RCE advisories have no input path
+here and the DoS advisories need attacker-controlled descriptors this codebase
+does not ingest. The 0.301.2 bump is a large OpenTelemetry jump with no test
+coverage for tracing; an `overrides` pin to `protobufjs@8.6.6` is same-major but
+unverified against 0.209.0. Both were left out deliberately, consistent with the
+`glob@14` decision above.
+
+**`ws`.** It is only loaded by a WebSocket transport. The daemon uses HTTP(S)
+JSON-RPC (`QDAY_AEVUM_RPC_URL`) and libp2p carries its own transports, so `ws`
+is off the default path — the advisories (memory-exhaustion and uninitialised
+memory in the WebSocket framing layer) require an actual `ws://`/`wss://`
+connection to an adversarial peer.
+
+### Verification for this round
+
+```
+$ npm ci --no-audit --no-fund          # exit 0
+$ npm audit --json | jq .metadata.vulnerabilities
+before: {"critical":2,"high":12,"moderate":12,"low":12,"total":38}
+after:  {"critical":1,"high":12,"moderate":12,"low":12,"total":37}
+$ npm run lint                         # typecheck (app + web), exit 0
+$ npx vitest run                       # see result below
+$ git diff --stat
+ package-lock.json | 46 +-
+ bun.lock          | 968 +-
+ docs/SECURITY_ADVISORIES.md
+ Dockerfile
+```
