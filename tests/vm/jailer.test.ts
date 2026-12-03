@@ -41,6 +41,16 @@ describe('HardwareJailer', () => {
     expect(bound).toContain(testAddr);
   });
 
+  it('refuses a PCI address that is not a PCI address (T-74)', async () => {
+    // The address is interpolated into root shell commands and sysfs paths, so a
+    // hostile value must be refused before it can be recorded as bound - even in
+    // simulation mode, where validation runs first.
+    const hostile = '0000:01:00.0; rm -rf /';
+
+    await expect(jailer.bindVFIO(hostile)).rejects.toThrow(/Refusing unsafe pci-address/);
+    expect(jailer.getBoundGPUs()).not.toContain(hostile);
+  });
+
   it('should create VM with GPU', async () => {
     const gpu: GPUDevice = {
       pciAddress: '0000:01:00.0',

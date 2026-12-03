@@ -7,6 +7,7 @@ import { EventEmitter } from 'events';
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { assertPciAddress, isIommuGroup } from '../security/pci-address.js';
 
 export interface GPUDevice {
   pciAddress: string;
@@ -123,7 +124,9 @@ export class HardwareJailer extends EventEmitter {
         const addrMatch = line.match(/^([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f])/i);
         if (!addrMatch) continue;
         
-        const addr = addrMatch[1];
+        // The address comes from lspci, but it is about to be interpolated into
+        // two commands, so it goes through the same guard as external input.
+        const addr = assertPciAddress(addrMatch[1]);
         const idsMatch = line.match(/\[([0-9a-f]{4}):([0-9a-f]{4})\]/i);
         if (!idsMatch) continue;
 
@@ -173,11 +176,15 @@ export class HardwareJailer extends EventEmitter {
       const groupDirs = execSync('ls /sys/kernel/iommu_groups/ 2>/dev/null').toString().split('\n').filter(Boolean);
       
       for (const groupId of groupDirs) {
-        const devices = execSync(`ls /sys/kernel/iommu_groups/${groupId}/devices 2>/dev/null`)
+        // Directory names come from the kernel, but skip anything that is not a
+        // plain integer rather than interpolating it into the next command.
+        if (!isIommuGroup(groupId)) continue;
+        const group = Number.parseInt(groupId, 10);
+        const devices = execSync(`ls /sys/kernel/iommu_groups/${group}/devices 2>/dev/null`)
           .toString()
           .split('\n')
           .filter(Boolean);
-        groups.set(parseInt(groupId, 10), devices);
+        groups.set(group, devices);
       }
     } catch {
       // IOMMU not enabled
@@ -190,38 +197,47 @@ export class HardwareJailer extends EventEmitter {
    * Bind device to vfio-pci for passthrough
    */
   async bindVFIO(addr: string): Promise<void> {
+    // T-74: `addr` is interpolated into shell strings below, and the writes go
+    // through sysfs paths built from it. Validate before either, including
+    // before the simulation early-return, so a malicious value is refused
+    // rather than recorded as "bound".
+    const pciAddress = assertPciAddress(addr);
+
     if (this.simulationMode) {
-      this.boundDevices.add(addr);
-      this.emit('gpu:bound', { pciAddress: addr, simulated: true });
+      this.boundDevices.add(pciAddress);
+      this.emit('gpu:bound', { pciAddress, simulated: true });
       return;
     }
 
-    if (this.boundDevices.has(addr)) {
-      this.emit('gpu:bound', { pciAddress: addr, cached: true });
+    if (this.boundDevices.has(pciAddress)) {
+      this.emit('gpu:bound', { pciAddress, cached: true });
       return;
     }
 
     try {
-      // Unbind from current driver
-      execSync(`echo ${addr} > /sys/bus/pci/devices/${addr}/driver/unbind 2>/dev/null || true`);
-      
-      // Set driver override
-      execSync(`echo vfio-pci > /sys/bus/pci/devices/${addr}/driver_override`);
-      
-      // Bind to vfio-pci
-      execSync(`echo ${addr} > /sys/bus/pci/drivers/vfio-pci/bind`);
-      
-      // Verify binding
-      const bound = execSync(`ls /sys/bus/pci/drivers/vfio-pci 2>/dev/null | grep ${addr}`).toString();
-      if (!bound.includes(addr)) {
-        throw new Error(`Failed to bind ${addr} to vfio-pci`);
+      // Unbind from the current driver. A device with no driver fails this
+      // write, which is expected, so the failure is swallowed as it was before.
+      try {
+        writeFileSync(`/sys/bus/pci/devices/${pciAddress}/driver/unbind`, `${pciAddress}\n`);
+      } catch {
+        // no current driver bound
       }
 
-      this.boundDevices.add(addr);
-      this.emit('gpu:bound', { pciAddress: addr });
+      // Set driver override, then bind to vfio-pci. These are file writes, not
+      // shell redirections, so no part of the address reaches a command line.
+      writeFileSync(`/sys/bus/pci/devices/${pciAddress}/driver_override`, 'vfio-pci\n');
+      writeFileSync('/sys/bus/pci/drivers/vfio-pci/bind', `${pciAddress}\n`);
+
+      // Verify binding
+      if (!existsSync(`/sys/bus/pci/drivers/vfio-pci/${pciAddress}`)) {
+        throw new Error(`Failed to bind ${pciAddress} to vfio-pci`);
+      }
+
+      this.boundDevices.add(pciAddress);
+      this.emit('gpu:bound', { pciAddress });
     } catch (e) {
-      this.emit('error', { type: 'vfio_bind', addr, error: e });
-      throw new Error(`VFIO bind failed for ${addr}: ${e}`);
+      this.emit('error', { type: 'vfio_bind', addr: pciAddress, error: e });
+      throw new Error(`VFIO bind failed for ${pciAddress}: ${e}`);
     }
   }
 
