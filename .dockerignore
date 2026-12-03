@@ -1,0 +1,45 @@
+# Docker build context.
+#
+# Without this file `COPY . .` sends the host's node_modules into the image and
+# writes it over the dependencies `npm ci` installed inside the builder. That is
+# both a 700 MB context and a correctness bug: a host built on another platform
+# can replace working binaries with unusable ones.
+#
+# What the image actually needs: package.json, package-lock.json, src/ (tsc),
+# web/ (vite root), public/, and the build configs.
+
+# Dependencies are installed inside the builder
+node_modules
+
+# VCS data is not part of the image
+.git
+.gitmodules
+
+# Build output is produced inside the builder
+dist
+dist-web
+out
+cache
+artifacts
+coverage
+.nyc_output
+
+# Test corpora and tooling that no image step reads
+tests
+test
+lib
+
+# Logs
+*.log
+npm-debug.log*
+
+# Secrets never enter an image; local env files are not configuration
+.env
+.env.*
+!.env.example
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+.vscode
+.idea
