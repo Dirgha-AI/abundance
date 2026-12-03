@@ -6,8 +6,10 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy dependency files first for layer caching
-COPY package.json package-lock.json bun.lock* ./
+# Copy dependency files first for layer caching. `.npmrc` must come too: it
+# carries `legacy-peer-deps=true`, without which `npm ci` refuses to resolve
+# @gnosis.pm/safe-contracts' ethers@5 peer against this project's ethers@6.
+COPY package.json package-lock.json bun.lock* .npmrc ./
 RUN npm ci --no-audit --no-fund
 
 # Copy source code
