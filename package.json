@@ -12,6 +12,10 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "abundance": "dist/cli/abundance.js",
+    "abundance-mcp": "dist/mcp/server.js"
+  },
   "scripts": {
     "build": "vite build && tsc && node scripts/write-dist-package.mjs",
     "dev": "vite build && tsx watch --tsconfig tsconfig.runtime.json src/daemon/index.ts",
@@ -106,6 +110,18 @@
   "overrides": {
     "@opentelemetry/otlp-transformer": {
       "protobufjs": "^8.8.1"
+    },
+    "viem": {
+      "ws": "^8.23.1"
+    },
+    "ethers": {
+      "ws": "^8.23.1"
+    },
+    "isows": {
+      "ws": "^8.23.1"
+    },
+    "@ethersproject/providers": {
+      "ws": "^8.23.1"
     }
   }
 }

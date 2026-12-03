@@ -12,6 +12,7 @@ import { info, error, logError } from '../utils/logger.js';
 import { secretsVault } from '../security/secrets.js';
 import { startTracing, stopTracing } from '../observability/otel.js';
 import { checkDatabase, checkSettlementChain } from './startup-guard.js';
+import { isMeshEnabled } from './mesh-gate.js';
 
 // `Promise.withResolvers` is Node 22+. The runtime image is node:20-alpine, and
 // libp2p's it-queue dependency calls it while building the peer store, so the
@@ -135,36 +136,41 @@ async function main(): Promise<void> {
   let capsInterval: NodeJS.Timeout | undefined;
   let peersInterval: NodeJS.Timeout | undefined;
 
-  try {
-    services.node.onPeerDiscovered((peer) => {
-      log('Peer discovered', { peerId: peer.peerId?.slice(0, 16) || 'unknown' });
-    });
-
-    await services.node.start();
-    meshStatus = 'running';
-    log('Mesh node started', { peerId: services.node.getNodeId() });
-
-    const publishCaps = async () => {
-      try {
-        await services.node.announceCaps([]);
-      } catch (e) {
-        log('Failed to publish caps', { error: e instanceof Error ? e.message : String(e) });
-      }
-    };
-
-    await publishCaps();
-    capsInterval = setInterval(publishCaps, 30_000);
-    peersInterval = setInterval(() => {
-      const peers = services.node.getPeers();
-      if (peers.length > 0) {
-        log('Connected peers', { count: peers.length });
-      }
-    }, 60_000);
-  } catch (err) {
+  if (!isMeshEnabled()) {
     meshStatus = 'offline';
-    log('Mesh node could not bind (HTTP API remains active)', {
-      error: err instanceof Error ? err.message : String(err),
-    });
+    log('Mesh disabled (set BUCKY_MESH_ENABLED=true to join the libp2p mesh)');
+  } else {
+    try {
+      services.node.onPeerDiscovered((peer) => {
+        log('Peer discovered', { peerId: peer.peerId?.slice(0, 16) || 'unknown' });
+      });
+
+      await services.node.start();
+      meshStatus = 'running';
+      log('Mesh node started', { peerId: services.node.getNodeId() });
+
+      const publishCaps = async () => {
+        try {
+          await services.node.announceCaps([]);
+        } catch (e) {
+          log('Failed to publish caps', { error: e instanceof Error ? e.message : String(e) });
+        }
+      };
+
+      await publishCaps();
+      capsInterval = setInterval(publishCaps, 30_000);
+      peersInterval = setInterval(() => {
+        const peers = services.node.getPeers();
+        if (peers.length > 0) {
+          log('Connected peers', { count: peers.length });
+        }
+      }, 60_000);
+    } catch (err) {
+      meshStatus = 'offline';
+      log('Mesh node could not bind (HTTP API remains active)', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   const shutdown = async (signal: string) => {

@@ -268,3 +268,61 @@ $ git diff --stat
  docs/SECURITY_ADVISORIES.md
  Dockerfile
 ```
+
+## Audit round - 2026-12-03: reachability triage (T-183)
+
+This round does not accept an advisory because a scanner printed it. Each
+remaining high is checked against the code path that would have to run, and the
+one that is genuinely reachable by a peer is gated off by default.
+
+`npm audit --json` against `package-lock.json`, 2026-12-03:
+
+| Severity | Before | After | Change |
+|----------|--------|-------|--------|
+| Critical | 0 | 0 | 0 |
+| High | 11 | 2 | -9 |
+| Moderate | 13 | 12 | -1 |
+| Low | 12 | 15 | +3 |
+| **Total** | **36** | **29** | **-7** |
+
+The nine high advisories that disappeared are all one root: `ws`. The two left
+are `libp2p` and its `@libp2p/peer-store`. The low/moderate churn is the
+`npm install` that applied the override; none of those packages is on a runtime
+path. No `npm audit fix --force` was run; its proposed "fix" for several of
+these is a downgrade to `viem@0.2.1` or `ethers@5.8.0`.
+
+### Per-advisory verdict
+
+| Advisory (as npm reports it) | Vulnerable path | Reachable here? | Action |
+|------------------------------|-----------------|-----------------|--------|
+| `ws` (GHSA-58qx-3vcg-4xpx, GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr) | WebSocket framing: uninitialised memory disclosure, memory-exhaustion DoS from fragments / automatic pongs | **No.** A `ws://` / `wss://` connection is required. Every RPC client in the tree constructs viem's `http()` transport (`src/payments/x402-v2.ts:341,552,628`, `src/payments/onchain-verifier.ts:164,178`, `src/erc8004/client.ts:57`, `src/account-abstraction/smart-account.ts:69`, `src/manufacturing/*.ts`). `rg "webSocket|ws://|wss://" src web/src` has no runtime match. | **Fixed anyway, same-major.** Nested `overrides` pin `ws@8.23.1` under `viem`, `ethers`, `isows` and `@ethersproject/providers`. WalletConnect keeps `ws@7`, which is outside the affected range. |
+| `viem` | via `ws` | **No** - same argument: only `http()` is constructed. | Cleared by the `ws` override. |
+| `@x402/*` (`core`, `evm`, `hono`, `extensions`) | via `viem` -> `ws` | **No** - x402 settlement uses `http(resolveRpcUrl(...))` and the HTTP client, not WebSocket. | Cleared by the `ws` override. |
+| `@turnkey/*` (`sdk-server`, `wallet-stamper`) | via `viem` -> `ws` | **No** - the Turnkey signer is an optional custody adapter and uses HTTP RPC. | Cleared by the `ws` override. |
+| `@safe-global/protocol-kit` | via `viem` -> `ws` | **No** - Safe proposals are signed locally and broadcast over HTTP RPC. | Cleared by the `ws` override. |
+| `ethers` | via `ws`, plus the dev-only `@ethersproject/*@5` chain | **No** - no Wallet/WebSocketProvider is constructed; the 5.x chain is installed for Solidity sources only. | Cleared by the `ws` override. |
+| `@libp2p/peer-store` / `libp2p` (GHSA-vrf4-mx87-p53w) | Peer store accepts attacker-signed `PeerRecord`s for a victim peer ID and stores attacker-certified addresses | **Only when the mesh is enabled.** It needs a libp2p connection to a malicious peer. Since this round the mesh is **opt-in**: `src/daemon/mesh-gate.ts` requires `BUCKY_MESH_ENABLED=true` (or `1`), and the default is off. The shipped image exposes only `:3000` (`Dockerfile`, `docker-compose.yml`), the mesh port is not published, and no bootstrap peers are configured by default. | **Not fixed; not forced.** The fix is `libp2p@3.5.3` / `@libp2p/peer-store@12.0.24`, a coordinated major bump across `@libp2p/tcp`, `bootstrap`, `identify`, `mdns`, `@chainsafe/libp2p-noise`, `-yamux` and `-gossipsub`. Forcing it for a path that is off by default would trade a known, gated risk for an untested transport stack. |
+
+### Why the mesh gate is a real change, not a doc comment
+
+`tests/daemon/mesh-gate.test.ts` fails if `isMeshEnabled({})` becomes true, if
+`false`/empty/`yes`/`TRUE` enables it, or if `true`/`1` stops enabling it. A
+`docker run` with no `BUCKY_MESH_ENABLED` logs
+`Mesh disabled (set BUCKY_MESH_ENABLED=true to join the libp2p mesh)` and never
+loads libp2p; a run with `BUCKY_MESH_ENABLED=true` still boots the mesh through
+the dynamic import (T-185). The HTTP API and `/health` are identical in both.
+
+### Verification for this round
+
+```
+$ npx tsc --noEmit                      # exit 0
+$ npm run build                         # exit 0, dist/cli/abundance.js + dist/mcp/server.js emitted
+$ node dist/cli/abundance.js --help     # lists serve, mcp, health, status
+$ node dist/mcp/server.js --help        # prints MCP usage, exit 0
+$ npx vitest run tests/cli tests/mcp tests/daemon/mesh-gate.test.ts
+  Test Files  4 passed (4)
+       Tests  25 passed (25)
+$ npm audit --json
+  before: {"critical":0,"high":11,"moderate":13,"low":12,"total":36}
+  after:  {"critical":0,"high":2,"moderate":12,"low":15,"total":29}
+```

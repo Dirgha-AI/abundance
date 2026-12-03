@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * Abundance Bank MCP Server
  *
@@ -24,8 +25,9 @@
  * Argument validation is unchanged: every handler parses its input with the
  * same zod schema before calling the engine.
  *
- * Run: `npx tsx src/mcp/server.ts` (stdio transport).
- *   `npx tsx src/mcp/server.ts --help` prints usage and exits immediately.
+ * Run: `abundance mcp` (installed bin, stdio transport), or
+ *   `npx tsx src/mcp/server.ts` from a checkout.
+ *   `abundance-mcp --help` prints usage and exits immediately.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -47,6 +49,8 @@ function printUsage(): void {
   console.log(`Abundance Bank MCP server
 
 Usage:
+  abundance mcp [options]        (installed bin)
+  abundance-mcp [options]
   npx tsx src/mcp/server.ts [options]
 
 With no options, the server speaks MCP over stdin/stdout (stdio transport).
@@ -295,16 +299,20 @@ export function createAbundanceMcpServer(
   return server;
 }
 
-/** Run the MCP server over stdio (for Claude Desktop / AAIF clients). */
-async function main() {
+/**
+ * Run the MCP server over stdio (for Claude Desktop / AAIF clients).
+ *
+ * Exported so `abundance mcp` and the `abundance-mcp` bin share this exact
+ * entry point instead of each re-implementing the transport setup.
+ */
+export async function runStdioServer(argv: string[] = process.argv.slice(2)): Promise<void> {
   // Answer probes before connecting stdio. Without this fast path, `--help`
   // starts a live transport that reads stdin forever and prints nothing.
-  const flags = process.argv.slice(2);
-  if (flags.includes('--help') || flags.includes('-h')) {
+  if (argv.includes('--help') || argv.includes('-h')) {
     printUsage();
     return;
   }
-  if (flags.includes('--version') || flags.includes('-v')) {
+  if (argv.includes('--version') || argv.includes('-v')) {
     console.log(`abundance-bank-mcp ${SERVER_VERSION}`);
     return;
   }
@@ -316,9 +324,11 @@ async function main() {
   console.error('[abundance-mcp] Abundance Bank MCP server running on stdio');
 }
 
-// Only auto-run when executed directly (not when imported by tests).
-if (process.argv[1] && process.argv[1].endsWith('server.ts')) {
-  main().catch((err) => {
+// Only auto-run when executed directly (not when imported by tests or the CLI).
+// Matches both the TypeScript source under tsx and the compiled dist file.
+const invokedPath = process.argv[1] ?? '';
+if (/(?:^|[\\/])server\.(?:ts|js)$/.test(invokedPath)) {
+  runStdioServer().catch((err) => {
     console.error('[abundance-mcp] fatal:', err);
     process.exit(1);
   });

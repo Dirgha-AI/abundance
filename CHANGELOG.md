@@ -30,6 +30,28 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **The Docker image's daemon actually starts, and its health check reports `healthy` (T-185).**
+  Three bugs stacked: `dist/` was loaded as ESM although `tsc` emits CommonJS, `libp2p@2.10.0`
+  publishes only an `import` condition while `tsc` rewrites `import('x')` to `require('x')`, and
+  libp2p's peer store calls `Promise.withResolvers` (Node 22+) on the Node 20 image. `dist/` is
+  marked CommonJS, the mesh loads through a genuine dynamic `import()` built with the `Function`
+  constructor, and the daemon installs a `Promise.withResolvers` polyfill before anything starts the
+  node. A `docker run` on the server reached `State.Health.Status=healthy`, answered `GET /health`
+  with `200 {"status":"healthy",...}` on port 3000 with no `DATABASE_URL`, and logged no
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+- **The libp2p mesh is opt-in, so the default daemon opens one port and never loads the vulnerable
+  peer store (T-183).** `BUCKY_MESH_ENABLED=true` (or `1`) is now required before
+  `services.node.start()` is called; unset or any other value leaves the mesh offline. The shipped
+  deployment therefore exposes only `:3000`, uses no bootstrap peers by default, and keeps
+  `@libp2p/peer-store` (GHSA-vrf4-mx87-p53w) off the default path. `src/daemon/mesh-gate.ts`,
+  `tests/daemon/mesh-gate.test.ts`.
+- **`ws` moved off its advisory range without a major bump (T-183).** Nested `overrides` pin
+  `ws@8.23.1` under `viem`, `ethers`, `isows` and `@ethersproject/providers`; WalletConnect stays on
+  its `ws@7` line because that version is not in the affected range. This clears the high advisories
+  that `npm audit` attributes to `viem`, `@x402/*`, `@turnkey/*`, `@safe-global/*` and `ethers`, all
+  of which are "via `ws`". No code path constructs a `ws://` or `wss://` transport - every RPC client
+  uses viem's `http()` - so the advisory was not reachable in the first place, but the lockfile is
+  now clean. `npm audit --json` high count: 11 -> 2 (both libp2p).
 - **The x402 settlement integration test decoded `PAYMENT-REQUIRED` as raw JSON.** The header is a base64 x402 V2 value from `encodePaymentRequiredHeader`; `tests/routes/bank.integration.test.ts` called `JSON.parse` on it and failed with `Unexpected token 'e'`, so a correct challenge read as a broken one. It now uses `decodePaymentRequiredHeader` from `@x402/core/http`, the same decoder the V2 suite already uses. `tests/routes/bank.integration.test.ts` and `tests/security/security.test.ts`: 98 passed.
 - **`lockTaskEscrow` now writes state before it moves tokens** (enterprise 2.2, Slither
   `reentrancy-no-eth`). The job record, the per-entity total and the global total are
@@ -83,6 +105,12 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Added
 
+- **`abundance` bin and a testable MCP surface (T-125).** `package.json` exposes `abundance` and
+  `abundance-mcp`. `abundance serve` starts the existing daemon, `abundance mcp` delegates to the
+  same stdio MCP server, and `abundance health` / `abundance status` probe a running HTTP API. No
+  treasury logic is re-implemented. `tests/mcp/server.test.ts` drives a real MCP client over an
+  in-memory transport (tool list, `get_state`, unknown tool, invalid arguments);
+  `tests/cli/abundance.test.ts` covers the commands and the health probe.
 - **Every HTTP request is a trace span, once a collector is configured** (enterprise 2.1,
   `src/observability/otel.ts`, `src/middleware/tracing.ts`). With `OTEL_EXPORTER_OTLP_ENDPOINT`
   set the daemon exports OTLP/HTTP traces (SigNoz, Jaeger, any collector); without it the

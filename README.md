@@ -41,6 +41,14 @@ To see the whole payment path work end to end against synthetic data, with no ch
 npm run demo:first-run
 ```
 
+Build once to get the composable surfaces:
+
+```bash
+npm run build
+node dist/cli/abundance.js --help   # serve | mcp | health | status
+node dist/cli/abundance.js mcp     # MCP over stdio; also installed as `abundance-mcp`
+```
+
 ## What is enforced today
 
 The distinction that matters in a payment system is between what the code enforces and what is planned. This is the enforced set at `v0.1.1`.
