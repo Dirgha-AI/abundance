@@ -48,10 +48,12 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 - **`ws` moved off its advisory range without a major bump (T-183).** Nested `overrides` pin
   `ws@8.23.1` under `viem`, `ethers`, `isows` and `@ethersproject/providers`; WalletConnect stays on
   its `ws@7` line because that version is not in the affected range. This clears the high advisories
-  that `npm audit` attributes to `viem`, `@x402/*`, `@turnkey/*`, `@safe-global/*` and `ethers`, all
-  of which are "via `ws`". No code path constructs a `ws://` or `wss://` transport - every RPC client
-  uses viem's `http()` - so the advisory was not reachable in the first place, but the lockfile is
-  now clean. `npm audit --json` high count: 11 -> 2 (both libp2p).
+  that `npm audit` attributes to `viem`, `@x402/*`, `@turnkey/*`, `@safe-global/*`,
+  `@signinwithethereum/siwe` and `ethers`, all of which are "via `ws`". No code path constructs a
+  `ws://` or `wss://` transport - every RPC client uses viem's `http()` - so the advisory was not
+  reachable in the first place, but the lockfile is
+  now clean. `npm audit --json` high count: 12 -> 2 (both libp2p). `bun.lock` was regenerated with
+  the same override so scanners that read it no longer report `ws@8.21.0`.
 - **The x402 settlement integration test decoded `PAYMENT-REQUIRED` as raw JSON.** The header is a base64 x402 V2 value from `encodePaymentRequiredHeader`; `tests/routes/bank.integration.test.ts` called `JSON.parse` on it and failed with `Unexpected token 'e'`, so a correct challenge read as a broken one. It now uses `decodePaymentRequiredHeader` from `@x402/core/http`, the same decoder the V2 suite already uses. `tests/routes/bank.integration.test.ts` and `tests/security/security.test.ts`: 98 passed.
 - **`lockTaskEscrow` now writes state before it moves tokens** (enterprise 2.2, Slither
   `reentrancy-no-eth`). The job record, the per-entity total and the global total are

@@ -1,28 +1,51 @@
 # Security Advisory Ledger
 
 This document is the standing answer to "why does `npm audit` still report
-advisories?" It records every advisory that `npm audit` reported on the
+advisories?" It records every advisory that `npm audit` reports on the
 dependency tree, what was done about it, whether the vulnerable code is
 reachable in the running daemon, and what risk remains if it is not fixed.
 
-Audit snapshots in this file were produced with `npm audit --json` on
-2026-11-27 against a tree of 1008 dependencies.
+The current snapshot is the **2026-12-03** round. It was produced with
+`npm audit --json` against `package-lock.json` on a tree of **1,044**
+dependencies. Earlier sections are kept as history; their counts are superseded
+by the summary below.
 
-## Summary
+## Summary - 2026-12-03
+
+"Before" is the tree at `7d01293`, the last commit before the advisory work, with
+`ws@8.21.0` and no `ws` override (measured with `npm audit --package-lock-only`
+on that lockfile). "After" is this tree, with the scoped override applied.
 
 | Severity | Before | After | Change |
 |----------|--------|-------|--------|
-| Critical | 8 | 0 | −8 |
-| High | 5 | 2 | −3 |
-| Moderate | 10 | 4 | −6 |
-| Low | 0 | 0 | 0 |
-| **Total** | **23** | **6** | **−17** |
+| Critical | 0 | 0 | 0 |
+| High | 12 | 2 | −10 |
+| Moderate | 13 | 12 | −1 |
+| Low | 12 | 15 | +3 |
+| **Total** | **37** | **29** | **−8** |
 
-All critical advisories are resolved. The two remaining highs and all four
-remaining moderates share two root causes: the libp2p 2.x → 3.x migration and
-the Workbox/PWA build chain. Both are analysed below.
+The ten high advisories that disappeared are all one root: `ws`. The two that
+remain are `libp2p` and its `@libp2p/peer-store`. The low count rose from 12 to
+15 because deduplicating `ws` changed which packages inherit the dev-only
+`elliptic` low (`ethers@5.8.0` and `@ethersproject/providers` moved from "via
+`ws`" to "via `elliptic`", and `@gnosis.pm/zodiac` became visible under them);
+no package newly entered the tree.
 
-## Bumps applied
+Production-only dependency tree (`npm audit --omit=dev --json`):
+
+| Severity | Count |
+|----------|-------|
+| Critical | 0 |
+| High | 2 |
+| Moderate | 8 |
+| Low | 0 |
+| **Total** | **10** |
+
+Those ten are exactly the libp2p pair and the eight OpenTelemetry packages
+below. The build chain and the `ethers@5` dev chain are not in a production
+install.
+
+## Bumps applied before this round
 
 | Package | Before | After | Reason |
 |---------|--------|-------|--------|
@@ -32,6 +55,8 @@ the Workbox/PWA build chain. Both are analysed below.
 | `@types/node` | 20.19.43 | 24.19.4 | vitest 5 requires `^22 \|\| >=24`; matches the Node 24 runtime |
 | `zod` | 3.25.76 | 4.6.7 | Fix target for the memory-exhaustion advisory |
 | `@hono/node-server` | 1.19.19 | 2.1.11 | Path double-decode in `serveStatic` |
+| `cross-spawn` | 7.0.6 | 7.1.2 | GHSA-ghv9-86vm-4v8m — command injection when spawning batch files on Windows |
+| `protobufjs` (under OTel) | 8.0.0 | 8.8.1 | GHSA-xq3m-2v4x-88gg and its high/moderate dependants |
 
 `vite` (8.3.8) and `vite-plugin-pwa` (2.0.0) were already at the newest
 published versions; the advisories naming them came from older copies nested
@@ -59,17 +84,25 @@ Exposure is graded as **runtime** (shipped code the daemon executes),
 | `esbuild` (nested) | ≤0.24.2 | 0.28.2 | Moderate | GHSA-67mh-4wv8-2f99 (dev server cross-origin read) | Build | Nested copy dropped with vitest 5 | None |
 | `zod` | 3.25.76 | 4.6.7 | High | GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized constrained collections) | Runtime | Bumped to 4.6.7 | None |
 | `@hono/node-server` | 1.19.19 | 2.1.11 | Moderate | GHSA-rmxm-3fg6-px4f (`serveStatic` double-decodes request path) | Runtime | Bumped to 2.1.11 | None; `serveStatic` is not used (only `serve`) |
+| `cross-spawn` | 7.0.6 | 7.1.2 | Critical | GHSA-ghv9-86vm-4v8m (Windows batch-file command injection) | Dev/build | `npm audit fix` | None |
+| `protobufjs` (under OTel) | 8.0.0 | 8.8.1 | Critical | GHSA-xq3m-2v4x-88gg + 5 high + 6 moderate | Opt-in runtime | `overrides` pin to `^8.8.1` | None; the exporter only serialises, never parses attacker descriptors |
+| `ws` | 8.21.0 / 8.18.0 | 8.23.1 | High | GHSA-58qx-3vcg-4xpx, GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr | Opt-in runtime | Scoped `overrides` pin to `^8.23.1` | None; no `ws://`/`wss://` transport is constructed, and the package is out of the advisory range |
 
 ## Remaining advisories
 
-| Package | Installed | Severity | Advisory | Exposure | Action | Why not fixed |
-|---------|-----------|----------|----------|----------|--------|---------------|
-| `libp2p` | 2.10.0 | High | GHSA-vrf4-mx87-p53w (reported via `@libp2p/peer-store` 11.2.7) | Runtime when the mesh is enabled | Deferred | Requires libp2p 3.x |
-| `@libp2p/peer-store` | 11.2.7 | High | GHSA-vrf4-mx87-p53w (CVSS 8.2) | Runtime when the mesh is enabled | Deferred | Fixed in 12.0.24, which libp2p 2.x does not accept |
+Rows are grouped by root cause; `npm audit` reports one row per package, which is
+why the package count is higher than the root-cause count.
+
+| Package(s) | Installed | Severity | Advisory | Exposure | Action | Why not fixed |
+|------------|-----------|----------|----------|----------|--------|---------------|
+| `libp2p` | 2.10.0 | High | GHSA-vrf4-mx87-p53w (CVSS 8.2) | Runtime only when the mesh is enabled; the mesh is opt-in and off by default | Deferred | Fixed in `libp2p@3.5.3`, a coordinated major bump |
+| `@libp2p/peer-store` | 11.2.7 | High | GHSA-vrf4-mx87-p53w | Same | Deferred | Fixed in `12.0.24`, which `libp2p@2.x` does not accept |
+| `@opentelemetry/core` and its dependants (`exporter-trace-otlp-http`, `otlp-exporter-base`, `otlp-transformer`, `resources`, `sdk-logs`, `sdk-metrics`, `sdk-trace-base`) | 2.3.0 / 0.209.0 | Moderate (8 packages) | GHSA-8988-4f7v-96qf — unbounded memory allocation in W3C Baggage propagation | Opt-in runtime; tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and no baggage propagator is installed | Deferred | Fix is the 2.8/0.302 OpenTelemetry line; the 0.209 exporter this repo pins cannot use it without a larger upgrade |
 | `glob` | 11.1.0 | Moderate | GHSA-3g3m-2fjr-6pw4 (AbortSignal bypass) | Build | Accepted | `workbox-build` pins `glob@^11`; fixed only in `glob@14` |
-| `minimatch` | 10.2.6 | Moderate | GHSA-g3hv-75wg-m249 (globparts amplification DoS) | Build | Accepted | Fixed in `minimatch@11.1+`; pinned by `workbox-build` |
-| `workbox-build` | 7.4.1 | Moderate | via `glob` | Build | Accepted | 7.4.1 is the newest release |
+| `minimatch` | 10.2.6 | Moderate | GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 (globparts amplification) | Build | Accepted | Fixed in `minimatch@11.1+`; pinned by `workbox-build` |
+| `workbox-build` | 7.4.1 | Moderate | via `glob` / `minimatch` | Build | Accepted | 7.4.1 is the newest release |
 | `vite-plugin-pwa` | 2.0.0 | Moderate | via `workbox-build` | Build | Accepted | 2.0.0 is the newest release; npm's "fix" is a downgrade to 1.1.0 |
+| `elliptic` via `@ethersproject/*` (13 packages), `ethers@5.8.0` and `@gnosis.pm/zodiac` | 6.6.1 / 5.8.0 / 3.4.1 | Low (15 packages) | GHSA-848j-6mx2-7j84 (risky cryptographic primitive) | dev/build only; the JS chain is never imported | Accepted | The chain exists only because `@gnosis.pm/zodiac` declares `ethers@^5.7.1`; this repo uses only its Solidity (`.npmrc`, `foundry.toml`, `test/ZodiacRoles.t.sol`). Fixed by `@gnosis.pm/zodiac@4`, a dev-tooling major |
 
 ## Residual risk assessment
 
@@ -79,25 +112,53 @@ The advisory lets an attacker store certified addresses for a peer ID it does
 not control, so traffic intended for a victim peer can be steered to the
 attacker. It matters wherever libp2p peers are untrusted.
 
-It is not fixed here because the fix is `libp2p@3.5.2`, a major release that
-changes the node construction and peer/transport APIs used in `src/mesh/`
-(`node.ts`, `transport.ts`, `discovery.ts`, `routing.ts`, `libp2p.ts`). That
-is a migration in its own right and is deliberately out of scope for a
-dependency-advisory change: doing it in the same branch would mix a rewrite of
-the mesh layer with a lockfile bump and make both unreviewable.
+It is not fixed here because the fix is `libp2p@3.5.3` /
+`@libp2p/peer-store@12.0.24`, a major release that changes the node
+construction and peer/transport APIs used in `src/mesh/` (`node.ts`,
+`transport.ts`, `discovery.ts`, `routing.ts`, `libp2p.ts`). That is a migration
+in its own right and is deliberately out of scope for a dependency-advisory
+change: doing it in the same branch would mix a rewrite of the mesh layer with a
+lockfile bump and make both unreviewable.
 
 **Is accepting it defensible?** Conditionally. The exposure depends on the
 deployment:
 
-- In the default single-tenant treasury deployment, the daemon talks to
-  operator-configured peers, so an attacker must already be an admitted peer
-  to exploit this.
-- For any deployment that dials untrusted or public peers, the risk is real
-  and this should be treated as a blocking issue.
+- The mesh is now **opt-in**. `src/daemon/mesh-gate.ts` requires
+  `BUCKY_MESH_ENABLED=true` (or `1`); unset or any other value leaves the mesh
+  offline and never loads libp2p. `tests/daemon/mesh-gate.test.ts` fails if that
+  default changes.
+- The shipped image publishes only `:3000` (`Dockerfile`, `docker-compose.yml`),
+  the mesh port is not published, and no bootstrap peers are configured by
+  default.
+- In the default single-tenant treasury deployment the daemon talks to
+  operator-configured peers, so an attacker must already be an admitted peer to
+  exploit this.
+- For any deployment that turns the mesh on and dials untrusted or public peers,
+  the risk is real and this should be treated as a blocking issue.
 
 **Tracked follow-up:** migrate `src/mesh/**` to libp2p 3.x and add a test that
 rejects peer records signed by a key other than the record's own peer ID. Until
-then, do not deploy the mesh against untrusted peers.
+then, do not enable the mesh against untrusted peers.
+
+### OpenTelemetry baggage propagation (8 moderate, one root cause)
+
+GHSA-8988-4f7v-96qf is an unbounded-allocation bug in `@opentelemetry/core`'s
+W3C Baggage handling: an oversized `baggage` header can allocate without a
+bound. The vulnerable code runs only if a propagator *extracts* baggage from an
+incoming request.
+
+In this repo no propagator is installed. `src/observability/otel.ts` registers a
+`BasicTracerProvider` and a batch span processor, and `src/middleware/tracing.ts`
+creates spans from the Hono request; neither calls `propagation.extract`, and
+there is no `@opentelemetry/instrumentation-http` package in the tree. Tracing
+is also gated on `OTEL_EXPORTER_OTLP_ENDPOINT`, which is unset in the shipped
+`docker-compose.yml`, so the pipeline is not even started by default.
+
+**Is accepting it defensible?** Yes, for this dependency set. The fix is a jump
+to the 2.8 / 0.302 OpenTelemetry line; forcing `@opentelemetry/core@2.8` under
+the pinned `0.209` exporter is an unverified same-major mix, and the tracing
+path has no test that would catch a silent break. Revisit when the exporter is
+upgraded deliberately, with tracing tests alongside it.
 
 ### Workbox / PWA build chain (4 moderate, one root cause)
 
@@ -110,41 +171,73 @@ build path.
 
 `npm audit` proposes "fixing" this by downgrading `vite-plugin-pwa` to 1.1.0,
 which would reintroduce older dependencies; that is a net regression and was
-rejected. Forcing `glob@14` through an npm `overrides` entry was also rejected:
+rejected. Forcing `glob@14` through an `overrides` entry was also rejected:
 `workbox-build` calls `glob`'s v11 API, and a silent API mismatch would break
 PWA generation with no test coverage to catch it.
 
-**Is accepting it defensible?** Yes. These are build-time-only packages with
-no untrusted input, they are absent from the shipped runtime, and the
-alternatives are strictly worse. Revisit when `workbox-build` releases a
-version with a patched `glob`.
+**Is accepting it defensible?** Yes. These are build-time-only packages with no
+untrusted input, they are absent from the shipped runtime, and the alternatives
+are strictly worse. Revisit when `workbox-build` releases a version with a
+patched `glob`.
+
+### `elliptic` in the dev-only `ethers@5` chain (15 low, one root cause)
+
+`@gnosis.pm/zodiac` is a dev dependency installed for its Solidity sources (the
+Zodiac Roles proof in `test/ZodiacRoles.t.sol`). It declares `ethers@^5.7.1`,
+which pulls the whole `@ethersproject/*` 5.x tree and `elliptic@6.6.1`. Nothing
+in `src/` imports that chain; the runtime uses `ethers@6.17.0`. `.npmrc` records
+the exclusion and `foundry.toml` maps only the Solidity path.
+
+**Is accepting it defensible?** Yes. The advisory needs that JS to execute, and
+it does not on any path this repository runs. The fix is
+`@gnosis.pm/zodiac@4`, a dev-tooling major that is not required for the
+contract test.
 
 ## Verification
 
 ```
-$ npm audit --json | jq '.metadata.vulnerabilities'
-before: {"critical":8,"high":5,"moderate":10,"low":0,"total":23}
-after:  {"critical":0,"high":2,"moderate":4,"low":0,"total":6}
+$ npm audit --package-lock-only --json     # at 7d01293, pre-round lockfile
+before: {"critical":0,"high":12,"moderate":13,"low":12,"total":37}
 
-$ npx tsc --noEmit
-exit 0
+$ npm audit --json                         # this tree
+after:  {"critical":0,"high":2,"moderate":12,"low":15,"total":29}
 
-$ npx vitest run --maxWorkers=1
-Test Files  19 passed (19)
-     Tests  268 passed (268)
+$ npm audit --omit=dev --json
+prod:   {"critical":0,"high":2,"moderate":8,"low":0,"total":10}
+
+$ node -e "console.log(require('./node_modules/ws/package.json').version)"
+8.23.1
+
+$ npm run lint                             # typecheck (app + web), exit 0
+$ npm run build                            # exit 0, dist/cli/abundance.js + dist/mcp/server.js emitted
+$ node dist/cli/abundance.js --help        # lists serve, mcp, health, status
+$ node dist/mcp/server.js --help           # prints MCP usage, exit 0
+$ npx vitest run                           # see counts below
 ```
 
-Note that vitest 5 removed the `--minWorkers` CLI flag. Use
-`--maxWorkers=1`, which already bounds the run to a single worker; on
-memory-constrained machines that is the flag that matters.
+Full suite (`npx vitest run`, no `DATABASE_URL`, no anvil):
+
+```
+Test Files  51 passed | 14 skipped (65)
+     Tests  598 passed | 68 skipped (666)
+```
+
+The only database-backed cases that run here are the in-memory fallbacks; the
+durable suites stay skipped without `DATABASE_URL`, as documented in
+`AGENTS.md`.
 
 ## Maintenance
 
-Re-run `npm audit --json` before each release and add any new advisory to the
-table above with the same fields. An advisory may only be accepted with a
-written reachability argument; "it is only a dev dependency" is not sufficient
-on its own, because dev dependencies still execute on developer machines and in
-CI.
+Re-run `npm audit --json` before each release and update the summary and the
+remaining table. An advisory may only be accepted with a written reachability
+argument; "it is only a dev dependency" is not sufficient on its own, because
+dev dependencies still execute on developer machines and in CI.
+
+The repository ships both `package-lock.json` and `bun.lock`. The npm tree is
+what `npm ci` and CI install; `bun.lock` exists for contributors who use Bun and
+must be regenerated (`bun install --lockfile-only`) whenever a dependency or
+override changes, or scanners that read it will report versions npm no longer
+installs.
 
 ## Known pre-existing defects found during this audit
 
@@ -168,35 +261,9 @@ bump and are recorded so they are not lost.
 
 A second independent scan (trivy, osv-scanner, grype, syft) reported 3 critical
 and 10 high advisories and named `bitcoinjs-lib`, `cross-spawn`, `protobufjs`,
-`@grpc/grpc-js` and `tinypool`. This section reproduces the list with
-`npm audit` and the OSV API, records what was fixed, and gives reachability for
-everything left. It supersedes the snapshot at the top of this document, which
-predates several of these dependency trees.
-
-### Measured counts
-
-`npm audit --json` against `package-lock.json`, 2026-12-02:
-
-| Severity | Before | After | Change |
-|----------|--------|-------|--------|
-| Critical | 2 | 1 | −1 |
-| High | 12 | 12 | 0 |
-| Moderate | 12 | 12 | 0 |
-| Low | 12 | 12 | 0 |
-| **Total** | **38** | **37** | **−1** |
-
-Per-tool counts differ, so the external "3 critical / 10 high" does not map
-one-to-one onto npm's package-level numbers. The named packages resolve as
-follows:
-
-- `cross-spawn` — critical, present in both lockfiles. Fixed.
-- `bitcoinjs-lib`, `@grpc/grpc-js`, `tinypool` — flagged from the stale
-  `bun.lock` only. Not present at those versions in `package-lock.json`; the
-  versions npm installs (`bitcoinjs-lib@6.1.10`, `@grpc/grpc-js@1.14.7`) score
-  clean against OSV, and `tinypool` is not installed. Fixed by regenerating
-  `bun.lock`.
-- `protobufjs` — critical, present in `package-lock.json` only. Not fixed;
-  reachability below.
+`@grpc/grpc-js` and `tinypool`. This section reproduced the list with
+`npm audit` and the OSV API. Its fixed rows are history; its remaining rows were
+cleared by later rounds (see below).
 
 ### Fixed in this round
 
@@ -220,109 +287,64 @@ live. Regenerating it (`bun install --lockfile-only`, which migrated the tree
 from `package-lock.json`) removes them. Neither the build nor CI reads
 `bun.lock`; it is kept only for contributors who use Bun.
 
-### Remaining advisories and reachability
+### Remaining at the time, now superseded
 
-| Package | Installed | Sev | Advisory | Reachable? | What would fix it |
-|---------|-----------|-----|----------|-----------|-------------------|
-| `protobufjs` (nested) | 8.0.0 | Critical | GHSA-xq3m-2v4x-88gg (RCE) + 5 high + 6 moderate | Opt-in runtime | `@opentelemetry/exporter-trace-otlp-http` → 0.301.2, or override `protobufjs` ≥ 8.6.6 |
-| `ws` | 8.21.0 / 8.18.0 | High | GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr (+ moderate GHSA-58qx-3vcg-4xpx) | Opt-in runtime | `ws` ≥ 8.23.0 via an ethers/viem release or an override |
-| `@libp2p/peer-store` | 11.2.7 | High | GHSA-vrf4-mx87-p53w | Runtime when the mesh is enabled | libp2p 3.x (see above) |
-| `@opentelemetry/otlp-transformer`, `@opentelemetry/core` | 0.209.0 | High / Mod | via `protobufjs`; GHSA-8988-4f7v-96qf | Opt-in runtime | same OTel bump |
-| `viem` and its dependents (`@x402/*`, `@safe-global/protocol-kit`, `@turnkey/*`) | 2.58.8 | High | all "via `ws`" | Opt-in runtime | resolved when `ws` is fixed |
-| `ethers` | 6.17.0 | High | via `ws` and the dev-only `@ethersproject/*` 5.x chain | Opt-in runtime / dev | `ws` fix; dev chain is never shipped |
-| `glob`, `minimatch`, `workbox-build`, `vite-plugin-pwa` | — | Moderate | build chain | Build | unchanged from the section above |
-| `elliptic` | — | Low | GHSA-848j-6mx2-7j84 | dev/build | not on any runtime path |
+`protobufjs@8.0.0` was cleared by the `overrides` pin to `^8.8.1` (`ceaa88d`,
+T-184/T-182) and `ws@8.21.0/8.18.0` by the scoped override below. The viem,
+`@x402/*`, `@turnkey/*`, `@safe-global/*` and `ethers` rows were all "via `ws`"
+and disappeared with it. The only root causes carried into the current table
+are libp2p, the OpenTelemetry line, the Workbox build chain and the dev-only
+`ethers@5` chain.
 
-**`protobufjs` (the one remaining critical).** It is nested under
-`@opentelemetry/otlp-transformer@0.209.0` ← `@opentelemetry/exporter-trace-otlp-http@0.209.0`.
-The whole OTLP pipeline is gated on `OTEL_EXPORTER_OTLP_ENDPOINT` in
-`src/observability/otel.ts` and returns early when it is unset, which is the
-case for the shipped `docker-compose.yml` — so the vulnerable code is not
-loaded on the default path. Even with tracing enabled, the exporter *serialises*
-pre-generated protobuf and never parses attacker-supplied `.proto` descriptors
-or protobuf payloads, so the code-generation/RCE advisories have no input path
-here and the DoS advisories need attacker-controlled descriptors this codebase
-does not ingest. The 0.301.2 bump is a large OpenTelemetry jump with no test
-coverage for tracing; an `overrides` pin to `protobufjs@8.6.6` is same-major but
-unverified against 0.209.0. Both were left out deliberately, consistent with the
-`glob@14` decision above.
+## Audit round — 2026-12-03 (T-183, T-125)
 
-**`ws`.** It is only loaded by a WebSocket transport. The daemon uses HTTP(S)
-JSON-RPC (`QDAY_AEVUM_RPC_URL`) and libp2p carries its own transports, so `ws`
-is off the default path — the advisories (memory-exhaustion and uninitialised
-memory in the WebSocket framing layer) require an actual `ws://`/`wss://`
-connection to an adversarial peer.
+This round fixed `ws` without a major bump and triaged what was left. Counts
+and the current remaining table are in the summary at the top of this file; this
+section records the decisions behind them.
 
-### Verification for this round
+`ws` is only loaded by a WebSocket transport. Every RPC client in the tree
+constructs viem's `http()` transport (`src/payments/x402-v2.ts:341,552,628`,
+`src/payments/onchain-verifier.ts:164,178`, `src/erc8004/client.ts:57`,
+`src/account-abstraction/smart-account.ts:69`, `src/manufacturing/*.ts`). A
+search for `webSocket`, `ws://` and `wss://` under `src/` and `web/src/` has no
+runtime match, and libp2p carries its own transports. The advisory therefore
+needed an actual `ws://`/`wss://` connection to an adversarial peer, which this
+daemon never opens.
 
-```
-$ npm ci --no-audit --no-fund          # exit 0
-$ npm audit --json | jq .metadata.vulnerabilities
-before: {"critical":2,"high":12,"moderate":12,"low":12,"total":38}
-after:  {"critical":1,"high":12,"moderate":12,"low":12,"total":37}
-$ npm run lint                         # typecheck (app + web), exit 0
-$ npx vitest run                       # see result below
-$ git diff --stat
- package-lock.json | 46 +-
- bun.lock          | 968 +-
- docs/SECURITY_ADVISORIES.md
- Dockerfile
-```
+It was fixed anyway because the fix is same-major: nested `overrides` pin
+`ws@^8.23.1` under `viem`, `ethers`, `isows` and `@ethersproject/providers`.
+WalletConnect keeps `ws@7.5.14`, which is outside the advisory range
+(`>=8.0.0 <8.23.0`). This cleared the high advisories npm attributes to `viem`,
+`@x402/*`, `@turnkey/*`, `@safe-global/*` and `ethers`.
 
-## Audit round - 2026-12-03: reachability triage (T-183)
+### Per-advisory verdict for the `ws` cluster
 
-This round does not accept an advisory because a scanner printed it. Each
-remaining high is checked against the code path that would have to run, and the
-one that is genuinely reachable by a peer is gated off by default.
-
-`npm audit --json` against `package-lock.json`, 2026-12-03:
-
-| Severity | Before | After | Change |
-|----------|--------|-------|--------|
-| Critical | 0 | 0 | 0 |
-| High | 11 | 2 | -9 |
-| Moderate | 13 | 12 | -1 |
-| Low | 12 | 15 | +3 |
-| **Total** | **36** | **29** | **-7** |
-
-The nine high advisories that disappeared are all one root: `ws`. The two left
-are `libp2p` and its `@libp2p/peer-store`. The low/moderate churn is the
-`npm install` that applied the override; none of those packages is on a runtime
-path. No `npm audit fix --force` was run; its proposed "fix" for several of
-these is a downgrade to `viem@0.2.1` or `ethers@5.8.0`.
-
-### Per-advisory verdict
-
-| Advisory (as npm reports it) | Vulnerable path | Reachable here? | Action |
+| Advisory (as npm reported it) | Vulnerable path | Reachable here? | Action |
 |------------------------------|-----------------|-----------------|--------|
-| `ws` (GHSA-58qx-3vcg-4xpx, GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr) | WebSocket framing: uninitialised memory disclosure, memory-exhaustion DoS from fragments / automatic pongs | **No.** A `ws://` / `wss://` connection is required. Every RPC client in the tree constructs viem's `http()` transport (`src/payments/x402-v2.ts:341,552,628`, `src/payments/onchain-verifier.ts:164,178`, `src/erc8004/client.ts:57`, `src/account-abstraction/smart-account.ts:69`, `src/manufacturing/*.ts`). `rg "webSocket|ws://|wss://" src web/src` has no runtime match. | **Fixed anyway, same-major.** Nested `overrides` pin `ws@8.23.1` under `viem`, `ethers`, `isows` and `@ethersproject/providers`. WalletConnect keeps `ws@7`, which is outside the affected range. |
-| `viem` | via `ws` | **No** - same argument: only `http()` is constructed. | Cleared by the `ws` override. |
-| `@x402/*` (`core`, `evm`, `hono`, `extensions`) | via `viem` -> `ws` | **No** - x402 settlement uses `http(resolveRpcUrl(...))` and the HTTP client, not WebSocket. | Cleared by the `ws` override. |
-| `@turnkey/*` (`sdk-server`, `wallet-stamper`) | via `viem` -> `ws` | **No** - the Turnkey signer is an optional custody adapter and uses HTTP RPC. | Cleared by the `ws` override. |
-| `@safe-global/protocol-kit` | via `viem` -> `ws` | **No** - Safe proposals are signed locally and broadcast over HTTP RPC. | Cleared by the `ws` override. |
-| `ethers` | via `ws`, plus the dev-only `@ethersproject/*@5` chain | **No** - no Wallet/WebSocketProvider is constructed; the 5.x chain is installed for Solidity sources only. | Cleared by the `ws` override. |
-| `@libp2p/peer-store` / `libp2p` (GHSA-vrf4-mx87-p53w) | Peer store accepts attacker-signed `PeerRecord`s for a victim peer ID and stores attacker-certified addresses | **Only when the mesh is enabled.** It needs a libp2p connection to a malicious peer. Since this round the mesh is **opt-in**: `src/daemon/mesh-gate.ts` requires `BUCKY_MESH_ENABLED=true` (or `1`), and the default is off. The shipped image exposes only `:3000` (`Dockerfile`, `docker-compose.yml`), the mesh port is not published, and no bootstrap peers are configured by default. | **Not fixed; not forced.** The fix is `libp2p@3.5.3` / `@libp2p/peer-store@12.0.24`, a coordinated major bump across `@libp2p/tcp`, `bootstrap`, `identify`, `mdns`, `@chainsafe/libp2p-noise`, `-yamux` and `-gossipsub`. Forcing it for a path that is off by default would trade a known, gated risk for an untested transport stack. |
+| `ws` (GHSA-58qx-3vcg-4xpx, GHSA-96hv-2xvq-fx4p, GHSA-37g9-w4hg-h9qr) | WebSocket framing: uninitialised memory disclosure, memory-exhaustion DoS from fragments / automatic pongs | **No.** Requires a `ws://` / `wss://` connection; every client uses `http()`. | Fixed, same-major, via scoped overrides. |
+| `viem` | via `ws` | **No** — only `http()` is constructed. | Cleared by the `ws` override. |
+| `@x402/*` (`core`, `evm`, `hono`, `extensions`) | via `viem` → `ws` | **No** — x402 settlement uses `http(resolveRpcUrl(...))`. | Cleared by the `ws` override. |
+| `@signinwithethereum/siwe` | via `viem` → `ws` | **No** — SIWE messages are signed locally; no WebSocket transport is constructed. | Cleared by the `ws` override. |
+| `@turnkey/*` (`sdk-server`, `wallet-stamper`) | via `viem` → `ws` | **No** — the Turnkey signer is an optional custody adapter and uses HTTP RPC. | Cleared by the `ws` override. |
+| `@safe-global/protocol-kit` | via `viem` → `ws` | **No** — Safe proposals are signed locally and broadcast over HTTP RPC. | Cleared by the `ws` override. |
+| `ethers` | via `ws` | **No** — no Wallet or WebSocketProvider is constructed. | Cleared by the `ws` override. |
 
-### Why the mesh gate is a real change, not a doc comment
+### Mesh gate (T-183)
 
-`tests/daemon/mesh-gate.test.ts` fails if `isMeshEnabled({})` becomes true, if
-`false`/empty/`yes`/`TRUE` enables it, or if `true`/`1` stops enabling it. A
-`docker run` with no `BUCKY_MESH_ENABLED` logs
-`Mesh disabled (set BUCKY_MESH_ENABLED=true to join the libp2p mesh)` and never
-loads libp2p; a run with `BUCKY_MESH_ENABLED=true` still boots the mesh through
-the dynamic import (T-185). The HTTP API and `/health` are identical in both.
+`src/daemon/index.ts` now calls `services.node.start()` only when
+`isMeshEnabled()` is true. `tests/daemon/mesh-gate.test.ts` fails if
+`isMeshEnabled({})` becomes true, if `false`/empty/`yes`/`TRUE` enables it, or
+if `true`/`1` stops enabling it. A `docker run` with no `BUCKY_MESH_ENABLED`
+logs `Mesh disabled (set BUCKY_MESH_ENABLED=true to join the libp2p mesh)` and
+never loads libp2p; a run with `BUCKY_MESH_ENABLED=true` still boots the mesh
+through the dynamic import (T-185). The HTTP API and `/health` are identical in
+both.
 
-### Verification for this round
+### Bin and MCP surface (T-125)
 
-```
-$ npx tsc --noEmit                      # exit 0
-$ npm run build                         # exit 0, dist/cli/abundance.js + dist/mcp/server.js emitted
-$ node dist/cli/abundance.js --help     # lists serve, mcp, health, status
-$ node dist/mcp/server.js --help        # prints MCP usage, exit 0
-$ npx vitest run tests/cli tests/mcp tests/daemon/mesh-gate.test.ts
-  Test Files  4 passed (4)
-       Tests  25 passed (25)
-$ npm audit --json
-  before: {"critical":0,"high":11,"moderate":13,"low":12,"total":36}
-  after:  {"critical":0,"high":2,"moderate":12,"low":15,"total":29}
-```
+`package.json` exposes `abundance` and `abundance-mcp`. `abundance serve` starts
+the existing daemon, `abundance mcp` delegates to the same stdio MCP server, and
+`abundance health` / `abundance status` probe a running HTTP API. The HTTP MCP
+surface with OAuth 2.1 (`src/mcp/http.ts`) is unchanged. Tests drive a real MCP
+client over an in-memory transport (`tests/mcp/server.test.ts`) and the CLI's
+commands and probe (`tests/cli/abundance.test.ts`).
