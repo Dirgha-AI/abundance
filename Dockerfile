@@ -21,6 +21,10 @@ RUN npx tsc --noEmit
 # Build the Vite frontend
 RUN npm run build
 
+# tsc emits CommonJS while the root package.json is ESM for Vite. The marker is
+# written in the builder so it travels with the copied dist/ layer.
+RUN printf '{"type":"commonjs"}\n' > dist/package.json
+
 # Stage 2: Runtime
 FROM node:20-alpine AS runner
 
@@ -35,6 +39,13 @@ COPY --chown=node:node --from=builder /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist ./dist
 COPY --chown=node:node --from=builder /app/src ./src
 COPY --chown=node:node --from=builder /app/package.json ./
+
+# The root package.json declares "type": "module" for the Vite frontend, while
+# tsc emits CommonJS into dist/. Without this marker Node loads
+# dist/daemon/index.js as ESM and the process dies on its first line with
+# "exports is not defined in ES module scope" - the image built, but the daemon
+# never started. Mark the compiled output as CommonJS, which is what it is.
+COPY --chown=node:node --from=builder /app/dist/package.json ./dist/package.json
 
 # The DAO commit-reveal store writes proposals under $HOME/.dirgha (see
 # src/dao/commit-reveal.ts). Create it up front so the daemon never needs root.
