@@ -21,10 +21,6 @@ RUN npx tsc --noEmit
 # Build the Vite frontend
 RUN npm run build
 
-# tsc emits CommonJS while the root package.json is ESM for Vite. The marker is
-# written in the builder so it travels with the copied dist/ layer.
-RUN printf '{"type":"commonjs"}\n' > dist/package.json
-
 # Stage 2: Runtime
 FROM node:20-alpine AS runner
 

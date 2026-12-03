@@ -1,14 +1,26 @@
-import { createLibp2p, Libp2pOptions } from 'libp2p'
-import { tcp } from '@libp2p/tcp'
-import { noise } from '@chainsafe/libp2p-noise'
-import { yamux } from '@chainsafe/libp2p-yamux'
-import { bootstrap } from '@libp2p/bootstrap'
-import { gossipsub } from '@chainsafe/libp2p-gossipsub'
-import { identify } from '@libp2p/identify'
-import { mdns } from '@libp2p/mdns'
-import type { Libp2p } from 'libp2p'
+import type { Libp2pOptions } from 'libp2p'
 import type { Message } from '@libp2p/interface'
 import { MeshConfig, MeshTask, ConsensusVote, PeerInfo } from '../types/index.js'
+
+/**
+ * A real dynamic `import()`, not the `require()` tsc would emit.
+ *
+ * This file compiles to CommonJS, and with `module: CommonJS` tsc rewrites
+ * `import('x')` into `Promise.resolve().then(() => require('x'))`. That cannot
+ * load libp2p: v2 publishes only an "import" condition, so `require('libp2p')`
+ * throws ERR_PACKAGE_PATH_NOT_EXPORTED before the daemon can bind a port. That
+ * was the boot failure in the container.
+ *
+ * Building the call through the Function constructor leaves a genuine
+ * `import()` in the emitted JavaScript. Node supports dynamic import from
+ * CommonJS, so the mesh loads when it is actually started, and a bare
+ * `docker run` never touches libp2p at all.
+ */
+const importEsm = new Function(
+  'specifier',
+  'return import(specifier)'
+) as <T>(specifier: string) => Promise<T>
+
 
 export class BuckyNode {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,6 +41,22 @@ export class BuckyNode {
   async start(): Promise<void> {
     try {
       this.log('Starting node...')
+
+      // libp2p and its transports are ESM-only, so they are loaded here rather
+      // than at module scope: the daemon must boot (and answer /health) even
+      // when the mesh is never started or cannot start.
+      const [{ createLibp2p }, { tcp }, { noise }, { yamux }, { bootstrap }, { gossipsub }, { identify }, { mdns }] =
+        await Promise.all([
+          importEsm<typeof import('libp2p')>('libp2p'),
+          importEsm<typeof import('@libp2p/tcp')>('@libp2p/tcp'),
+          importEsm<typeof import('@chainsafe/libp2p-noise')>('@chainsafe/libp2p-noise'),
+          importEsm<typeof import('@chainsafe/libp2p-yamux')>('@chainsafe/libp2p-yamux'),
+          importEsm<typeof import('@libp2p/bootstrap')>('@libp2p/bootstrap'),
+          importEsm<typeof import('@chainsafe/libp2p-gossipsub')>('@chainsafe/libp2p-gossipsub'),
+          importEsm<typeof import('@libp2p/identify')>('@libp2p/identify'),
+          importEsm<typeof import('@libp2p/mdns')>('@libp2p/mdns'),
+        ])
+
       const options: Libp2pOptions = {
         transports: [tcp()],
         connectionEncrypters: [noise()],
