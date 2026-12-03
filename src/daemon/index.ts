@@ -13,6 +13,28 @@ import { secretsVault } from '../security/secrets.js';
 import { startTracing, stopTracing } from '../observability/otel.js';
 import { checkDatabase, checkSettlementChain } from './startup-guard.js';
 
+// `Promise.withResolvers` is Node 22+. The runtime image is node:20-alpine, and
+// libp2p's it-queue dependency calls it while building the peer store, so the
+// mesh died with "Promise.withResolvers is not a function" and the daemon
+// carried on without a mesh. Define it before anything starts the node;
+// tests/setup.ts carries the same polyfill for the same reason.
+type WithResolvers = <T>() => {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+};
+if (typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers !== 'function') {
+  (Promise as unknown as { withResolvers: WithResolvers }).withResolvers = function <T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+}
+
 function log(msg: string, fields: Record<string, unknown> = {}): void {
   info(msg, fields);
 }
