@@ -106,6 +106,34 @@ describe('chain registry', () => {
       .toBe('qday-aevum');
   });
 
+  it('resolves Celo mainnet and Celo Sepolia with their published USDC', () => {
+    expect(getChain('celo').chainId).toBe(42220);
+    expect(getChain('eip155:42220').key).toBe('celo');
+    expect(getChainById(42220).key).toBe('celo');
+    expect(getChain('celo').testnet).toBe(false);
+    expect(getSettlementToken(CHAINS.celo, 'USDC').address).toBe(
+      '0xcebA9300f2b948710d2653dD7B07f33A8B32118C'
+    );
+    expect(findChainByTokenAddress(CHAINS.celo.tokens.USDC.address)?.key).toBe('celo');
+
+    expect(getChain('celo-sepolia').chainId).toBe(11142220);
+    expect(getChain('celo-sepolia').testnet).toBe(true);
+    expect(getSettlementToken(CHAINS['celo-sepolia'], 'USDC').address).toBe(
+      '0x01C5C0122039549AD1493B8220cABEdD739BC44E'
+    );
+
+    // Celo is a production settlement chain; its testnet is refused in production.
+    expect(assertProductionChain({ NODE_ENV: 'production', DEFAULT_CHAIN_KEY: 'celo' }).key).toBe(
+      'celo'
+    );
+    expect(() =>
+      assertProductionChain({ NODE_ENV: 'production', DEFAULT_CHAIN_KEY: 'celo-sepolia' })
+    ).toThrow(/testnet/);
+    // Not deployed anywhere new yet: explicitly empty, never guessed.
+    expect(CHAINS.celo.escrow).toBeUndefined();
+    expect(CHAINS['celo-sepolia'].escrow).toBeUndefined();
+  });
+
   it('records the deployed escrow on the chain it was deployed to', () => {
     const aevum = CHAINS['qday-aevum'];
     expect(aevum.escrow).toMatch(/^0x[0-9a-fA-F]{40}$/);

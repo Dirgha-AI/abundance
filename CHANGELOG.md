@@ -28,6 +28,13 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ## [Unreleased]
 
+### Added
+
+- **Celo (42220) and Celo Sepolia (11142220) in the chain registry** (`src/config/chains.ts`), with
+  Circle USDC (`0xcebA9300f2b948710d2653dD7B07f33A8B32118C` mainnet,
+  `0x01C5C0122039549AD1493B8220cABEdD739BC44E` Sepolia) per the Celo x402 docs. Registry-only: no
+  escrow is deployed on either network yet, so both entries carry no escrow address.
+
 ### Fixed
 
 - **The Docker image's daemon actually starts, and its health check reports `healthy` (T-185).**

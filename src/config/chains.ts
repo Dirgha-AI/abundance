@@ -209,6 +209,44 @@ export const CHAINS: Record<string, ChainConfig> = {
       },
     },
   },
+  celo: {
+    key: 'celo',
+    caip2: 'eip155:42220',
+    chainId: 42220,
+    name: 'Celo',
+    testnet: false,
+    nativeCurrency: { name: 'CELO', symbol: 'CELO', decimals: 18 },
+    rpcEnv: 'CELO_RPC_URL',
+    defaultRpcUrl: 'https://forno.celo.org',
+    explorer: 'https://celoscan.io',
+    confirmations: 1,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
+  'celo-sepolia': {
+    key: 'celo-sepolia',
+    caip2: 'eip155:11142220',
+    chainId: 11142220,
+    name: 'Celo Sepolia',
+    testnet: true,
+    nativeCurrency: { name: 'CELO', symbol: 'CELO', decimals: 18 },
+    rpcEnv: 'CELO_SEPOLIA_RPC_URL',
+    defaultRpcUrl: 'https://forno.celo-sepolia.celo-testnet.org',
+    explorer: 'https://celo-sepolia.blockscout.com',
+    confirmations: 1,
+    tokens: {
+      USDC: {
+        symbol: 'USDC',
+        address: '0x01C5C0122039549AD1493B8220cABEdD739BC44E',
+        decimals: USDC_DECIMALS,
+      },
+    },
+  },
 };
 
 /**
