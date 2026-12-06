@@ -17,7 +17,7 @@
     "abundance-mcp": "dist/mcp/server.js"
   },
   "scripts": {
-    "build": "vite build && tsc && node scripts/write-dist-package.mjs",
+    "build": "vite build && node scripts/check-dist-web.mjs && tsc && node scripts/write-dist-package.mjs",
     "dev": "vite build && tsx watch --tsconfig tsconfig.runtime.json src/daemon/index.ts",
     "start": "tsx --tsconfig tsconfig.runtime.json src/daemon/index.ts",
     "lint": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",

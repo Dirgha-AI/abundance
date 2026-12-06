@@ -16,7 +16,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import { runStdioServer } from '../mcp/server.js';
 
 export const DEFAULT_BASE_URL = process.env.ABUNDANCE_URL ?? 'http://127.0.0.1:3000';
@@ -77,8 +77,20 @@ export function createCli(): Command {
 
   program
     .command('serve')
-    .description('Start the Abundance daemon (HTTP API on :3000)')
-    .action(async () => {
+    .description('Start the Abundance daemon (HTTP API; default port 3000, or $PORT)')
+    .option('-p, --port <port>', 'HTTP port for the daemon (sets PORT before startup)', (value: string) => {
+      const port = Number.parseInt(value, 10);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new InvalidArgumentError(`port must be an integer in 1..65535, got "${value}"`);
+      }
+      return port;
+    })
+    .action(async (options: { port?: number }) => {
+      // The daemon reads PORT at startup (src/daemon/index.ts); --port is
+      // the documented way to choose it, instead of a silent fixed 3000.
+      if (options.port !== undefined) process.env.PORT = String(options.port);
+      const effective = options.port ?? process.env.PORT ?? '3000';
+      console.log(`[abundance] daemon HTTP API on http://127.0.0.1:${effective} (/health to probe)`);
       // Importing the daemon entry starts `main()`. The compiled file is
       // CommonJS, which tsc emits as require() for this dynamic import.
       await import('../daemon/index.js');
