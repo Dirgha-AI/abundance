@@ -81,6 +81,10 @@ export default defineConfig({
   },
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist-web'),
+    // Audit F2: a stale index.html once pointed at hashed assets from an older
+    // build, rendering a blank page. Every build starts from an empty dist-web,
+    // and `scripts/check-dist-web.mjs` (run by `npm run build`) then proves the
+    // emitted index.html only references files that exist.
     emptyOutDir: true,
     sourcemap: false,
   },
