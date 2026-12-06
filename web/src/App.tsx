@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   Cpu,
   List,
+  ShieldCheck,
   ShieldWarning,
   SignOut,
   Storefront,
@@ -27,13 +28,14 @@ import { WalletLoginModal } from './components/WalletLoginModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstall';
 import { LoginView } from './views/LoginView';
 import { TreasuryView } from './views/TreasuryView';
+import { BudgetPolicyView } from './views/BudgetPolicyView';
 import { X402LabView } from './views/X402LabView';
 import { MarketplaceView } from './views/MarketplaceView';
 import { EscrowView } from './views/EscrowView';
 import { PayrollView } from './views/PayrollView';
 import { CharterView } from './views/CharterView';
 
-type NavTab = 'treasury' | 'x402' | 'marketplace' | 'escrow' | 'payroll' | 'charter';
+type NavTab = 'treasury' | 'budget' | 'x402' | 'marketplace' | 'escrow' | 'payroll' | 'charter';
 
 const NAV_ITEMS: Array<{
   id: NavTab;
@@ -42,6 +44,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ size?: number; weight?: 'regular' | 'duotone' | 'fill' }>;
 }> = [
   { id: 'treasury', label: 'Treasury Account', shortTitle: 'Treasury', icon: Bank },
+  { id: 'budget', label: 'Budget Policy', shortTitle: 'Budget Policy', icon: ShieldCheck },
   { id: 'x402', label: 'x402 Payment Lab', shortTitle: 'x402 Workflow', icon: Swap },
   { id: 'marketplace', label: 'Agent Marketplace', shortTitle: 'Marketplace', icon: Storefront },
   { id: 'escrow', label: '70/20/10 Escrow', shortTitle: 'Compute Escrow', icon: Cpu },
@@ -381,6 +384,13 @@ export const App: React.FC = () => {
                     ledger={snapshot.ledger}
                     session={session}
                     onOpenWalletModal={() => setWalletModalOpen(true)}
+                    onNavigate={(tab) => setActiveTab(tab)}
+                  />
+                )}
+                {activeTab === 'budget' && (
+                  <BudgetPolicyView
+                    entity={activeEntity}
+                    ledger={snapshot.ledger}
                     onNavigate={(tab) => setActiveTab(tab)}
                   />
                 )}

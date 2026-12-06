@@ -37,7 +37,7 @@ interface TreasuryViewProps {
   ledger: LedgerTransaction[];
   session: WalletSession;
   onOpenWalletModal: () => void;
-  onNavigate: (tab: 'x402' | 'marketplace' | 'escrow' | 'payroll' | 'charter') => void;
+  onNavigate: (tab: 'budget' | 'x402' | 'marketplace' | 'escrow' | 'payroll' | 'charter') => void;
 }
 
 export const TreasuryView: React.FC<TreasuryViewProps> = ({
@@ -177,6 +177,13 @@ export const TreasuryView: React.FC<TreasuryViewProps> = ({
                 style={{ width: `${dailyPct}%` }}
               />
             </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('budget')}
+              className="mt-2 text-xs font-medium text-[#1F40FF] hover:underline cursor-pointer"
+            >
+              View budget policy
+            </button>
           </div>
 
           <div className="px-6 py-4">

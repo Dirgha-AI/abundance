@@ -8,6 +8,7 @@ import type {
   MarketCategory,
   MarketListing,
   RecurringSchedule,
+  SessionKeySummary,
   SettlementMode,
   X402Challenge,
 } from '../types';
@@ -335,6 +336,23 @@ export async function incorporateEntity(input: {
     body: JSON.stringify(input),
   });
   return parseJson(res);
+}
+
+/** Scoped ERC-4337 session keys issued for one entity (active keys only, per the API). */
+export async function fetchSessionKeys(entityId: string): Promise<SessionKeySummary[]> {
+  const res = await fetch(`/api/bank/session-keys?entityId=${encodeURIComponent(entityId)}`, {
+    headers: authHeaders(),
+  });
+  const data = await parseJson<{ keys?: SessionKeySummary[] }>(res);
+  return data.keys ?? [];
+}
+
+export async function revokeSessionKey(keyId: string): Promise<{ revoked: boolean }> {
+  const res = await fetch(`/api/bank/session-keys/${encodeURIComponent(keyId)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  return parseJson<{ revoked: boolean }>(res);
 }
 
 export async function updateEntityPolicy(

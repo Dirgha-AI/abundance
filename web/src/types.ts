@@ -184,6 +184,28 @@ export interface BankSnapshot {
   auditLog: AuditEvent[];
 }
 
+/**
+ * Mirror of the backend SessionKey (src/account-abstraction/types.ts), as
+ * returned by GET /api/bank/session-keys. Amounts are micro-tUSD8 and
+ * `expiresAt` is a Unix timestamp in milliseconds.
+ */
+export interface SessionKeySummary {
+  id: string;
+  entityId: string;
+  agentId: string;
+  sessionSigner: string;
+  smartAccountAddress?: string;
+  role: string;
+  maxPerTxMicro: number;
+  dailyLimitMicro: number;
+  dailySpentMicro: number;
+  expiresAt: number;
+  approvedTargets?: string[];
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WalletSession {
   mode: SettlementMode;
   address: `0x${string}` | null;
