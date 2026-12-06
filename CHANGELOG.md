@@ -30,6 +30,11 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Added
 
+- **Encrypted-file signer** (`src/wallet/file-signer.ts`, E0.2): the CLI/dev
+  `WalletSigner` backend — scrypt + AES-256-GCM key file (0o600), wrong-passphrase and
+  tamper indistinguishable by design, generation round-trip asserted. Production paths
+  remain Turnkey (policy next to the key) and platform keystores behind the same interface.
+
 - **Multi-chain facilitator wallets** (`X402V2Adapter`): verify/settle now resolve the
   scheme by the requirements' network — env-built per-chain wallets (Fiat wallet cache,
   Builder Code suffix per chain rules) instead of always using the adapter's own chain
