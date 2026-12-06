@@ -56,15 +56,65 @@ export interface SessionKeyInput {
   approvedTargets?: string[];
 }
 
+/**
+ * Machine-readable refusal codes for session-key validation.
+ *
+ * A refusal is never a bare `allowed: false`: callers (and tests) can branch
+ * on `code` instead of parsing `reason`. Precedence when several rules fail
+ * at once is NOT_FOUND > REVOKED > EXPIRED > INVALID_AMOUNT > CAP_EXCEEDED
+ * (per-tx first, then daily) > TARGET_NOT_APPROVED.
+ */
+export type SessionKeyValidationErrorCode =
+  | 'SESSION_KEY_NOT_FOUND'
+  | 'SESSION_KEY_REVOKED'
+  | 'SESSION_KEY_EXPIRED'
+  | 'INVALID_AMOUNT'
+  | 'CAP_EXCEEDED'
+  | 'TARGET_NOT_APPROVED';
+
 export interface SessionKeyValidationResult {
   allowed: boolean;
   sessionKey?: SessionKey;
   reason?: string;
+  /** Machine-readable refusal code; present exactly when `allowed` is false. */
+  code?: SessionKeyValidationErrorCode;
   checks: Array<{
     rule: string;
     passed: boolean;
     detail: string;
   }>;
+}
+
+/** Every fail-closed refusal this module can raise. */
+export type AccountAbstractionErrorCode =
+  | SessionKeyValidationErrorCode
+  | 'BUNDLER_UNCONFIGURED'
+  | 'SIGNER_UNCONFIGURED'
+  | 'BUNDLER_RPC_ERROR'
+  | 'NONCE_UNAVAILABLE'
+  | 'REPLAYED_NONCE'
+  | 'INVALID_USER_OPERATION'
+  | 'SESSION_KEY_STORE_ERROR';
+
+/**
+ * Typed, fail-closed error for the account-abstraction seam.
+ *
+ * Throwing this (instead of returning a fabricated success) is the contract:
+ * when the bundler, the signer, the nonce source, or a session-key cap is
+ * missing or refuses, the operation did not happen and the caller must not
+ * book a spend.
+ */
+export class AccountAbstractionError extends Error {
+  readonly code: AccountAbstractionErrorCode;
+
+  constructor(code: AccountAbstractionErrorCode, message: string, cause?: unknown) {
+    super(message);
+    this.name = 'AccountAbstractionError';
+    this.code = code;
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
 }
 
 /**
