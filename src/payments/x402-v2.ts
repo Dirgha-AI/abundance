@@ -51,6 +51,7 @@ import {
 } from '../config/chains.js';
 import type { X402Challenge } from '../bank/types.js';
 import { toViemChain } from './onchain-verifier.js';
+import { dataSuffixForChain } from './builder-code.js';
 
 /** The x402 protocol version this adapter emits and accepts. */
 export const X402_V2_VERSION = 2;
@@ -622,10 +623,16 @@ function facilitatorWalletFromEnv(chain: ChainConfig): WalletClient | undefined 
   const privateKey = process.env.X402_FACILITATOR_PRIVATE_KEY;
   if (!privateKey) return undefined;
   const account = privateKeyToAccount(privateKey as Hex);
+  // Base Builder Codes: when BASE_BUILDER_CODE is set, viem appends the
+  // ERC-8021 suffix to every transaction this facilitator sends on Base, so
+  // settlements are attributable for grant eligibility/analytics. Unset on
+  // other chains and when the env var is absent (no-op, never a guess).
+  const dataSuffix = dataSuffixForChain(chain.key);
   return createWalletClient({
     account,
     chain: toViemChain(chain),
     transport: http(resolveRpcUrl(chain)),
+    ...(dataSuffix ? { dataSuffix } : {}),
   });
 }
 
