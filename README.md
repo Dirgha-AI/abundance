@@ -1,107 +1,130 @@
 <div align="center">
-  <img src="assets/banner.png" alt="Abundance — budgeted wallets, spending caps and dual-signature escrow for autonomous agents" width="100%">
-
-  <h1>Abundance</h1>
-
-  <p><strong>An agent can pay for things. It cannot decide how much.</strong></p>
+  <img src="assets/banner.svg" alt="Abundance banner: non-custodial payment layer for autonomous agents" width="100%">
 </div>
 
-Abundance is the payment layer for autonomous agents: budgeted wallets, spending caps, and dual-signature escrow. It is for anyone whose agent needs to buy compute, APIs, data or contracted work without handing it a private key to an entire balance.
+# Abundance
 
-Given a raw private key, an agent — or a retry loop, or a prompt injection, or an attacker who has read the agent's context — can move everything. Abundance puts the limits somewhere the agent cannot reach: per-transaction and UTC-day caps enforced outside the model, larger transfers routed through on-chain dual-signature approval and a 2-of-3 Safe, and an offline-verifiable audit trace for every payment.
+Non-custodial payment layer for autonomous agents, with budgeted wallets, spending caps, and dual-signature escrow.
 
-Abundance is strictly **non-custodial**. It never holds customer funds and is not a bank. Your wallets, Safe multisigs and escrow contracts hold the funds; Abundance enforces policy, verifies settlement, and keeps the cryptographic log around them.
+## What is Abundance?
 
-**Contents** · [Why this exists](#why-this-exists) · [Quick start](#quick-start) · [What is enforced today](#what-is-enforced-today) · [Verified proof](#verified-proof) · [Compliance and audit](#compliance-and-audit)
+Abundance is the payment layer for autonomous agents: budgeted wallets, spending caps, and dual-signature escrow enforced outside the model that requests payment. Customer wallets and contracts hold the funds; Abundance enforces per-transaction and daily limits, routes larger transfers through dual-signature approval, and keeps an offline-verifiable audit trail for every payment it governs.
 
-## Why this exists
+## Who is it for?
 
-- **A runaway agent loop should not be able to drain an account.** Deterministic per-transaction and UTC-day limits enforced outside the agent stop a retry bug or a prompt injection from doing it.
-- **Machine payment protocols standardize settlement, not governance.** `x402` defines HTTP 402 settlement and leaves spending caps, sanctions screening, pre-spend code checks and dual-control kill switches to the operator.
-- **Finance and compliance need to know who authorized a payment and under what ceiling.** Abundance binds AP2 mandates (principal, agent, payee, ceiling, purpose, expiry) to the same EIP-712 domain the on-chain approvals use, so the off-chain intent and the on-chain approval are the same object.
+- Operators whose agents must buy compute, APIs, data, or contracted work without holding a full balance key.
+- Finance and compliance teams that need to know who authorized a payment and under what ceiling.
+- Agent platforms that need deterministic stop conditions when a loop, retry, or injection goes wrong.
+- Builders composing settlement protocols such as x402 with the spending governance above them.
 
-## Quick start
+## How it works
 
-Node.js 22 or newer, and [Foundry](https://book.getfoundry.sh/) for the contract tests.
+1. A principal funds a budgeted wallet or Safe and sets per-transaction and UTC-day caps, an allowlist, and an expiry.
+2. An agent requests payment under those bounds. The treasury engine checks caps, solvency, and allowlist outside the model.
+3. Transfers above policy bounds route through on-chain dual-signature approval and a multisig, bound by EIP-712 to the same mandate the off-chain intent used.
+4. Pre-spend security scanning and sanctions screening run before execution and fail closed when unavailable.
+5. Settlement is exact-once per payment identifier, and every decision lands in a hash-chained audit log.
 
-The Foundry tests need the `forge-std` submodule, so clone recursively — a plain `git clone` leaves it out and the tests below will not run:
+| Control | State |
+|---|---|
+| Per-transaction and UTC-day caps, solvency, allowlist | Enforced in the treasury engine and contracts |
+| On-chain dual-signature approval and role rotation | Enforced via EIP-712, multisig approval, policy bounds, splits, and kill switch |
+| Exact-once settlement per payment identifier | Enforced in PostgreSQL, across restarts |
+| Pre-spend security and sanctions gates | Enforced fail-closed when scanner or screener is unreachable |
+| Deterministic cross-chain deploys | Enforced via a canonical CREATE2 proxy, Base by default |
+| Agent payment standards (policy call site, MCP, mandates) | Enforced; see the decision audit for scope |
+| Hash-chained audit log | Enforced on PostgreSQL; immutable export needs an IPFS backend |
+| Native Android client | Compiles; scaffolds for hardware-backed key protection |
+| Direct card and bank fiat rails | Not built. Live rails are EVM settlement paths |
+| Mesh peer verification of inference | Not built. Verification requests refuse rather than approve |
+| Lightning rail via Strike | Partial. Invoice creation only in this rail |
+| Manufacturing purchase-order escrow | Not deployed. No production chain address is configured |
+| Immutable audit export | Not built unless an IPFS backend is configured |
+
+The decision audit in [`docs/research/VERDICTS.md`](docs/research/VERDICTS.md) is more current than any summary and lists what the code does not do. Where this README and the audit disagree, the audit is right.
+
+## Install / quick start
+
+Node.js 22 or newer, and [Foundry](https://book.getfoundry.sh/) for the contract tests. Clone recursively so the contract-test submodule is present.
 
 ```bash
 git clone --recursive https://github.com/Dirgha-AI/abundance.git
 cd abundance
 npm ci
-npx tsc --noEmit        # TypeScript, 0 errors
-npm test                # vitest
-forge test --summary    # Solidity
-```
-
-To see the whole payment path work end to end against synthetic data, with no chain and no keys:
-
-```bash
 npm run demo:first-run
 ```
 
-Build once to get the composable surfaces:
+To see the whole payment path work end to end against synthetic data, with no chain and no keys, run the demo above. To build the composable surfaces:
 
 ```bash
 npm run build
-node dist/cli/abundance.js --help   # serve | mcp | health | status
-node dist/cli/abundance.js mcp     # MCP over stdio; also installed as `abundance-mcp`
+node dist/cli/abundance.js --help   # serve, mcp, health, status
+node dist/cli/abundance.js mcp      # MCP over stdio
 ```
 
-## What is enforced today
+Production refuses to boot without a reachable PostgreSQL database, and the bank service requires a session secret of at least 32 bytes. Development runs in memory and is not durable.
 
-The distinction that matters in a payment system is between what the code enforces and what is planned. This is the enforced set at `v0.1.1`.
+## Trust and limits
 
-| Control | State at `v0.1.1` | Evidence |
-|---|---|---|
-| Per-transaction and UTC-day caps, solvency, allowlist | **Enforced** in the treasury engine and the contracts | [`src/bank/engine.ts`](src/bank/engine.ts), [`contracts/AbundanceTreasuryEscrow.sol`](contracts/AbundanceTreasuryEscrow.sol) |
-| On-chain dual-signature approval and role rotation | **Enforced** via EIP-712 (`sponsor` + `manager` on `settleX402Payment`, policy bounds, splits, kill switch), 2-of-3 Safe, Zodiac Roles v2.1.1 | [`test/EscrowApproval.t.sol`](test/EscrowApproval.t.sol) (12), [`test/ZodiacRoles.t.sol`](test/ZodiacRoles.t.sol) (9), [`test/AbundanceTreasuryEscrow.t.sol`](test/AbundanceTreasuryEscrow.t.sol) (17) |
-| Exact-once settlement (`paymentId` replay protection) | **Enforced** in PostgreSQL, across restarts and replicas | [`src/db/migrations/005_payment_idempotency.sql`](src/db/migrations/005_payment_idempotency.sql), [`src/payments/x402-replay.ts`](src/payments/x402-replay.ts) |
-| Pre-spend security and sanctions gates | **Enforced fail-closed** — an unreachable Arniko scanner or `yente` sanctions service blocks execution | [`src/bridge/arniko-bridge.ts`](src/bridge/arniko-bridge.ts), [`src/compliance/sanctions.ts`](src/compliance/sanctions.ts) |
-| Deterministic cross-chain deploys, Base default | **Enforced** via a canonical CREATE2 proxy (6 tests); Base default with a finalized-block check and production-testnet refusal | [`script/Deploy.s.sol`](script/Deploy.s.sol), [`test/DeterministicDeploy.t.sol`](test/DeterministicDeploy.t.sol) |
-| Policy and agent payment standards | **Enforced** — Cedar policy call site, MCP over HTTP with OAuth 2.1, AP2 mandates (S5), MPP over x402 exact (S6), ERC-8004 registries (18 tests) | [`src/policy/cedar.ts`](src/policy/cedar.ts), [`src/payments/ap2-mandate.ts`](src/payments/ap2-mandate.ts), [`src/payments/mpp.ts`](src/payments/mpp.ts) |
-| Hash-chained audit log (edit and deletion detection) | **Enforced** on PostgreSQL; the immutable WORM copy requires `IPFS_API_URL` (see below) | [`src/db/migrations/004_audit_chain.sql`](src/db/migrations/004_audit_chain.sql) |
-| Native Android client | **Compiles** (Kotlin/Compose, StrongBox/Biometric/Play Integrity scaffolds) | [`android/`](android/), [`docs/ANDROID_BUILD.md`](docs/ANDROID_BUILD.md) |
-| Direct card and bank fiat rails (Stripe, Razorpay, UPI, ACH) | **Not built.** The live rails are Base/EVM x402 V2, AP2 mandates and MPP; Bitcoin Lightning is partial (below) | [`src/payments/strike.ts`](src/payments/strike.ts) |
-| Mesh-LLM peer verification of inference | **Not built.** A verification request refuses rather than approving, so a job that asks for verification is reported `verified: false`. Local Ollama fallback is reported as `verificationMode: "local-trust"`, never as independently verified | [`src/mesh-llm/adapter.ts`](src/mesh-llm/adapter.ts) |
-| Strike rail (Bitcoin Lightning via Strike) | **Partial.** Invoice creation only; `payInvoice` returns `success: false` and `getBalance` returns `0`. The default Lightning backend is LND, so with no LND configured the service runs credit-only | [`src/payments/lightning/client.ts`](src/payments/lightning/client.ts) |
-| Manufacturing PO escrow contracts (Polygon) | **Not deployed.** No mainnet or testnet address is configured; the service refuses to start rather than operating against the zero address | [`src/manufacturing/escrows.ts`](src/manufacturing/escrows.ts) |
-| WORM audit export to immutable storage | **Not built** unless `IPFS_API_URL` is set. With no backend the export returns `cid: null` / `exported: false` instead of a count that reads like a completed write | [`src/audit/ipfs-worm.ts`](src/audit/ipfs-worm.ts), [`src/db/ledger.ts`](src/db/ledger.ts) |
+- Abundance is strictly non-custodial. It never holds customer funds and is not a bank. Your wallets, multisigs, and escrow contracts hold the funds.
+- An agent never receives a key to an entire balance. Caps are enforced by code the governed entity cannot edit at runtime.
+- SOC 2, ISO 27001, an independent penetration test, and an external smart-contract audit are scheduled work, not yet obtained. The smart-contract audit is a gate before production mainnet funds.
+- Single sign-on is OIDC; SAML is not supported. Threshold signing integrations described as simulations are not production systems.
+- Test and verification results are recorded in releases and the changelog, with the reproducing commands, rather than repeated here.
 
-## Verified proof
+## How it fits the Dirgha suite
 
-- **Foundry:** 73 passing tests across 7 suites, 0 failed, including 1,000-run split-conservation fuzzing.
-- **TypeScript:** `npx tsc --noEmit` passes with 0 errors, and the production Vite and TypeScript build passes cleanly on Linux CI.
-- **Static analysis:** the Slither CEI (`checks-effects-interactions`) finding is fixed, with the full triage recorded in [`docs/security/SLITHER_REPORT.md`](docs/security/SLITHER_REPORT.md).
+Abundance is the payable segment of the Dirgha spine: agents that can act and prove their actions can also pay, inside bounds a human set and code enforces.
 
-## Compliance and audit
+- [Dirgha](https://github.com/Dirgha-AI/dirgha) is the deployable runtime that can invoke payment flows through its MCP and gateway surfaces.
+- [Lokahi](https://github.com/Dirgha-AI/lokahi) is the policy segment whose fail-closed pattern Abundance mirrors for spend authority.
+- [Arniko](https://github.com/Dirgha-AI/arniko) is the security segment that supplies pre-spend scanning, failing closed when it cannot run.
+- [Dirgha Skills](https://github.com/Dirgha-AI/dirgha-skills) distributes open agent skills for the work agents are paid to do.
 
-Every row below is scheduled work, not something held today.
+## Frequently asked questions
 
-| Item | Status | Next milestone |
-|---|---|---|
-| SOC 2 Type I and II | Roadmap — scheduled post-pilot | Agree the control scope with a design partner, then appoint an auditor. |
-| ISO 27001 | Roadmap | Complete a gap assessment and set the certification boundary. |
-| Independent penetration test | Roadmap | Scope an engagement across the treasury engine, the escrow contracts and the on-prem console. |
-| External smart-contract audit | Pre-mainnet gate | Commission an independent review before holding production mainnet funds. |
+### Does Abundance custody customer funds?
 
-The same status is published in the [DPA](https://dirgha.ai/dpa) and on the [security page](https://dirgha.ai/security).
+No. Funds stay in customer wallets, multisigs, and escrow contracts. Abundance enforces spending policy, verifies settlement, and keeps the cryptographic log around them.
 
-Deep technical docs live in [`docs/`](docs/) — including [`docs/research/VERDICTS.md`](docs/research/VERDICTS.md), [`docs/X402.md`](docs/X402.md), [`docs/SANCTIONS.md`](docs/SANCTIONS.md) and [`docs/CI.md`](docs/CI.md). Pre-hardening working notes are archived under [`docs/archive/`](docs/archive/README.md).
+### What stops a runaway agent loop from draining an account?
+
+Deterministic per-transaction and UTC-day limits enforced outside the agent, plus dual-signature approval for larger transfers and a dual-control kill switch. A retry bug or prompt injection cannot raise its own ceiling.
+
+### What happens if the security scanner or sanctions service is unreachable?
+
+Execution blocks. Pre-spend scanning and sanctions screening fail closed in production, so a missing check never reads as a passed check.
+
+### Are card and bank payment rails supported?
+
+Not yet. Direct fiat rails are not built. The live settlement paths are EVM-based agent payment flows, with Lightning support partial and manufacturing escrow not deployed.
+
+### Has the escrow contract been audited externally?
+
+No. An independent smart-contract audit is a stated pre-mainnet gate. Contract behavior is covered by the test suites named in the changelog and releases.
+
+## Canonical links
+
+- [Decision audit](docs/research/VERDICTS.md)
+- [x402 payment flow](docs/X402.md)
+- [Sanctions screening](docs/SANCTIONS.md)
+- [CI](docs/CI.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Security](SECURITY.md)
+- [Support](SUPPORT.md)
+- [License](LICENSE)
+- [Releases](https://github.com/Dirgha-AI/abundance/releases)
+
+Report vulnerabilities privately to [hello@dirgha.ai](mailto:hello@dirgha.ai) with `SECURITY` in the subject. See [SECURITY.md](SECURITY.md).
 
 ---
 
-## Part of the Dirgha Suite
+<div align="center">
 
-- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** (`v2.0.3`, Apache-2.0) — Runtime, loopback gateway, host execution, and desktop client.
-- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** (`v0.2.1`, Apache-2.0 OR MPL-2.0) — Code, IaC, container and supply-chain scanning that states what it proved.
-- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** (`v1.3.1`, Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
-- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** (`v0.1.1` preview, Apache-2.0) — This repository.
+[Website](https://dirgha.ai) · [GitHub](https://github.com/Dirgha-AI) · [X](https://x.com/salik) · [Sponsor](https://github.com/sponsors/Dirgha-AI) · [Contact](mailto:hello@dirgha.ai)
 
-## License and contact
+<sub>Dirgha builds open runtime, security, and payment infrastructure for enterprise agents and robots.</sub>
 
-Licensed under the [Apache License 2.0](LICENSE).
-
-- **Website and docs:** [dirgha.ai/abundance](https://dirgha.ai/abundance)
-- **Contact and security reports:** [`hello@dirgha.ai`](mailto:hello@dirgha.ai) — for a vulnerability disclosure, put `SECURITY` in the subject line and see [`SECURITY.md`](SECURITY.md).
+</div>

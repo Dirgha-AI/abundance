@@ -16,6 +16,13 @@ The through-line: *the rules are a program, not a policy document.* Every versio
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- Refreshed the README to the standard twelve-section structure with a unified banner, removed volatile facts (sibling versions, test counts, and benchmark figures now link to their canonical homes), and completed the community-health files (support, issue templates, pull request template, funding, and code ownership). No source code changed.
+
+
 ## [0.1.1] — 2026-11-28
 
 Public suite alignment release (`@dirgha/abundance`, prepared for repository rename from `Dirgha-AI/abundance-protocol` to `Dirgha-AI/abundance`). Consolidates milestones M0–M3, A4–A6, and S2–S7 onto a clean public tree.

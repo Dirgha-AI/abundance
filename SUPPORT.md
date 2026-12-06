@@ -16,8 +16,8 @@ Most "how do I…" questions are answered in the docs. Quick links:
 |---|---|
 | Ask "how do I…" or "does this support…" | [GitHub Discussions](https://github.com/Dirgha-AI/abundance/discussions) |
 | Share a tip, setup, or workflow | [Discussions — Show and tell](https://github.com/Dirgha-AI/abundance/discussions/categories/show-and-tell) |
-| Report a bug | [Open an issue → Bug report](https://github.com/Dirgha-AI/abundance/issues/new?template=bug.md) |
-| Request a feature | [Open an issue → Feature request](https://github.com/Dirgha-AI/abundance/issues/new?template=feature.md) |
+| Report a bug | [Open an issue → Bug report](https://github.com/Dirgha-AI/abundance/issues/new?template=bug_report.yml) |
+| Request a feature | [Open an issue → Feature request](https://github.com/Dirgha-AI/abundance/issues/new?template=feature_request.yml) |
 | Report a security vulnerability | See [SECURITY.md](SECURITY.md) — **do not** use public issues |
 | Talk about commercial / enterprise use | `hello@dirgha.ai` |
 | Press, partnerships, general questions | `hello@dirgha.ai` |
