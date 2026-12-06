@@ -129,9 +129,10 @@ describe('chain registry', () => {
     expect(() =>
       assertProductionChain({ NODE_ENV: 'production', DEFAULT_CHAIN_KEY: 'celo-sepolia' })
     ).toThrow(/testnet/);
-    // Not deployed anywhere new yet: explicitly empty, never guessed.
+    // Mainnet Celo not deployed yet: explicitly empty, never guessed.
+    // Celo Sepolia escrow deployed 2026-12-06 (deterministic, testnet proof).
     expect(CHAINS.celo.escrow).toBeUndefined();
-    expect(CHAINS['celo-sepolia'].escrow).toBeUndefined();
+    expect(CHAINS['celo-sepolia'].escrow).toMatch(/^0x[0-9a-fA-F]{40}$/);
   });
 
   it('records the deployed escrow on the chain it was deployed to', () => {

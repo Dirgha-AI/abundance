@@ -246,6 +246,9 @@ export const CHAINS: Record<string, ChainConfig> = {
         decimals: USDC_DECIMALS,
       },
     },
+    // Deployed 2026-12-06 deterministically (script/Deploy.s.sol runDeterministic)
+    // with Celo Sepolia USDC; testnet proof for the mainnet deploy path.
+    escrow: '0x6b600db8C89FBb6dd101E1E9f65546e0600E8a1d',
   },
 };
 
