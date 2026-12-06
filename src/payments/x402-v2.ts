@@ -324,6 +324,10 @@ export class X402V2Adapter {
   private readonly facilitatorScheme: ExactEvmFacilitatorScheme;
   private readonly domainCache = new Map<string, { name: string; version: string }>();
   private readonly acceptClients = new Map<string, PublicClient>();
+  /** True when the caller injected a full signer (tests) — one scheme for every network. */
+  private readonly signerInjected: boolean;
+  /** Env-built facilitator wallets per chain id (positive results only, never cached misses). */
+  private readonly walletCache = new Map<number, WalletClient>();
   private readonly injectedClients: Record<string, PublicClient>;
   /** Payment options advertised in `accepts`, the adapter's own chain first. */
   private readonly acceptedOptions: AcceptOption[];
@@ -341,6 +345,7 @@ export class X402V2Adapter {
         chain: toViemChain(this.chain),
         transport: http(options.rpcUrl ?? resolveRpcUrl(this.chain)),
       });
+    this.signerInjected = Boolean(options.signer);
     this.facilitatorSigner = options.signer ?? this.signerFromClients();
     this.facilitatorScheme = new ExactEvmFacilitatorScheme(this.facilitatorSigner as never);
     this.injectedClients = options.publicClients ?? {};
@@ -369,6 +374,40 @@ export class X402V2Adapter {
   /** Whether a facilitator wallet is configured, i.e. whether we can broadcast. */
   canSettleOnchain(): boolean {
     return Boolean(this.walletClient);
+  }
+
+  /**
+   * Whether settlements can be broadcast for a network (registry key or CAIP-2).
+   * With an injected signer every network is served by it; otherwise the
+   * facilitator key env var must be present to build a wallet for that chain.
+   */
+  canSettleOn(network: string): boolean {
+    if (this.signerInjected) return true;
+    return Boolean(this.walletFor(getChain(network)));
+  }
+
+  /** Facilitator wallet for a chain: the adapter's own wallet, or an env-built per-chain one. */
+  private walletFor(chain: ChainConfig): WalletClient | undefined {
+    if (chain.chainId === this.chain.chainId) return this.walletClient;
+    const cached = this.walletCache.get(chain.chainId);
+    if (cached) return cached;
+    const wallet = facilitatorWalletFromEnv(chain);
+    if (wallet) this.walletCache.set(chain.chainId, wallet);
+    return wallet;
+  }
+
+  /**
+   * The facilitator scheme for a requirements network. The adapter's own chain
+   * (and any injected-signer setup) uses the constructor scheme; other chains
+   * get a scheme bound to that chain's read client and env-built wallet, so
+   * verify/settle never silently read or broadcast on the wrong chain.
+   */
+  private schemeFor(network: string): ExactEvmFacilitatorScheme {
+    const chain = getChain(network);
+    if (this.signerInjected || chain.chainId === this.chain.chainId) return this.facilitatorScheme;
+    return new ExactEvmFacilitatorScheme(
+      this.signerFromClients(this.readClientFor(chain), this.walletFor(chain)) as never
+    );
   }
 
   /**
@@ -460,7 +499,13 @@ export class X402V2Adapter {
     payload: PaymentPayload,
     requirements: PaymentRequirements
   ): Promise<X402V2Verification> {
-    const result = await this.facilitatorScheme.verify(payload, requirements);
+    let scheme: ExactEvmFacilitatorScheme;
+    try {
+      scheme = this.schemeFor(requirements.network as string);
+    } catch {
+      return { valid: false, reason: `Unknown settlement network ${requirements.network}` };
+    }
+    const result = await scheme.verify(payload, requirements);
     return {
       valid: result.isValid,
       payer: result.payer as Address | undefined,
@@ -479,14 +524,19 @@ export class X402V2Adapter {
     payload: PaymentPayload,
     requirements: PaymentRequirements
   ): Promise<X402V2Settlement> {
-    if (!this.walletClient) {
+    let chain: ChainConfig;
+    try {
+      chain = getChain(requirements.network as string);
+    } catch {
+      return { success: false, reason: `Unknown settlement network ${requirements.network}` };
+    }
+    if (!this.signerInjected && !this.walletFor(chain)) {
       return {
         success: false,
-        reason:
-          'No facilitator signer configured: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements',
+        reason: `No facilitator signer configured for ${chain.key}: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements on this chain`,
       };
     }
-    const result = await this.facilitatorScheme.settle(payload, requirements);
+    const result = await this.schemeFor(requirements.network as string).settle(payload, requirements);
     return {
       success: result.success,
       txHash: result.transaction ? (result.transaction as Hex) : undefined,
@@ -588,10 +638,11 @@ export class X402V2Adapter {
     );
   }
 
-  /** Compose the SDK signer shape from viem clients. */
-  private signerFromClients(): X402FacilitatorSigner {
-    const read = this.readClient;
-    const write = this.walletClient;
+  /** Compose the SDK signer shape from viem clients (defaults: this adapter's own chain). */
+  private signerFromClients(
+    read: PublicClient = this.readClient,
+    write: WalletClient | undefined = this.walletClient
+  ): X402FacilitatorSigner {
     const addresses = write?.account ? [write.account.address] : [];
     const requireWrite = () => {
       if (!write) throw new Error('No facilitator wallet configured');

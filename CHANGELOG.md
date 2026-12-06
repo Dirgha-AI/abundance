@@ -30,6 +30,12 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Added
 
+- **Multi-chain facilitator wallets** (`X402V2Adapter`): verify/settle now resolve the
+  scheme by the requirements' network — env-built per-chain wallets (Fiat wallet cache,
+  Builder Code suffix per chain rules) instead of always using the adapter's own chain
+  wallet. Injected signers keep single-scheme behaviour; unknown networks and missing
+  per-chain keys refuse explicitly, naming the chain. `canSettleOn(network)` added.
+
 - **Base Builder Codes (ERC-8021) support** (`src/payments/builder-code.ts`): hand-encoded
   suffix (Base docs test vector pinned in tests, no new dependency), `BASE_BUILDER_CODE`
   env parsing that fails loud on malformed codes, and facilitator wallet wiring —
