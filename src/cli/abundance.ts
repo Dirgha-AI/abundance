@@ -5,10 +5,13 @@
  * This is a thin shell over services that already exist; it does not
  * re-implement any treasury logic:
  *
- *   abundance serve    start the existing daemon (HTTP API on :3000)
+ *   abundance serve    start the existing daemon and print its URL
  *   abundance mcp      speak MCP over stdio (same server as `abundance-mcp`)
  *   abundance health   GET /health from a running daemon
  *   abundance status   GET /status from a running daemon
+ *
+ * `serve` resolves its port from --port, then $ABUNDANCE_PORT, then $PORT,
+ * then 3000, and prints one line naming the URL to probe (audit F15).
  *
  * The daemon itself is still `node dist/daemon/index.js`; this bin exists so an
  * agent framework, a supervisor, or a human can compose Abundance without
@@ -20,6 +23,51 @@ import { Command, InvalidArgumentError } from 'commander';
 import { runStdioServer } from '../mcp/server.js';
 
 export const DEFAULT_BASE_URL = process.env.ABUNDANCE_URL ?? 'http://127.0.0.1:3000';
+
+/** ANSI is for a human terminal only: honour NO_COLOR (presence, any value). */
+export function useColor(
+  stream: { isTTY?: boolean | undefined } = process.stdout,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (env.NO_COLOR !== undefined) return false;
+  return Boolean(stream.isTTY);
+}
+
+/**
+ * The one line an operator (or a supervisor parsing stdout) needs in order to
+ * reach the daemon. Kept as a pure function so the shape is testable.
+ */
+export function serveBanner(
+  port: number,
+  options: { color?: boolean; host?: string } = {}
+): string {
+  const url = `http://${options.host ?? '127.0.0.1'}:${port}`;
+  const color = options.color ?? useColor();
+  const shown = color ? `\u001b[4m${url}\u001b[0m` : url;
+  return `Listening at ${shown} (health: /health)`;
+}
+
+/**
+ * Resolve the HTTP port before the daemon starts: --port beats
+ * $ABUNDANCE_PORT, which beats $PORT, and 3000 is the default. A malformed
+ * environment value fails loudly instead of letting the daemon bind NaN.
+ */
+export function resolveServePort(
+  optionPort: number | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): number {
+  if (optionPort !== undefined) return optionPort;
+  for (const name of ['ABUNDANCE_PORT', 'PORT'] as const) {
+    const raw = env[name]?.trim();
+    if (!raw) continue;
+    const port = Number(raw);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new InvalidArgumentError(`${name} must be an integer in 1..65535, got "${raw}"`);
+    }
+    return port;
+  }
+  return 3000;
+}
 
 export interface ProbeResult {
   ok: boolean;
@@ -77,23 +125,41 @@ export function createCli(): Command {
 
   program
     .command('serve')
-    .description('Start the Abundance daemon (HTTP API; default port 3000, or $PORT)')
-    .option('-p, --port <port>', 'HTTP port for the daemon (sets PORT before startup)', (value: string) => {
-      const port = Number.parseInt(value, 10);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new InvalidArgumentError(`port must be an integer in 1..65535, got "${value}"`);
+    .description(
+      [
+        'Start the Abundance daemon (HTTP API).',
+        '',
+        'Port: --port, then $ABUNDANCE_PORT, then $PORT, then 3000.',
+        'ABUNDANCE_PORT is the named environment variable; PORT is a fallback.',
+        '',
+        'Examples:',
+        '  abundance serve --port 3019',
+        '  ABUNDANCE_PORT=3019 abundance serve',
+      ].join('\n')
+    )
+    .option(
+      '-p, --port <port>',
+      'HTTP port for the daemon (wins over $ABUNDANCE_PORT and $PORT)',
+      (value: string) => {
+        const port = Number.parseInt(value, 10);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new InvalidArgumentError(`port must be an integer in 1..65535, got "${value}"`);
+        }
+        return port;
       }
-      return port;
-    })
+    )
     .action(async (options: { port?: number }) => {
-      // The daemon reads PORT at startup (src/daemon/index.ts); --port is
-      // the documented way to choose it, instead of a silent fixed 3000.
-      if (options.port !== undefined) process.env.PORT = String(options.port);
-      const effective = options.port ?? process.env.PORT ?? '3000';
-      console.log(`[abundance] daemon HTTP API on http://127.0.0.1:${effective} (/health to probe)`);
+      // The daemon reads PORT at startup (src/daemon/index.ts); setting it from
+      // the CLI-resolved value makes --port and ABUNDANCE_PORT the documented
+      // paths instead of two competing sources of truth.
+      const port = resolveServePort(options.port);
+      process.env.PORT = String(port);
       // Importing the daemon entry starts `main()`. The compiled file is
       // CommonJS, which tsc emits as require() for this dynamic import.
       await import('../daemon/index.js');
+      // Printed after the entry module evaluates, so an import failure never
+      // claims a URL. The daemon's own log records the actual bind.
+      console.log(serveBanner(port));
     });
 
   program

@@ -16,10 +16,12 @@ Abundance is strictly **non-custodial**. It is not a bank and does not hold cust
 - **Replay protection:** exact-once settlement on `paymentId`, enforced in PostgreSQL across restarts and replicas
 - **Auth:** SIWE, scrypt, MFA/TOTP, JWT rotation, RBAC (4 roles), entity scoping
 - **Audit:** PostgreSQL double-entry ledger, hash-chained, with a WORM export. **Not a SOC 2 artefact** — SOC 2 is roadmap, not obtained.
-- **Tests:** 73 Foundry contract tests across 7 suites, 0 failed, including 1,000-run split-conservation fuzzing. Vitest suite passes; `npx tsc --noEmit` is clean.
+- **Verification:** `npx tsc --noEmit`, the Vitest suite and the Foundry contract suite run in [CI](https://github.com/Dirgha-AI/abundance/actions) on every commit. No test counts or pass totals live in this file — the green run is the evidence, and a number here would only go stale.
 - **License:** Apache-2.0
 
 ## What is not built
+
+Still true as of 2026-12-06; treat the CI run and `docs/research/VERDICTS.md` as the current source, not this list.
 
 - Direct card and bank fiat rails (Stripe, Razorpay, UPI, ACH). The live rails are Base/EVM x402 V2, AP2 mandates, MPP, and Bitcoin Lightning / Strike.
 - Threshold signing / MPC custody.
