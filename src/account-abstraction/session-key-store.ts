@@ -1,11 +1,27 @@
-import { createHash, randomBytes } from 'crypto';
+import { randomBytes } from 'crypto';
 import { LedgerService } from '../db/ledger.js';
-import type {
-  SessionKey,
-  SessionKeyInput,
-  SessionKeyRole,
-  SessionKeyValidationResult,
+import {
+  AccountAbstractionError,
+  type SessionKey,
+  type SessionKeyInput,
+  type SessionKeyRole,
+  type SessionKeyValidationErrorCode,
+  type SessionKeyValidationResult,
 } from './types.js';
+
+/** A spend amount is bookable only as a positive safe integer of micro-units. */
+function isValidAmount(amountMicro: number): boolean {
+  return Number.isSafeInteger(amountMicro) && amountMicro > 0;
+}
+
+function assertValidAmount(amountMicro: number): void {
+  if (!isValidAmount(amountMicro)) {
+    throw new AccountAbstractionError(
+      'INVALID_AMOUNT',
+      `Amount must be a positive integer of micro-units, got ${amountMicro}`
+    );
+  }
+}
 
 /**
  * Session key store with enforcement.
@@ -29,7 +45,10 @@ export class SessionKeyStore {
   private keyById = new Map<string, SessionKey>();
 
   constructor(dbLedger: LedgerService) {
-    this.dbLedger = dbLedger;
+    // The module singleton below is constructed before any engine ledger
+    // exists; tolerate that (in-memory mode) instead of dereferencing null
+    // on the first `usePostgres` check.
+    this.dbLedger = dbLedger ?? ({} as unknown as LedgerService);
   }
 
   /** Initialize schema for session keys (PostgreSQL). */
@@ -185,7 +204,15 @@ export class SessionKeyStore {
 
   /**
    * Validate a session key against its policy before allowing an operation.
-   * Checks: active, not expired, per-tx cap, daily cap, approved target.
+   * Checks: exists, active (not revoked), not expired, valid amount,
+   * per-tx cap, UTC-day cap, approved target.
+   *
+   * Fail-closed with a machine-readable `code` (see
+   * `SessionKeyValidationErrorCode`): a revoked key reports
+   * SESSION_KEY_REVOKED and an expired one SESSION_KEY_EXPIRED rather than
+   * collapsing into "not found", so callers can tell a dead key from a
+   * missing one. The key is still returned in `checks` context only; the
+   * `sessionKey` field is set exclusively when every check passes.
    */
   async validateSessionKey(
     sessionSigner: `0x${string}`,
@@ -199,32 +226,34 @@ export class SessionKeyStore {
       detail: string;
     }> = [];
 
-    // Find the session key for this signer + entity
+    // Find the session key for this signer + entity. Prefer an active key;
+    // otherwise surface the most recent dead key so revocation/expiry can be
+    // reported precisely instead of as a bare "not found".
     let key: SessionKey | null = null;
 
     if (!this.dbLedger['usePostgres']) {
-      const entityKeys = this.keys.get(entityId) ?? [];
+      const candidates = (this.keys.get(entityId) ?? []).filter(
+        (k) => k.sessionSigner.toLowerCase() === sessionSigner.toLowerCase()
+      );
       key =
-        entityKeys.find(
-          (k) =>
-            k.active &&
-            k.sessionSigner.toLowerCase() === sessionSigner.toLowerCase()
-        ) ?? null;
+        candidates.find((k) => k.active) ??
+        candidates[candidates.length - 1] ??
+        null;
     } else {
       try {
         key = await this.dbLedger['withClient'](async (client) => {
           const res = await client.query(
             `SELECT * FROM session_keys
              WHERE entity_id = $1
-               AND active = TRUE
                AND session_signer = $2
-             ORDER BY created_at DESC LIMIT 1`,
+             ORDER BY active DESC, created_at DESC LIMIT 1`,
             [entityId, sessionSigner]
           );
           if (res.rows.length === 0) return null;
           return this.rowToSessionKey(res.rows[0]);
         });
       } catch {
+        // Fail closed: an unreachable store validates nothing.
         key = null;
       }
     }
@@ -238,11 +267,21 @@ export class SessionKeyStore {
       return {
         allowed: false,
         reason: 'No active session key found',
+        code: 'SESSION_KEY_NOT_FOUND',
         checks,
       };
     }
 
-    // 1. Expiry check
+    // 1. Revocation check
+    checks.push({
+      rule: 'Session Key Active',
+      passed: key.active,
+      detail: key.active
+        ? 'Session key is active'
+        : 'Session key has been revoked',
+    });
+
+    // 2. Expiry check
     const notExpired = Date.now() < key.expiresAt;
     checks.push({
       rule: 'Session Key Not Expired',
@@ -252,23 +291,27 @@ export class SessionKeyStore {
         : `Expired at ${new Date(key.expiresAt).toISOString()}`,
     });
 
-    // 2. Per-tx cap
-    const withinPerTx = amountMicro > 0 && amountMicro <= key.maxPerTxMicro;
+    // 3. Amount shape + per-tx cap
+    const validAmount = isValidAmount(amountMicro);
+    const withinPerTx = validAmount && amountMicro <= key.maxPerTxMicro;
     checks.push({
       rule: 'Per-Transaction Cap',
       passed: withinPerTx,
-      detail: `${amountMicro} <= ${key.maxPerTxMicro} micro-tUSD8`,
+      detail: validAmount
+        ? `${amountMicro} <= ${key.maxPerTxMicro} micro-tUSD8`
+        : `${amountMicro} is not a positive integer micro-unit amount`,
     });
 
-    // 3. UTC-day cap
-    const withinDaily = key.dailySpentMicro + amountMicro <= key.dailyLimitMicro;
+    // 4. UTC-day cap
+    const withinDaily =
+      validAmount && key.dailySpentMicro + amountMicro <= key.dailyLimitMicro;
     checks.push({
       rule: 'Daily Spend Cap',
       passed: withinDaily,
       detail: `${key.dailySpentMicro} + ${amountMicro} <= ${key.dailyLimitMicro} micro-tUSD8`,
     });
 
-    // 4. Approved target
+    // 5. Approved target
     const targetApproved = key.approvedTargets.some(
       (t) => t.toLowerCase() === targetContract.toLowerCase()
     );
@@ -282,38 +325,185 @@ export class SessionKeyStore {
 
     const allPassed = checks.every((c) => c.passed);
 
+    // Deterministic precedence (documented on the code union): the most
+    // fundamental dead-key reason wins over a cap or target refusal.
+    let code: SessionKeyValidationErrorCode | undefined;
+    if (!key.active) code = 'SESSION_KEY_REVOKED';
+    else if (!notExpired) code = 'SESSION_KEY_EXPIRED';
+    else if (!validAmount) code = 'INVALID_AMOUNT';
+    else if (!withinPerTx || !withinDaily) code = 'CAP_EXCEEDED';
+    else if (!targetApproved) code = 'TARGET_NOT_APPROVED';
+
     return {
       allowed: allPassed,
       sessionKey: allPassed ? key : undefined,
-      reason: allPassed ? undefined : `Session key policy rejected: ${checks.find((c) => !c.passed)?.rule}`,
+      reason: allPassed
+        ? undefined
+        : `Session key policy rejected: ${checks.find((c) => !c.passed)?.rule}`,
+      code: allPassed ? undefined : code,
       checks,
     };
   }
 
-  /** Record spend against a session key's daily limit. */
+  /**
+   * Record spend against a session key's daily limit — atomically.
+   *
+   * This is the enforcement point, not bookkeeping after the fact: the
+   * update only lands if the key exists, is active, is unexpired, and the
+   * amount fits the remaining UTC-day cap. Otherwise it throws a typed
+   * `AccountAbstractionError` and no spend is recorded. (In memory there is
+   * no await between check and mutation, so concurrent callers cannot both
+   * pass the cap check; in PostgreSQL the WHERE clause does the same work
+   * in a single UPDATE.)
+   */
   async recordSpend(
     sessionKeyId: string,
     amountMicro: number
-  ): Promise<void> {
+  ): Promise<SessionKey | null> {
+    assertValidAmount(amountMicro);
+
     if (!this.dbLedger['usePostgres']) {
       const key = this.keyById.get(sessionKeyId);
-      if (key) {
-        key.dailySpentMicro += amountMicro;
-        key.updatedAt = new Date().toISOString();
+      if (!key) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_NOT_FOUND',
+          `No session key found with id ${sessionKeyId}`
+        );
       }
-      return;
+      if (!key.active) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_REVOKED',
+          `Session key ${sessionKeyId} has been revoked`
+        );
+      }
+      if (Date.now() >= key.expiresAt) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_EXPIRED',
+          `Session key ${sessionKeyId} expired at ${new Date(key.expiresAt).toISOString()}`
+        );
+      }
+      if (key.dailySpentMicro + amountMicro > key.dailyLimitMicro) {
+        throw new AccountAbstractionError(
+          'CAP_EXCEEDED',
+          `Recording ${amountMicro} would put session key ${sessionKeyId} over its daily cap (${key.dailySpentMicro} + ${amountMicro} > ${key.dailyLimitMicro} micro-tUSD8)`
+        );
+      }
+      key.dailySpentMicro += amountMicro;
+      key.updatedAt = new Date().toISOString();
+      return key;
     }
+
     try {
-      await this.dbLedger['withClient'](async (client) => {
-        await client.query(
+      const updated = await this.dbLedger['withClient'](async (client) => {
+        const res = await client.query(
           `UPDATE session_keys
            SET daily_spent_micro = daily_spent_micro + $2, updated_at = NOW()
-           WHERE id = $1`,
+           WHERE id = $1
+             AND active = TRUE
+             AND expires_at > $3
+             AND daily_spent_micro + $2 <= daily_limit_micro
+           RETURNING *`,
+          [sessionKeyId, amountMicro, Date.now()]
+        );
+        return res.rows.length > 0 ? this.rowToSessionKey(res.rows[0]) : null;
+      });
+      if (updated) return updated;
+      // Zero rows: distinguish the refusal instead of swallowing it.
+      const key = await this.getSessionKey(sessionKeyId);
+      if (!key) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_NOT_FOUND',
+          `No session key found with id ${sessionKeyId}`
+        );
+      }
+      if (!key.active) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_REVOKED',
+          `Session key ${sessionKeyId} has been revoked`
+        );
+      }
+      if (Date.now() >= key.expiresAt) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_EXPIRED',
+          `Session key ${sessionKeyId} expired at ${new Date(key.expiresAt).toISOString()}`
+        );
+      }
+      throw new AccountAbstractionError(
+        'CAP_EXCEEDED',
+        `Recording ${amountMicro} would put session key ${sessionKeyId} over its daily cap (${key.dailySpentMicro} + ${amountMicro} > ${key.dailyLimitMicro} micro-tUSD8)`
+      );
+    } catch (err) {
+      if (err instanceof AccountAbstractionError) throw err;
+      throw new AccountAbstractionError(
+        'SESSION_KEY_STORE_ERROR',
+        `Failed to record spend for session key ${sessionKeyId}`,
+        err
+      );
+    }
+  }
+
+  /**
+   * Release a reservation made by `recordSpend` when the on-chain
+   * submission it prepaid for did not happen (e.g. the bundler refused the
+   * UserOperation). Bookkeeping only: it restores the daily-cap headroom
+   * and refuses to release more than was recorded. Works on a since-revoked
+   * or expired key — unwinding a reservation must always be possible.
+   */
+  async releaseSpend(
+    sessionKeyId: string,
+    amountMicro: number
+  ): Promise<SessionKey | null> {
+    assertValidAmount(amountMicro);
+
+    if (!this.dbLedger['usePostgres']) {
+      const key = this.keyById.get(sessionKeyId);
+      if (!key) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_NOT_FOUND',
+          `No session key found with id ${sessionKeyId}`
+        );
+      }
+      if (amountMicro > key.dailySpentMicro) {
+        throw new AccountAbstractionError(
+          'INVALID_AMOUNT',
+          `Cannot release ${amountMicro} from session key ${sessionKeyId} with only ${key.dailySpentMicro} recorded today`
+        );
+      }
+      key.dailySpentMicro -= amountMicro;
+      key.updatedAt = new Date().toISOString();
+      return key;
+    }
+
+    try {
+      const updated = await this.dbLedger['withClient'](async (client) => {
+        const res = await client.query(
+          `UPDATE session_keys
+           SET daily_spent_micro = daily_spent_micro - $2, updated_at = NOW()
+           WHERE id = $1 AND daily_spent_micro >= $2
+           RETURNING *`,
           [sessionKeyId, amountMicro]
         );
+        return res.rows.length > 0 ? this.rowToSessionKey(res.rows[0]) : null;
       });
-    } catch {
-      // Non-fatal: spend recording failure should not block the operation.
+      if (updated) return updated;
+      const key = await this.getSessionKey(sessionKeyId);
+      if (!key) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_NOT_FOUND',
+          `No session key found with id ${sessionKeyId}`
+        );
+      }
+      throw new AccountAbstractionError(
+        'INVALID_AMOUNT',
+        `Cannot release ${amountMicro} from session key ${sessionKeyId} with only ${key.dailySpentMicro} recorded today`
+      );
+    } catch (err) {
+      if (err instanceof AccountAbstractionError) throw err;
+      throw new AccountAbstractionError(
+        'SESSION_KEY_STORE_ERROR',
+        `Failed to release spend for session key ${sessionKeyId}`,
+        err
+      );
     }
   }
 
@@ -322,11 +512,13 @@ export class SessionKeyStore {
     let count = 0;
     if (!this.dbLedger['usePostgres']) {
       const now = new Date();
-      const dayStart = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate()
-      ).getTime();
+      // The daily cap is a UTC-day bucket (see SessionKey.dailyLimitMicro),
+      // so the boundary is midnight UTC, never local time.
+      const dayStart = Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate()
+      );
       for (const keys of this.keys.values()) {
         for (const key of keys) {
           // Simple heuristic: if created before today, reset
@@ -343,7 +535,7 @@ export class SessionKeyStore {
         const res = await client.query(
           `UPDATE session_keys
            SET daily_spent_micro = 0, updated_at = NOW()
-           WHERE DATE(created_at) < CURRENT_DATE
+           WHERE (created_at AT TIME ZONE 'UTC')::date < (NOW() AT TIME ZONE 'UTC')::date
            RETURNING id`
         );
         return res.rowCount ?? 0;

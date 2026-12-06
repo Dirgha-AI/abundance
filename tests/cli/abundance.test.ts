@@ -39,6 +39,27 @@ describe('abundance bin', () => {
     ]);
   });
 
+  it('lists --port in the serve help', () => {
+    const serve = createCli().commands.find((command) => command.name() === 'serve');
+    expect(serve?.helpInformation()).toContain('--port');
+  });
+
+  it('rejects out-of-range and non-numeric serve --port values', async () => {
+    for (const value of ['99999', 'abc']) {
+      const cli = createCli();
+      const serve = cli.commands.find((command) => command.name() === 'serve');
+      // Commander copies the parent exit callback into subcommands only when
+      // they are created, so set the override on serve itself or a bad
+      // --port would exit the test worker instead of throwing.
+      cli.exitOverride();
+      serve?.exitOverride();
+      cli.configureOutput({ writeErr: () => {} });
+      await expect(
+        cli.parseAsync(['node', 'abundance', 'serve', '--port', value])
+      ).rejects.toThrow(/port must be an integer in 1\.\.65535/);
+    }
+  });
+
   it('reports the version from package.json', () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
       version: string;
