@@ -10,7 +10,9 @@
  *   - Owners/threshold violate the policy      -> SAFE_POLICY_INVALID
  *   - Fewer than threshold valid owner sigs    -> SAFE_THRESHOLD_NOT_MET
  *     (the Protocol Kit execute path is never invoked)
- *   - On-chain owners/threshold != config      -> SAFE_POLICY_INVALID
+ *   - On-chain owners/threshold/address != config -> SAFE_POLICY_INVALID
+ *   - Caller-supplied opaque kitTransaction    -> SAFE_POLICY_INVALID
+ *     (execution is derived from the signed safeTx)
  *   - Kit returns a malformed tx hash          -> SAFE_RPC_ERROR
  *   - No Zodiac role scope matches a call      -> denied (fail closed)
  *
@@ -429,7 +431,15 @@ export interface SafeKitHandle {
   getOwners(): Promise<string[]>;
   getThreshold(): Promise<number>;
   createTransaction(args: {
-    transactions: Array<{ to: string; value: string; data: string }>;
+    transactions: Array<{ to: string; value: string; data: string; operation?: number }>;
+    options?: {
+      safeTxGas?: string;
+      baseGas?: string;
+      gasPrice?: string;
+      gasToken?: string;
+      refundReceiver?: string;
+      nonce?: string;
+    };
   }): Promise<unknown>;
   signTransaction(tx: unknown): Promise<unknown>;
   executeTransaction(
@@ -449,7 +459,15 @@ function toKitHandle(kit: unknown): SafeKitHandle {
     getOwners(): Promise<string[]>;
     getThreshold(): Promise<number>;
     createTransaction(args: {
-      transactions: Array<{ to: string; value: string; data: string }>;
+      transactions: Array<{ to: string; value: string; data: string; operation?: number }>;
+      options?: {
+        safeTxGas?: string;
+        baseGas?: string;
+        gasPrice?: string;
+        gasToken?: string;
+        refundReceiver?: string;
+        nonce?: string;
+      };
     }): Promise<unknown>;
     signTransaction(tx: unknown): Promise<unknown>;
     executeTransaction(tx: unknown): Promise<{ hash: string }>;
@@ -574,8 +592,9 @@ export class SafeProtocolAdapter {
 
   /**
    * Read the on-chain policy and refuse if it differs from the configured
-   * policy (owners as a set, or threshold). A Safe whose owners rotated
-   * out from under the config must not be executed against.
+   * policy (kit address, owners as a set, or threshold). A Safe whose
+   * owners rotated out from under the config — or a kit attached to a
+   * different Safe — must not be executed against.
    */
   async getOnChainPolicy(): Promise<{
     address: string;
@@ -594,6 +613,21 @@ export class SafeProtocolAdapter {
       if (err instanceof SafeProtocolError) throw err;
       throw new SafeProtocolError('SAFE_RPC_ERROR', 'Failed to read on-chain Safe policy', err);
     }
+    // The kit must be attached to THIS Safe. A kit handle pointing at a
+    // different Safe (its owners/threshold could coincidentally match)
+    // is a policy failure, never a usable policy read.
+    // Hex-shape check (not viem's checksum-strict isAddress): the same
+    // address in any letter case is the same Safe.
+    if (
+      !/^0x[0-9a-fA-F]{40}$/.test(address) ||
+      address.toLowerCase() !== this.config.safeAddress.toLowerCase()
+    ) {
+      throw new SafeProtocolError(
+        'SAFE_POLICY_INVALID',
+        `Protocol Kit address ${String(address)} does not match configured Safe ${this.config.safeAddress}`
+      );
+    }
+    address = getAddress(address);
     const configured = new Set(this.config.owners.map((o) => o.toLowerCase()));
     const onChain = new Set(owners.map((o) => o.toLowerCase()));
     const ownersMatch =
@@ -608,16 +642,36 @@ export class SafeProtocolAdapter {
   }
 
   /**
-   * Execute a previously-created kit transaction iff `signatures` meet the
-   * threshold over `safeTx`. Below threshold this throws
-   * SAFE_THRESHOLD_NOT_MET and the kit's execute is never called. The
-   * returned hash is the kit's own — never invented here.
+   * Execute exactly the signed `safeTx` iff `signatures` meet the
+   * threshold over it. The kit transaction is DERIVED here from
+   * `safeTx` (to/value/data/operation + the signed gas/nonce options)
+   * and that derived transaction is what gets executed — a
+   * caller-supplied opaque `kitTransaction` is refused outright, so
+   * signatures can never be counted over one transaction while a
+   * different one is executed. The on-chain policy (including that
+   * the kit is attached to `config.safeAddress`) is verified via
+   * `getOnChainPolicy()` before anything is created or executed.
+   * Below threshold this throws SAFE_THRESHOLD_NOT_MET and the kit's
+   * create/execute are never called. The returned hash is the kit's
+   * own — never invented here.
    */
   async executeIfThresholdMet(args: {
     safeTx: SafeTxMessage;
     signatures: OwnerSignature[];
-    kitTransaction: unknown;
+    /**
+     * @deprecated Refused when present: execution is derived from the
+     * signed `safeTx`, never from a caller-supplied opaque transaction.
+     * Kept in the type so stale callers fail loudly instead of silently
+     * executing something other than what they intended.
+     */
+    kitTransaction?: unknown;
   }): Promise<{ hash: Hex; validSigners: string[] }> {
+    if (args.kitTransaction !== undefined) {
+      throw new SafeProtocolError(
+        'SAFE_POLICY_INVALID',
+        'Caller-supplied kitTransaction is refused: executeIfThresholdMet derives the transaction from the signed safeTx'
+      );
+    }
     const verdict = await this.countSignatures(args.safeTx, args.signatures);
     if (!verdict.thresholdMet) {
       throw new SafeProtocolError(
@@ -625,10 +679,30 @@ export class SafeProtocolAdapter {
         `Only ${verdict.validCount} valid owner signature(s) for threshold ${this.config.threshold}; refusing to execute`
       );
     }
+    // Kit address + owners/threshold must match config before execution.
+    await this.getOnChainPolicy();
     const kit = await this.requireKit();
     let result: { hash: string };
     try {
-      result = await kit.executeTransaction(args.kitTransaction);
+      const kitTransaction = await kit.createTransaction({
+        transactions: [
+          {
+            to: args.safeTx.to,
+            value: args.safeTx.value.toString(),
+            data: args.safeTx.data,
+            operation: args.safeTx.operation,
+          },
+        ],
+        options: {
+          safeTxGas: args.safeTx.safeTxGas.toString(),
+          baseGas: args.safeTx.baseGas.toString(),
+          gasPrice: args.safeTx.gasPrice.toString(),
+          gasToken: args.safeTx.gasToken,
+          refundReceiver: args.safeTx.refundReceiver,
+          nonce: args.safeTx.nonce.toString(),
+        },
+      });
+      result = await kit.executeTransaction(kitTransaction);
     } catch (err) {
       if (err instanceof SafeProtocolError) throw err;
       throw new SafeProtocolError('SAFE_RPC_ERROR', 'Protocol Kit execution failed', err);

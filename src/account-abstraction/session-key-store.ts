@@ -23,6 +23,21 @@ function assertValidAmount(amountMicro: number): void {
   }
 }
 
+/** UTC day bucket (YYYY-MM-DD) for a date; lexicographic order = day order. */
+function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * The day bucket a key's `dailySpentMicro` belongs to. Legacy keys/rows
+ * predating the bucket fall back to their creation day, so the first
+ * reset after upgrade behaves as before — and stamps the bucket, after
+ * which same-day repeats are no-ops.
+ */
+function bucketDayOf(key: SessionKey): string {
+  return key.lastResetDay ?? utcDay(new Date(key.createdAt));
+}
+
 /**
  * Session key store with enforcement.
  *
@@ -51,6 +66,28 @@ export class SessionKeyStore {
     this.dbLedger = dbLedger ?? ({} as unknown as LedgerService);
   }
 
+  /**
+   * Roll a key's day bucket forward if it belongs to an earlier UTC day:
+   * yesterday's spend no longer counts against today's cap. Same-day (or
+   * future-bucketed) keys are untouched — this is what makes a repeat
+   * same-day reset harmless. Returns true when a roll happened.
+   * In memory this mutates the stored key; for a PostgreSQL row copy the
+   * caller persists the roll via recordSpend's CASE or resetDailySpending.
+   */
+  private rollDailyBucketIfStale(key: SessionKey, now = new Date()): boolean {
+    const today = utcDay(now);
+    const bucket = bucketDayOf(key);
+    if (bucket >= today) {
+      // Stamp legacy keys so later resets use the explicit bucket.
+      if (!key.lastResetDay) key.lastResetDay = bucket;
+      return false;
+    }
+    key.dailySpentMicro = 0;
+    key.lastResetDay = today;
+    key.updatedAt = now.toISOString();
+    return true;
+  }
+
   /** Initialize schema for session keys (PostgreSQL). */
   async init(): Promise<void> {
     if (!this.dbLedger['usePostgres']) return;
@@ -67,12 +104,14 @@ export class SessionKeyStore {
             max_per_tx_micro BIGINT NOT NULL DEFAULT 0,
             daily_limit_micro BIGINT NOT NULL DEFAULT 0,
             daily_spent_micro BIGINT NOT NULL DEFAULT 0,
+            last_reset_day TEXT,
             expires_at BIGINT NOT NULL,
             approved_targets TEXT NOT NULL DEFAULT '[]',
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
+          ALTER TABLE session_keys ADD COLUMN IF NOT EXISTS last_reset_day TEXT;
           CREATE INDEX IF NOT EXISTS session_keys_entity_idx ON session_keys(entity_id);
           CREATE INDEX IF NOT EXISTS session_keys_signer_idx ON session_keys(session_signer);
           CREATE INDEX IF NOT EXISTS session_keys_active_idx ON session_keys(active);
@@ -97,6 +136,7 @@ export class SessionKeyStore {
       maxPerTxMicro: input.maxPerTxMicro,
       dailyLimitMicro: input.dailyLimitMicro,
       dailySpentMicro: 0,
+      lastResetDay: utcDay(new Date(now)),
       expiresAt: input.expiresAt,
       approvedTargets: input.approvedTargets ?? [],
       active: true,
@@ -116,9 +156,9 @@ export class SessionKeyStore {
       await client.query(
         `INSERT INTO session_keys
           (id, entity_id, agent_id, session_signer, smart_account_address, role,
-           max_per_tx_micro, daily_limit_micro, daily_spent_micro, expires_at,
+           max_per_tx_micro, daily_limit_micro, daily_spent_micro, last_reset_day, expires_at,
            approved_targets, active, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           id,
           input.entityId,
@@ -129,6 +169,7 @@ export class SessionKeyStore {
           input.maxPerTxMicro,
           input.dailyLimitMicro,
           0,
+          utcDay(new Date(now)),
           input.expiresAt,
           JSON.stringify(input.approvedTargets ?? []),
           true,
@@ -272,6 +313,9 @@ export class SessionKeyStore {
       };
     }
 
+    // A spend bucket from an earlier UTC day no longer counts today.
+    this.rollDailyBucketIfStale(key);
+
     // 1. Revocation check
     checks.push({
       rule: 'Session Key Active',
@@ -291,15 +335,18 @@ export class SessionKeyStore {
         : `Expired at ${new Date(key.expiresAt).toISOString()}`,
     });
 
-    // 3. Amount shape + per-tx cap
-    const validAmount = isValidAmount(amountMicro);
+    // 3. Amount shape + per-tx cap. Validation is a policy check, not a
+    // booking: zero is a well-formed amount that fits any cap (a
+    // zero-value UserOperation still needs existence/target/expiry
+    // checks). Booking via recordSpend still requires a positive amount.
+    const validAmount = Number.isSafeInteger(amountMicro) && amountMicro >= 0;
     const withinPerTx = validAmount && amountMicro <= key.maxPerTxMicro;
     checks.push({
       rule: 'Per-Transaction Cap',
       passed: withinPerTx,
       detail: validAmount
         ? `${amountMicro} <= ${key.maxPerTxMicro} micro-tUSD8`
-        : `${amountMicro} is not a positive integer micro-unit amount`,
+        : `${amountMicro} is not a non-negative integer micro-unit amount`,
     });
 
     // 4. UTC-day cap
@@ -382,6 +429,8 @@ export class SessionKeyStore {
           `Session key ${sessionKeyId} expired at ${new Date(key.expiresAt).toISOString()}`
         );
       }
+      // Yesterday's bucket does not count against today's cap.
+      this.rollDailyBucketIfStale(key);
       if (key.dailySpentMicro + amountMicro > key.dailyLimitMicro) {
         throw new AccountAbstractionError(
           'CAP_EXCEEDED',
@@ -395,15 +444,24 @@ export class SessionKeyStore {
 
     try {
       const updated = await this.dbLedger['withClient'](async (client) => {
+        // Day-bucket roll in the same atomic UPDATE: a stale bucket
+        // (earlier UTC day, or a legacy row falling back to its creation
+        // day) starts from zero instead of carrying yesterday's spend.
         const res = await client.query(
           `UPDATE session_keys
-           SET daily_spent_micro = daily_spent_micro + $2, updated_at = NOW()
+           SET daily_spent_micro = CASE
+                 WHEN COALESCE(last_reset_day, (created_at AT TIME ZONE 'UTC')::date::text) < $4
+                 THEN $2 ELSE daily_spent_micro + $2 END,
+               last_reset_day = $4,
+               updated_at = NOW()
            WHERE id = $1
              AND active = TRUE
              AND expires_at > $3
-             AND daily_spent_micro + $2 <= daily_limit_micro
+             AND (CASE
+                 WHEN COALESCE(last_reset_day, (created_at AT TIME ZONE 'UTC')::date::text) < $4
+                 THEN $2 ELSE daily_spent_micro + $2 END) <= daily_limit_micro
            RETURNING *`,
-          [sessionKeyId, amountMicro, Date.now()]
+          [sessionKeyId, amountMicro, Date.now(), utcDay(new Date())]
         );
         return res.rows.length > 0 ? this.rowToSessionKey(res.rows[0]) : null;
       });
@@ -463,6 +521,8 @@ export class SessionKeyStore {
           `No session key found with id ${sessionKeyId}`
         );
       }
+      // A stale bucket holds no releasable spend for today.
+      this.rollDailyBucketIfStale(key);
       if (amountMicro > key.dailySpentMicro) {
         throw new AccountAbstractionError(
           'INVALID_AMOUNT',
@@ -507,23 +567,20 @@ export class SessionKeyStore {
     }
   }
 
-  /** Reset daily spent at day boundary (call via cron / reconciliation worker). */
+  /**
+   * Reset daily spent at the UTC day boundary (call via cron /
+   * reconciliation worker). Idempotent within a day: only keys whose
+   * stored day bucket is EARLIER than today are cleared (and re-bucketed
+   * to today), so a restart + cron firing twice, or a manual
+   * reconciliation, can never wipe spend recorded earlier today.
+   */
   async resetDailySpending(): Promise<number> {
     let count = 0;
     if (!this.dbLedger['usePostgres']) {
       const now = new Date();
-      // The daily cap is a UTC-day bucket (see SessionKey.dailyLimitMicro),
-      // so the boundary is midnight UTC, never local time.
-      const dayStart = Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate()
-      );
       for (const keys of this.keys.values()) {
         for (const key of keys) {
-          // Simple heuristic: if created before today, reset
-          if (new Date(key.createdAt).getTime() < dayStart) {
-            key.dailySpentMicro = 0;
+          if (this.rollDailyBucketIfStale(key, now)) {
             count += 1;
           }
         }
@@ -534,8 +591,11 @@ export class SessionKeyStore {
       count = await this.dbLedger['withClient'](async (client) => {
         const res = await client.query(
           `UPDATE session_keys
-           SET daily_spent_micro = 0, updated_at = NOW()
-           WHERE (created_at AT TIME ZONE 'UTC')::date < (NOW() AT TIME ZONE 'UTC')::date
+           SET daily_spent_micro = 0,
+               last_reset_day = (NOW() AT TIME ZONE 'UTC')::date::text,
+               updated_at = NOW()
+           WHERE COALESCE(last_reset_day, (created_at AT TIME ZONE 'UTC')::date::text)
+                 < (NOW() AT TIME ZONE 'UTC')::date::text
            RETURNING id`
         );
         return res.rowCount ?? 0;
@@ -561,6 +621,7 @@ export class SessionKeyStore {
       maxPerTxMicro: Number(row.max_per_tx_micro),
       dailyLimitMicro: Number(row.daily_limit_micro),
       dailySpentMicro: Number(row.daily_spent_micro),
+      ...(row.last_reset_day ? { lastResetDay: String(row.last_reset_day) } : {}),
       expiresAt: row.expires_at,
       approvedTargets: JSON.parse(row.approved_targets ?? '[]'),
       active: row.active,

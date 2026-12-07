@@ -34,6 +34,14 @@ export interface SessionKey {
   dailyLimitMicro: number;
   /** Amount spent today (reset at day boundary) in micro-tUSD8 */
   dailySpentMicro: number;
+  /**
+   * UTC day (YYYY-MM-DD) `dailySpentMicro` belongs to — the day bucket.
+   * A reset may only clear spend whose bucket is an earlier day, so a
+   * same-day repeat reset (restart + cron, manual reconciliation) can
+   * never wipe today's spend. Absent on rows that predate the bucket;
+   * those fall back to their creation day.
+   */
+  lastResetDay?: string;
   /** Unix timestamp when this session key expires */
   expiresAt: number;
   /** Approved target contract addresses this session key may call */

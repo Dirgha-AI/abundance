@@ -156,9 +156,10 @@ export function createCli(): Command {
       process.env.PORT = String(port);
       // Importing the daemon entry starts `main()`. The compiled file is
       // CommonJS, which tsc emits as require() for this dynamic import.
-      await import('../daemon/index.js');
-      // Printed after the entry module evaluates, so an import failure never
-      // claims a URL. The daemon's own log records the actual bind.
+      const daemon = await import('../daemon/index.js');
+      // Printed only after the daemon reports its socket bound and
+      // listening, so an import/bind failure never claims a URL.
+      await daemon.daemonListening;
       console.log(serveBanner(port));
     });
 

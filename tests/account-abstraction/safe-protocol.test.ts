@@ -92,7 +92,7 @@ function fakeKit(overrides: Partial<SafeKitHandle> = {}): SafeKitHandle {
     getAddress: async () => SAFE_ADDRESS,
     getOwners: async () => owners.map((o) => o.address),
     getThreshold: async () => 2,
-    createTransaction: async () => ({ sentinel: 'kit-tx' }),
+    createTransaction: vi.fn(async () => ({ sentinel: 'derived-kit-tx' })),
     signTransaction: async (tx) => tx,
     executeTransaction: vi.fn(async () => ({ hash: `0x${'cd'.repeat(32)}` })),
     ...overrides,
@@ -246,7 +246,7 @@ describe('SafeTx digest + signature counting', () => {
 });
 
 describe('SafeProtocolAdapter execution gate', () => {
-  it('refuses below threshold and never calls execute', async () => {
+  it('refuses below threshold and never calls create or execute', async () => {
     const kit = fakeKit();
     const adapter = new SafeProtocolAdapter({ ...CONFIG, kit });
     const code = await errorCodeAsync(async () =>
@@ -255,28 +255,60 @@ describe('SafeProtocolAdapter execution gate', () => {
         signatures: [
           { signer: owners[0]!.address, signature: await signTx(owners[0]!) },
         ],
-        kitTransaction: { sentinel: 'kit-tx' },
       })
     );
     expect(code).toBe('SAFE_THRESHOLD_NOT_MET');
+    expect(kit.createTransaction).not.toHaveBeenCalled();
     expect(kit.executeTransaction).not.toHaveBeenCalled();
   });
 
   it('executes at threshold and returns the kit-returned hash', async () => {
     const kit = fakeKit();
     const adapter = new SafeProtocolAdapter({ ...CONFIG, kit });
-    const kitTx = { sentinel: 'kit-tx' };
     const result = await adapter.executeIfThresholdMet({
       safeTx: TX,
       signatures: [
         { signer: owners[0]!.address, signature: await signTx(owners[0]!) },
         { signer: owners[2]!.address, signature: await signTx(owners[2]!) },
       ],
-      kitTransaction: kitTx,
     });
-    expect(kit.executeTransaction).toHaveBeenCalledWith(kitTx);
+    // The executed transaction is DERIVED from the signed safeTx:
+    // createTransaction receives exactly TX's to/value/data/operation
+    // and signed gas/nonce options, and execute runs what create made.
+    expect(kit.createTransaction).toHaveBeenCalledWith({
+      transactions: [
+        { to: TX.to, value: TX.value.toString(), data: TX.data, operation: TX.operation },
+      ],
+      options: {
+        safeTxGas: TX.safeTxGas.toString(),
+        baseGas: TX.baseGas.toString(),
+        gasPrice: TX.gasPrice.toString(),
+        gasToken: TX.gasToken,
+        refundReceiver: TX.refundReceiver,
+        nonce: TX.nonce.toString(),
+      },
+    });
+    expect(kit.executeTransaction).toHaveBeenCalledWith({ sentinel: 'derived-kit-tx' });
     expect(result.hash).toBe(`0x${'cd'.repeat(32)}`);
     expect(result.validSigners).toHaveLength(2);
+  });
+
+  it('refuses a caller-supplied unrelated kitTransaction and executes nothing', async () => {
+    const kit = fakeKit();
+    const adapter = new SafeProtocolAdapter({ ...CONFIG, kit });
+    const code = await errorCodeAsync(async () =>
+      adapter.executeIfThresholdMet({
+        safeTx: TX,
+        signatures: [
+          { signer: owners[0]!.address, signature: await signTx(owners[0]!) },
+          { signer: owners[1]!.address, signature: await signTx(owners[1]!) },
+        ],
+        kitTransaction: { sentinel: 'unrelated-tx' },
+      })
+    );
+    expect(code).toBe('SAFE_POLICY_INVALID');
+    expect(kit.createTransaction).not.toHaveBeenCalled();
+    expect(kit.executeTransaction).not.toHaveBeenCalled();
   });
 
   it('refuses a malformed hash from the kit instead of returning it', async () => {
@@ -289,7 +321,6 @@ describe('SafeProtocolAdapter execution gate', () => {
           { signer: owners[0]!.address, signature: await signTx(owners[0]!) },
           { signer: owners[1]!.address, signature: await signTx(owners[1]!) },
         ],
-        kitTransaction: {},
       })
     );
     expect(code).toBe('SAFE_RPC_ERROR');
@@ -308,6 +339,36 @@ describe('SafeProtocolAdapter execution gate', () => {
     const policy = await matching.getOnChainPolicy();
     expect(policy.threshold).toBe(2);
     expect(policy.owners).toHaveLength(3);
+  });
+
+  it('refuses when the kit address differs from config.safeAddress (policy read and execution)', async () => {
+    const wrongSafe = '0x90000000000000000000000000000000000000cc';
+    const kit = fakeKit({ getAddress: async () => wrongSafe });
+    const adapter = new SafeProtocolAdapter({ ...CONFIG, kit });
+
+    expect(await errorCodeAsync(() => adapter.getOnChainPolicy())).toBe(
+      'SAFE_POLICY_INVALID'
+    );
+
+    const code = await errorCodeAsync(async () =>
+      adapter.executeIfThresholdMet({
+        safeTx: TX,
+        signatures: [
+          { signer: owners[0]!.address, signature: await signTx(owners[0]!) },
+          { signer: owners[1]!.address, signature: await signTx(owners[1]!) },
+        ],
+      })
+    );
+    expect(code).toBe('SAFE_POLICY_INVALID');
+    expect(kit.createTransaction).not.toHaveBeenCalled();
+    expect(kit.executeTransaction).not.toHaveBeenCalled();
+  });
+
+  it('accepts a kit address that matches config only by case', async () => {
+    const kit = fakeKit({ getAddress: async () => SAFE_ADDRESS.toUpperCase().replace('0X', '0x') });
+    const adapter = new SafeProtocolAdapter({ ...CONFIG, kit });
+    const policy = await adapter.getOnChainPolicy();
+    expect(policy.address.toLowerCase()).toBe(SAFE_ADDRESS.toLowerCase());
   });
 
   it('without kit or rpcUrl, on-chain access is SAFE_UNCONFIGURED (offline checks still work)', async () => {

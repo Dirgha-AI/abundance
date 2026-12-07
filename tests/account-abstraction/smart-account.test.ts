@@ -15,7 +15,7 @@
  *     with the estimate->(sponsor)->send RPC sequence intact
  *   - a reused nonce                    -> REPLAYED_NONCE
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Hex } from 'viem';
 import {
   SmartAccountClient,
@@ -178,9 +178,12 @@ describe('SmartAccountClient — fail-closed configuration', () => {
 
   it('refuses with NONCE_UNAVAILABLE when the nonce provider throws', async () => {
     const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    await createKey(store);
     const client = makeClient({
       bundlerUrl: BUNDLER_URL,
       fetchFn,
+      sessionKeyStore: store,
       signUserOperation: async () => SIGNATURE,
       getNonce: async () => {
         throw new Error('nonce store down');
@@ -360,6 +363,106 @@ describe('SmartAccountClient — bundler RPC round-trip (mock transport)', () =>
     await expect(
       client.sendUserOperation({ target: TARGET, data: '0x', entityId: 'ent-1' })
     ).rejects.toMatchObject({ code: 'REPLAYED_NONCE' });
+    expect(
+      calls.filter((c) => c.method === 'eth_sendUserOperation')
+    ).toHaveLength(1);
+  });
+});
+
+describe('sendUserOperation — session-key validation before any RPC', () => {
+  const OTHER_TARGET = '0x6000000000000000000000000000000000000006' as `0x${string}`;
+
+  it('refuses with SESSION_KEY_NOT_FOUND when no key exists, before nonce or bundler RPC', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore(); // no key created
+    const getNonce = vi.fn(async (): Promise<bigint> => 0n);
+    const client = happyClient(fetchFn, store, { getNonce });
+
+    await expect(
+      client.sendUserOperation({
+        target: TARGET,
+        data: '0x',
+        value: 100_000n,
+        entityId: 'ent-1',
+      })
+    ).rejects.toMatchObject({ code: 'SESSION_KEY_NOT_FOUND' });
+    expect(calls).toHaveLength(0);
+    expect(getNonce).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unapproved target with TARGET_NOT_APPROVED, before any RPC', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    await createKey(store); // approvedTargets: [TARGET] only
+    const client = happyClient(fetchFn, store);
+
+    await expect(
+      client.sendUserOperation({
+        target: OTHER_TARGET,
+        data: '0x',
+        value: 100_000n,
+        entityId: 'ent-1',
+      })
+    ).rejects.toMatchObject({ code: 'TARGET_NOT_APPROVED' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a value over the per-tx cap with CAP_EXCEEDED, before any RPC', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    await createKey(store, { maxPerTxMicro: 100_000 });
+    const client = happyClient(fetchFn, store);
+
+    await expect(
+      client.sendUserOperation({
+        target: TARGET,
+        data: '0x',
+        value: 100_001n,
+        entityId: 'ent-1',
+      })
+    ).rejects.toMatchObject({ code: 'CAP_EXCEEDED' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses an expired key with SESSION_KEY_EXPIRED, before any RPC', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    await createKey(store, { expiresAt: Date.now() - 1_000 });
+    const client = happyClient(fetchFn, store);
+
+    await expect(
+      client.sendUserOperation({
+        target: TARGET,
+        data: '0x',
+        value: 100_000n,
+        entityId: 'ent-1',
+      })
+    ).rejects.toMatchObject({ code: 'SESSION_KEY_EXPIRED' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('two concurrent sends with the same nonce: exactly one succeeds', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    await createKey(store);
+    const client = happyClient(fetchFn, store, { getNonce: async () => 42n });
+
+    const results = await Promise.allSettled([
+      client.sendUserOperation({ target: TARGET, data: '0x', entityId: 'ent-1' }),
+      client.sendUserOperation({ target: TARGET, data: '0x', entityId: 'ent-1' }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    if (fulfilled[0]?.status === 'fulfilled') {
+      expect(fulfilled[0].value.success).toBe(true);
+      expect(fulfilled[0].value.nonce).toBe(42n);
+    }
+    if (rejected[0]?.status === 'rejected') {
+      expect(rejected[0].reason).toMatchObject({ code: 'REPLAYED_NONCE' });
+    }
     expect(
       calls.filter((c) => c.method === 'eth_sendUserOperation')
     ).toHaveLength(1);

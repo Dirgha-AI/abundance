@@ -40,6 +40,17 @@ function log(msg: string, fields: Record<string, unknown> = {}): void {
   info(msg, fields);
 }
 
+/**
+ * Resolves once the HTTP server is actually bound and listening.
+ * The CLI `serve` command awaits this before printing its banner, so
+ * the printed URL never precedes the bind. If startup fails, `main()`
+ * rejects and the process exits — this promise simply never resolves.
+ */
+let resolveListening: () => void = () => undefined;
+export const daemonListening = new Promise<void>((resolve) => {
+  resolveListening = resolve;
+});
+
 async function main(): Promise<void> {
   const httpPort = parseInt(process.env.PORT || '3000', 10);
 
@@ -131,7 +142,18 @@ async function main(): Promise<void> {
     port: httpPort,
     hostname: '0.0.0.0',
   });
+  // Resolve only once the socket is bound (serve() returns before the
+  // bind completes); a bind error rejects main() and exits the process.
+  await new Promise<void>((resolve, reject) => {
+    if ((server as { listening?: boolean }).listening) {
+      resolve();
+      return;
+    }
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
   log(`HTTP API listening`, { port: httpPort, hostname: '0.0.0.0' });
+  resolveListening();
 
   let capsInterval: NodeJS.Timeout | undefined;
   let peersInterval: NodeJS.Timeout | undefined;

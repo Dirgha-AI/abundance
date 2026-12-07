@@ -27,10 +27,15 @@
  *
  * Lifecycle, enforced per adapter instance:
  *   - settle requires an authorisation this instance issued for the same
- *     paymentId, amount and currency, still unexpired and unconsumed.
+ *     payment (paymentId, entityId, payer, payee, amount, currency and
+ *     reference), still unexpired and unconsumed. The ledger stores the
+ *     full authorised request, and the receipt is built from that stored
+ *     authorisation — never from the settle request alone.
  *   - a successful settle consumes the authorisation (replay is refused);
  *     a refused settle does not.
- *   - re-authorising an already-settled paymentId is refused.
+ *   - re-authorising an already-settled paymentId is refused, and
+ *     re-authorising a live paymentId with different parties/amount does
+ *     not return the cached authorisation for the original payment.
  *   - confirm asks the partner about the receipt's `externalReference` and
  *     returns the caller's own receipt fields plus the confirmation verdict;
  *     amounts/payees are never taken from a partner reply.
@@ -317,9 +322,22 @@ type RawSettleOutcome =
 
 interface LedgerEntry {
   authorisation: PartnerAuthorisation;
-  amountMicro: number;
-  currency: string;
+  /** The full payment as authorised (snapshot); settle/receipt bind to this. */
+  request: PartnerPaymentRequest;
   consumed: boolean;
+}
+
+/** Two requests are the same payment only if every booked field matches. */
+function samePayment(a: PartnerPaymentRequest, b: PartnerPaymentRequest): boolean {
+  return (
+    a.paymentId === b.paymentId &&
+    a.entityId === b.entityId &&
+    a.payer === b.payer &&
+    a.payee === b.payee &&
+    a.amountMicro === b.amountMicro &&
+    a.currency === b.currency &&
+    (a.reference ?? null) === (b.reference ?? null)
+  );
 }
 
 abstract class BasePartnerAdapter implements PartnerAdapter {
@@ -392,6 +410,19 @@ abstract class BasePartnerAdapter implements PartnerAdapter {
         };
       }
       if (!this.isExpired(existing.authorisation)) {
+        // Idempotent re-authorise is only safe for the identical payment.
+        // A changed party/amount must never be handed the cached
+        // authorisation for the original payment.
+        if (!samePayment(existing.request, request)) {
+          return {
+            authorised: false,
+            code: 'PARTNER_NOT_AUTHORISED',
+            reason:
+              `paymentId ${request.paymentId} was authorised for a different ` +
+              'entity/payer/payee/amount/currency; refusing to return that ' +
+              'authorisation for a changed payment',
+          };
+        }
         return { authorised: true, authorisation: existing.authorisation };
       }
       this.ledger.delete(request.paymentId);
@@ -416,8 +447,7 @@ abstract class BasePartnerAdapter implements PartnerAdapter {
     };
     this.ledger.set(request.paymentId, {
       authorisation,
-      amountMicro: request.amountMicro,
-      currency: request.currency,
+      request: { ...request },
       consumed: false,
     });
     return { authorised: true, authorisation };
@@ -457,12 +487,13 @@ abstract class BasePartnerAdapter implements PartnerAdapter {
         reason: 'supplied authorisation does not match the authorisation issued for this payment',
       };
     }
-    if (request.amountMicro !== entry.amountMicro || request.currency !== entry.currency) {
+    if (!samePayment(entry.request, request)) {
       return {
         settled: false,
         code: 'PARTNER_NOT_AUTHORISED',
         reason:
-          'settlement amount/currency differ from the authorised payment; refusing to settle a changed payment',
+          'settlement request differs from the authorised payment ' +
+          '(entity/payer/payee/amount/currency/reference); refusing to settle a changed payment',
       };
     }
     if (this.isExpired(entry.authorisation)) {
@@ -475,10 +506,10 @@ abstract class BasePartnerAdapter implements PartnerAdapter {
 
     const raw = await this.callPartner('settlement', () =>
       this.rawSettle({
-        paymentId: request.paymentId,
+        paymentId: entry.request.paymentId,
         authorisationId: entry.authorisation.authorisationId,
-        amountMicro: request.amountMicro,
-        currency: request.currency,
+        amountMicro: entry.request.amountMicro,
+        currency: entry.request.currency,
       })
     );
     if ('refusalReason' in raw) {
@@ -496,8 +527,11 @@ abstract class BasePartnerAdapter implements PartnerAdapter {
     entry.consumed = true;
     return {
       settled: true,
+      // The receipt is built from the authorised payment stored in the
+      // ledger, not from the settle request: the receipt is bound to
+      // what was authorised even if a caller tampers with settle input.
       receipt: buildPartnerReceipt({
-        request,
+        request: entry.request,
         externalReference: raw.externalReference,
         settledAt,
       }),

@@ -269,6 +269,33 @@ describe('authorise', () => {
     expect(client.authorisePayment).toHaveBeenCalledTimes(1);
   });
 
+  it('does not return the cached authorisation for a changed payment (different parties)', async () => {
+    const client = fakeCustodian();
+    const adapter = new CustodianPartnerAdapter(client, options);
+    const first = await adapter.authorise(request());
+    if (!first.authorised) throw new Error('fixture authorisation refused');
+
+    // Same paymentId, different payee/entity/payer/amount: the cached
+    // authorisation belongs to the ORIGINAL payment and must not be
+    // handed back for a changed one (and no new partner call is made).
+    for (const changed of [
+      request({ payee: 'acct-other-payee' }),
+      request({ entityId: 'entity-2' }),
+      request({ payer: 'acct-other-payer' }),
+      request({ amountMicro: 5 }),
+      request({ currency: 'EUR' }),
+    ]) {
+      const result = await adapter.authorise(changed);
+      expect(result).toMatchObject({ authorised: false, code: 'PARTNER_NOT_AUTHORISED' });
+    }
+    expect(client.authorisePayment).toHaveBeenCalledTimes(1);
+
+    // The original payment still re-authorises idempotently.
+    const again = await adapter.authorise(request());
+    expect(again).toEqual(first);
+    expect(client.authorisePayment).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to authorise a paymentId that already settled', async () => {
     const { adapter } = adapters()[0]!;
     await settleHappyPath(adapter);
@@ -324,6 +351,36 @@ describe('settle', () => {
     );
     expect(changed).toMatchObject({ settled: false, code: 'PARTNER_NOT_AUTHORISED' });
     expect(client.settlePayment).not.toHaveBeenCalled();
+  });
+
+  it('refuses settle with a different payee/entity/payer than authorised, booking nothing', async () => {
+    const client = fakeCustodian();
+    const adapter = new CustodianPartnerAdapter(client, options);
+    const authorised = await adapter.authorise(request());
+    if (!authorised.authorised) throw new Error('fixture authorisation refused');
+
+    // Probe: authorised to ent-1/acct-payee, settle attempt books
+    // ent-2/acct-attacker. The receipt is bound to the authorised
+    // payment, so every changed-party settle is refused pre-partner.
+    for (const changed of [
+      request({ payee: 'acct-attacker' }),
+      request({ entityId: 'entity-2' }),
+      request({ payer: 'acct-attacker' }),
+    ]) {
+      const result = await adapter.settle(changed, authorised.authorisation);
+      expect(result).toMatchObject({ settled: false, code: 'PARTNER_NOT_AUTHORISED' });
+    }
+    expect(client.settlePayment).not.toHaveBeenCalled();
+
+    // A refused settle does not consume the authorisation: settling the
+    // authorised payment still works, and the receipt carries the
+    // authorised parties (not anything from the refused attempts).
+    const settled = await adapter.settle(request(), authorised.authorisation);
+    if (!settled.settled) throw new Error('fixture settlement refused');
+    expect(settled.receipt.entityId).toBe('entity-1');
+    expect(settled.receipt.payer).toBe('acct-payer');
+    expect(settled.receipt.payee).toBe('acct-payee');
+    expect(client.settlePayment).toHaveBeenCalledTimes(1);
   });
 
   it('refuses settle after the authorisation expired', async () => {

@@ -16,6 +16,15 @@
  *   - Bundler RPC error / malformed reply -> BUNDLER_RPC_ERROR
  *   - Session key dead or over cap        -> the store's typed code
  *
+ * The public `sendUserOperation` validates the session key (existence,
+ * revocation, expiry, per-tx and daily caps, approved target) BEFORE any
+ * RPC — including the nonce read. The nonce is then reserved
+ * synchronously (check-and-add with no intervening await) before the
+ * estimate/sponsor/sign/send RPCs, so two concurrent sends carrying the
+ * same nonce cannot both proceed. A failed submission releases the
+ * reservation so a legitimate retry is possible; a successful one keeps
+ * it forever.
+ *
  * A `success: true` result is returned only with the userOpHash the bundler
  * actually returned from `eth_sendUserOperation`. Submission is not
  * inclusion: there is deliberately no fabricated `receipt`.
@@ -425,21 +434,16 @@ export class SmartAccountClient {
   }
 
   /**
-   * Send a UserOperation through the ERC-4337 bundler.
-   *
-   * Real flow, no simulation: estimate gas at the bundler, optionally
-   * sponsor via the paymaster, sign the completed operation with the
-   * configured session signer, submit with `eth_sendUserOperation`, and
-   * return the bundler's own userOpHash. Any missing configuration or
-   * bundler refusal throws a typed `AccountAbstractionError` — this method
-   * never returns a fabricated success.
+   * Synchronous configuration/shape gate shared by the public send path
+   * and the internal submit path. Returns the native value to attach.
+   * No RPC and no session-key work happens here.
    */
-  async sendUserOperation(params: {
+  private assertSubmittable(params: {
     target: `0x${string}`;
     data: `0x${string}`;
     value?: bigint;
     entityId: string;
-  }): Promise<UserOperationResult> {
+  }): { value: bigint; signUserOperation: NonNullable<SmartAccountConfig['signUserOperation']> } {
     if (!this.config.bundlerUrl) {
       throw new AccountAbstractionError(
         'BUNDLER_UNCONFIGURED',
@@ -477,141 +481,224 @@ export class SmartAccountClient {
         `value must be a non-negative bigint, got ${String(params.value)}`
       );
     }
+    return { value, signUserOperation: this.config.signUserOperation };
+  }
+
+  /**
+   * Send a UserOperation through the ERC-4337 bundler.
+   *
+   * Real flow, no simulation: validate the session key against policy
+   * (existence, revocation, expiry, per-tx/daily caps, approved target)
+   * BEFORE any RPC — including the nonce read — then estimate gas at the
+   * bundler, optionally sponsor via the paymaster, sign the completed
+   * operation with the configured session signer, submit with
+   * `eth_sendUserOperation`, and return the bundler's own userOpHash.
+   * Any missing configuration, policy refusal, or bundler refusal throws
+   * a typed `AccountAbstractionError` — this method never returns a
+   * fabricated success.
+   *
+   * The policy amount is the native `value` in micro-units (the same
+   * 1:1 mapping `executeTusd8Transfer` uses); a zero-value operation
+   * still requires a live key with the target approved, but spends no
+   * cap. Direct callers who book spend themselves should prefer
+   * `executeTusd8Transfer`, which reserves the daily cap atomically.
+   */
+  async sendUserOperation(params: {
+    target: `0x${string}`;
+    data: `0x${string}`;
+    value?: bigint;
+    entityId: string;
+  }): Promise<UserOperationResult> {
+    const { value } = this.assertSubmittable(params);
+
+    const amountMicro =
+      value > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(value);
+    const store = await this.resolveSessionKeyStore();
+    const validation = await store.validateSessionKey(
+      this.config.sessionSigner,
+      params.target,
+      amountMicro,
+      params.entityId
+    );
+    if (!validation.allowed) {
+      throw new AccountAbstractionError(
+        validation.code ?? 'SESSION_KEY_NOT_FOUND',
+        validation.reason ??
+          'Session key policy rejected this UserOperation; refusing to submit'
+      );
+    }
+
+    return this.submitUserOperation(params);
+  }
+
+  /**
+   * Nonce reservation + bundler round-trip, with NO session-key work.
+   * Callers must have validated (and, on the execute path, reserved
+   * spend) before invoking: `sendUserOperation` validates policy, and
+   * `executeTusd8Transfer` validates + records spend. Splitting this
+   * out keeps the execute path from double-counting its own daily-cap
+   * reservation in a second validation.
+   *
+   * The nonce is reserved synchronously right after it is read — check
+   * and add with no intervening await — BEFORE the estimate/sponsor/
+   * sign/send RPCs, so concurrent same-nonce sends cannot both proceed.
+   * A failed submission releases the reservation (retry is legitimate);
+   * a successful submission keeps it forever.
+   */
+  private async submitUserOperation(params: {
+    target: `0x${string}`;
+    data: `0x${string}`;
+    value?: bigint;
+    entityId: string;
+  }): Promise<UserOperationResult> {
+    const { signUserOperation } = this.assertSubmittable(params);
 
     const entryPoint = this.getEntryPointAddress();
     const sender = this.config.accountAddress;
     const nonce = await this.resolveNonce(sender, entryPoint);
     const nonceKey = `${sender.toLowerCase()}:${entryPoint.toLowerCase()}:${nonce.toString()}`;
+    // Synchronous check-and-add: no await between has() and add(), so a
+    // concurrent send with the same nonce either reserved first or sees
+    // this reservation — never both proceed.
     if (this.submittedNonces.has(nonceKey)) {
       throw new AccountAbstractionError(
         'REPLAYED_NONCE',
         `Nonce ${nonce.toString()} for ${sender} was already submitted by this client; refusing to replay it`
       );
     }
-
-    const draft: UserOperationDraft = {
-      sender,
-      nonce,
-      initCode: '0x',
-      callData: params.data,
-      paymasterAndData: '0x',
-    };
-
-    const estimate = await this.bundlerRpc.request<Record<string, unknown>>(
-      'eth_estimateUserOperationGas',
-      [toWireUserOperation(draft), entryPoint]
-    );
-    if (!estimate || typeof estimate !== 'object') {
-      throw new AccountAbstractionError(
-        'BUNDLER_RPC_ERROR',
-        'eth_estimateUserOperationGas returned a malformed result'
-      );
-    }
-    draft.callGasLimit = parseHexBigInt(estimate.callGasLimit, 'callGasLimit');
-    draft.verificationGasLimit = parseHexBigInt(
-      estimate.verificationGasLimit,
-      'verificationGasLimit'
-    );
-    draft.preVerificationGas = parseHexBigInt(
-      estimate.preVerificationGas,
-      'preVerificationGas'
-    );
-    draft.maxFeePerGas = parseHexBigInt(estimate.maxFeePerGas, 'maxFeePerGas');
-    draft.maxPriorityFeePerGas = parseHexBigInt(
-      estimate.maxPriorityFeePerGas,
-      'maxPriorityFeePerGas'
-    );
-
-    if (this.config.paymasterAddress) {
-      const sponsored = await this.bundlerRpc.request<Record<string, unknown>>(
-        'pm_sponsorUserOperation',
-        [toWireUserOperation(draft), entryPoint]
-      );
-      const paymasterAndData = sponsored?.paymasterAndData;
-      if (typeof paymasterAndData !== 'string' || !isEvenHex(paymasterAndData)) {
-        throw new AccountAbstractionError(
-          'BUNDLER_RPC_ERROR',
-          'Paymaster is configured but pm_sponsorUserOperation returned no valid paymasterAndData; refusing to submit unsponsored'
-        );
-      }
-      draft.paymasterAndData = paymasterAndData as `0x${string}`;
-      draft.callGasLimit =
-        parseHexBigInt(sponsored.callGasLimit, 'callGasLimit') ?? draft.callGasLimit;
-      draft.verificationGasLimit =
-        parseHexBigInt(sponsored.verificationGasLimit, 'verificationGasLimit') ??
-        draft.verificationGasLimit;
-      draft.preVerificationGas =
-        parseHexBigInt(sponsored.preVerificationGas, 'preVerificationGas') ??
-        draft.preVerificationGas;
-      draft.maxFeePerGas =
-        parseHexBigInt(sponsored.maxFeePerGas, 'maxFeePerGas') ?? draft.maxFeePerGas;
-      draft.maxPriorityFeePerGas =
-        parseHexBigInt(sponsored.maxPriorityFeePerGas, 'maxPriorityFeePerGas') ??
-        draft.maxPriorityFeePerGas;
-    }
-
-    // Fees may come from estimate, sponsorship, or explicit config. Gas
-    // limits must come from the bundler. Anything still missing is refused
-    // rather than invented.
-    draft.maxFeePerGas = draft.maxFeePerGas ?? this.config.maxFeePerGas;
-    draft.maxPriorityFeePerGas =
-      draft.maxPriorityFeePerGas ?? this.config.maxPriorityFeePerGas;
-    const required: Array<[string, bigint | undefined]> = [
-      ['callGasLimit', draft.callGasLimit],
-      ['verificationGasLimit', draft.verificationGasLimit],
-      ['preVerificationGas', draft.preVerificationGas],
-      ['maxFeePerGas', draft.maxFeePerGas],
-      ['maxPriorityFeePerGas', draft.maxPriorityFeePerGas],
-    ];
-    for (const [field, fieldValue] of required) {
-      if (fieldValue === undefined) {
-        throw new AccountAbstractionError(
-          'BUNDLER_RPC_ERROR',
-          `Bundler did not return ${field} and none is configured; refusing to invent gas/fee values`
-        );
-      }
-    }
-
-    const unsigned: UnsignedUserOperation = {
-      ...toWireUserOperation(draft),
-      signature: '0x',
-    };
-    let signature: Hex;
-    try {
-      signature = await this.config.signUserOperation(unsigned);
-    } catch (err) {
-      throw new AccountAbstractionError(
-        'SIGNER_UNCONFIGURED',
-        'Configured UserOperation signer failed',
-        err
-      );
-    }
-    if (typeof signature !== 'string' || !isEvenHex(signature) || signature.length <= 2) {
-      throw new AccountAbstractionError(
-        'INVALID_USER_OPERATION',
-        'Signer returned a malformed (empty or non-hex) signature'
-      );
-    }
-    const signed: SignedUserOperation = { ...unsigned, signature };
-
-    const hash = await this.bundlerRpc.request<unknown>('eth_sendUserOperation', [
-      signed,
-      entryPoint,
-    ]);
-    if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
-      throw new AccountAbstractionError(
-        'BUNDLER_RPC_ERROR',
-        `eth_sendUserOperation returned a malformed userOpHash: ${String(hash)}`
-      );
-    }
-
     this.submittedNonces.add(nonceKey);
-    return {
-      hash: hash as `0x${string}`,
-      sender,
-      nonce,
-      success: true,
-    };
+
+    try {
+      const draft: UserOperationDraft = {
+          sender,
+          nonce,
+          initCode: '0x',
+          callData: params.data,
+          paymasterAndData: '0x',
+        };
+
+        const estimate = await this.bundlerRpc.request<Record<string, unknown>>(
+          'eth_estimateUserOperationGas',
+          [toWireUserOperation(draft), entryPoint]
+        );
+        if (!estimate || typeof estimate !== 'object') {
+          throw new AccountAbstractionError(
+            'BUNDLER_RPC_ERROR',
+            'eth_estimateUserOperationGas returned a malformed result'
+          );
+        }
+        draft.callGasLimit = parseHexBigInt(estimate.callGasLimit, 'callGasLimit');
+        draft.verificationGasLimit = parseHexBigInt(
+          estimate.verificationGasLimit,
+          'verificationGasLimit'
+        );
+        draft.preVerificationGas = parseHexBigInt(
+          estimate.preVerificationGas,
+          'preVerificationGas'
+        );
+        draft.maxFeePerGas = parseHexBigInt(estimate.maxFeePerGas, 'maxFeePerGas');
+        draft.maxPriorityFeePerGas = parseHexBigInt(
+          estimate.maxPriorityFeePerGas,
+          'maxPriorityFeePerGas'
+        );
+
+        if (this.config.paymasterAddress) {
+          const sponsored = await this.bundlerRpc.request<Record<string, unknown>>(
+            'pm_sponsorUserOperation',
+            [toWireUserOperation(draft), entryPoint]
+          );
+          const paymasterAndData = sponsored?.paymasterAndData;
+          if (typeof paymasterAndData !== 'string' || !isEvenHex(paymasterAndData)) {
+            throw new AccountAbstractionError(
+              'BUNDLER_RPC_ERROR',
+              'Paymaster is configured but pm_sponsorUserOperation returned no valid paymasterAndData; refusing to submit unsponsored'
+            );
+          }
+          draft.paymasterAndData = paymasterAndData as `0x${string}`;
+          draft.callGasLimit =
+            parseHexBigInt(sponsored.callGasLimit, 'callGasLimit') ?? draft.callGasLimit;
+          draft.verificationGasLimit =
+            parseHexBigInt(sponsored.verificationGasLimit, 'verificationGasLimit') ??
+            draft.verificationGasLimit;
+          draft.preVerificationGas =
+            parseHexBigInt(sponsored.preVerificationGas, 'preVerificationGas') ??
+            draft.preVerificationGas;
+          draft.maxFeePerGas =
+            parseHexBigInt(sponsored.maxFeePerGas, 'maxFeePerGas') ?? draft.maxFeePerGas;
+          draft.maxPriorityFeePerGas =
+            parseHexBigInt(sponsored.maxPriorityFeePerGas, 'maxPriorityFeePerGas') ??
+            draft.maxPriorityFeePerGas;
+        }
+
+        // Fees may come from estimate, sponsorship, or explicit config. Gas
+        // limits must come from the bundler. Anything still missing is refused
+        // rather than invented.
+        draft.maxFeePerGas = draft.maxFeePerGas ?? this.config.maxFeePerGas;
+        draft.maxPriorityFeePerGas =
+          draft.maxPriorityFeePerGas ?? this.config.maxPriorityFeePerGas;
+        const required: Array<[string, bigint | undefined]> = [
+          ['callGasLimit', draft.callGasLimit],
+          ['verificationGasLimit', draft.verificationGasLimit],
+          ['preVerificationGas', draft.preVerificationGas],
+          ['maxFeePerGas', draft.maxFeePerGas],
+          ['maxPriorityFeePerGas', draft.maxPriorityFeePerGas],
+        ];
+        for (const [field, fieldValue] of required) {
+          if (fieldValue === undefined) {
+            throw new AccountAbstractionError(
+              'BUNDLER_RPC_ERROR',
+              `Bundler did not return ${field} and none is configured; refusing to invent gas/fee values`
+            );
+          }
+        }
+
+        const unsigned: UnsignedUserOperation = {
+          ...toWireUserOperation(draft),
+          signature: '0x',
+        };
+        let signature: Hex;
+        try {
+          signature = await signUserOperation(unsigned);
+        } catch (err) {
+          throw new AccountAbstractionError(
+            'SIGNER_UNCONFIGURED',
+            'Configured UserOperation signer failed',
+            err
+          );
+        }
+        if (typeof signature !== 'string' || !isEvenHex(signature) || signature.length <= 2) {
+          throw new AccountAbstractionError(
+            'INVALID_USER_OPERATION',
+            'Signer returned a malformed (empty or non-hex) signature'
+          );
+        }
+        const signed: SignedUserOperation = { ...unsigned, signature };
+
+        const hash = await this.bundlerRpc.request<unknown>('eth_sendUserOperation', [
+          signed,
+          entryPoint,
+        ]);
+        if (typeof hash !== 'string' || !HEX64_RE.test(hash)) {
+          throw new AccountAbstractionError(
+            'BUNDLER_RPC_ERROR',
+            `eth_sendUserOperation returned a malformed userOpHash: ${String(hash)}`
+          );
+        }
+
+      return {
+        hash: hash as `0x${string}`,
+        sender,
+        nonce,
+        success: true,
+      };
+    } catch (err) {
+      // The submission did not land: release the nonce reservation so a
+      // legitimate retry with the same (still-current) nonce can proceed.
+      // Concurrent duplicates were already refused while this attempt
+      // was in flight, so releasing here cannot reopen the race.
+      this.submittedNonces.delete(nonceKey);
+      throw err;
+    }
   }
 
   /**
@@ -626,7 +713,13 @@ export class SmartAccountClient {
    *
    * Denials are returned (not thrown) with a machine-readable `code`:
    * session-key codes from the store, or the bundler/signer code from
-   * `sendUserOperation`.
+   * the submit path. Steps 1-2 above are the session-key validation for
+   * this entry point (done before any RPC, with the spend reserved
+   * atomically), so step 3 uses the internal submit path directly
+   * instead of re-validating in `sendUserOperation` — a second
+   * validation would double-count the reservation just made. Direct
+   * callers of `sendUserOperation` get the same policy validation
+   * inside that method.
    */
   async executeTusd8Transfer(params: {
     to: `0x${string}`;
@@ -671,10 +764,12 @@ export class SmartAccountClient {
       };
     }
 
-    // Step 3: Send UserOperation (paymaster sponsors gas if configured)
+    // Step 3: Submit the UserOperation (paymaster sponsors gas if
+    // configured). Internal path: policy was validated and the spend
+    // reserved above, before any RPC.
     let userOpResult: UserOperationResult;
     try {
-      userOpResult = await this.sendUserOperation({
+      userOpResult = await this.submitUserOperation({
         target: params.to,
         data: params.data ?? ('0x' as `0x${string}`),
         value: BigInt(params.amountMicro),
