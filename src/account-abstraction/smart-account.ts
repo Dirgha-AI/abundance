@@ -500,8 +500,12 @@ export class SmartAccountClient {
    * The policy amount is the native `value` in micro-units (the same
    * 1:1 mapping `executeTusd8Transfer` uses); a zero-value operation
    * still requires a live key with the target approved, but spends no
-   * cap. Direct callers who book spend themselves should prefer
-   * `executeTusd8Transfer`, which reserves the daily cap atomically.
+   * cap. A positive value reserves the daily cap atomically via
+   * `recordSpend` (cap-checked in the store) BEFORE any RPC, exactly
+   * like `executeTusd8Transfer`: a failed submission releases the
+   * reservation, a successful one keeps it booked. Without this the
+   * daily-cap validation would be a snapshot that never moves and
+   * sequential sends could each pass at the limit (red-team A1).
    */
   async sendUserOperation(params: {
     target: `0x${string}`;
@@ -526,6 +530,39 @@ export class SmartAccountClient {
         validation.reason ??
           'Session key policy rejected this UserOperation; refusing to submit'
       );
+    }
+
+    // Reserve the daily cap before any RPC; release on submission
+    // failure. Zero-value operations spend no cap and book nothing.
+    if (amountMicro > 0) {
+      const sessionKey = validation.sessionKey;
+      if (!sessionKey) {
+        throw new AccountAbstractionError(
+          'SESSION_KEY_NOT_FOUND',
+          'Session key validation allowed the operation but returned no key; refusing to submit unbooked spend'
+        );
+      }
+      try {
+        await store.recordSpend(sessionKey.id, amountMicro);
+      } catch (err) {
+        throw new AccountAbstractionError(
+          errorCode(err) ?? 'CAP_EXCEEDED',
+          `Daily-cap reservation failed for session key ${sessionKey.id}: ${errorMessage(err)}`
+        );
+      }
+      try {
+        return await this.submitUserOperation(params);
+      } catch (err) {
+        try {
+          await store.releaseSpend(sessionKey.id, amountMicro);
+        } catch (releaseErr) {
+          throw new AccountAbstractionError(
+            errorCode(err) ?? 'BUNDLER_RPC_ERROR',
+            `${errorMessage(err)} (spend reservation release also failed: ${errorMessage(releaseErr)})`
+          );
+        }
+        throw err;
+      }
     }
 
     return this.submitUserOperation(params);

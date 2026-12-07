@@ -467,6 +467,48 @@ describe('sendUserOperation — session-key validation before any RPC', () => {
       calls.filter((c) => c.method === 'eth_sendUserOperation')
     ).toHaveLength(1);
   });
+
+  // Red-team A1 regression: direct sends must BOOK spend, or the daily
+  // cap validation is a snapshot that never moves and every send at the
+  // limit passes.
+  it('books daily spend on direct sends; the next send over the remaining cap is refused before RPC', async () => {
+    const { calls, fetchFn } = mockBundler();
+    const store = makeStore();
+    const key = await createKey(store, {
+      maxPerTxMicro: 1_000_000,
+      dailyLimitMicro: 1_000_000,
+    });
+    const client = happyClient(fetchFn, store);
+
+    await client.sendUserOperation({ target: TARGET, data: '0x', value: 400_000n, entityId: 'ent-1' });
+    await client.sendUserOperation({ target: TARGET, data: '0x', value: 400_000n, entityId: 'ent-1' });
+    expect((await store.getSessionKey(key.id))?.dailySpentMicro).toBe(800_000);
+
+    await expect(
+      client.sendUserOperation({ target: TARGET, data: '0x', value: 400_000n, entityId: 'ent-1' })
+    ).rejects.toBeInstanceOf(AccountAbstractionError);
+    expect(
+      calls.filter((c) => c.method === 'eth_sendUserOperation')
+    ).toHaveLength(2);
+    expect((await store.getSessionKey(key.id))?.dailySpentMicro).toBe(800_000);
+  });
+
+  it('releases the daily-cap reservation when submission fails, so a retry is legitimate', async () => {
+    const { fetchFn } = mockBundler({ rpcErrorFor: 'eth_sendUserOperation' });
+    const store = makeStore();
+    const key = await createKey(store);
+    const failing = happyClient(fetchFn, store);
+
+    await expect(
+      failing.sendUserOperation({ target: TARGET, data: '0x', value: 300_000n, entityId: 'ent-1' })
+    ).rejects.toBeInstanceOf(AccountAbstractionError);
+    expect((await store.getSessionKey(key.id))?.dailySpentMicro).toBe(0);
+
+    const { fetchFn: goodFetch } = mockBundler();
+    const retry = happyClient(goodFetch, store);
+    await retry.sendUserOperation({ target: TARGET, data: '0x', value: 300_000n, entityId: 'ent-1' });
+    expect((await store.getSessionKey(key.id))?.dailySpentMicro).toBe(300_000);
+  });
 });
 
 describe('executeTusd8Transfer — session-key enforcement', () => {
