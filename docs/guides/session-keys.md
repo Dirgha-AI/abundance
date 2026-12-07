@@ -5,7 +5,7 @@ title: Session Keys
 
 # Session keys (ERC-4337)
 
-Session keys are scoped signing keys held by robots and AI agents. Each key is bound to a smart account and enforces policy before any operation.
+Session keys are scoped signing keys held by robots and AI agents. Each key is bound to a smart account and is checked against policy before any operation routed through this server.
 
 ## Creating a key
 
@@ -35,6 +35,12 @@ Before a session key can authorize an operation, it must pass:
 | Per-tx cap | `amountMicro <= maxPerTxMicro` |
 | Daily cap | `dailySpentMicro + amountMicro <= dailyLimitMicro` |
 | Approved target | Target contract in `approvedTargets` |
+
+## Enforcement boundary (trust assumption)
+
+Session-key caps are enforced off-chain only: the PostgreSQL session-key store (`src/account-abstraction/session-key-store.ts`) plus the pre-RPC gate in `src/account-abstraction/smart-account.ts` check the per-tx cap, daily cap, expiry and target allowlist before this server signs or submits anything. No on-chain validator or Safe guard enforces them yet — there is no ERC-4337 `validateUserOp` session validator and no Safe `checkTransaction` guard in this codebase today, and on-chain enforcement is a future step. A compromised host that holds the raw session key and bypasses this server can exceed the caps; the chain will not stop it. Do not describe these caps as chain-enforced.
+
+For the same reason, custody execution never invents a result: an approved 2-of-3 proposal executes only through the Safe adapter (`src/payments/safe-protocol.ts`) with owner signatures over the SafeTx itself, and refuses with a typed error when no Safe is configured.
 
 ## Listing and revoking
 

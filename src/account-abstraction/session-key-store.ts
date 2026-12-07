@@ -42,11 +42,18 @@ function bucketDayOf(key: SessionKey): string {
  * Session key store with enforcement.
  *
  * Session keys are scoped signing keys held by robots / AI agents. Each key is
- * bound to a smart account and enforces:
+ * bound to a smart account and is checked, in this store and the pre-RPC gate,
+ * for:
  *   - max per-tx amount
  *   - UTC-day spend cap (reset at day boundary)
  *   - expiry timestamp
  *   - approved target contracts
+ *
+ * TRUST ASSUMPTION: those checks are enforced off-chain only (here plus the
+ * pre-RPC gate in `smart-account.ts`). No on-chain validator or Safe guard
+ * enforces them yet — on-chain enforcement is a future step — so a host
+ * holding the raw session key can bypass the caps by skipping this server.
+ * See SESSION_KEY_TRUST_ASSUMPTION in `src/custody/two-of-three.ts`.
  *
  * When DATABASE_URL/NEON_DATABASE_URL is set, session keys are persisted in
  * PostgreSQL (tenant-isolated by entity_id). Otherwise an in-memory store is

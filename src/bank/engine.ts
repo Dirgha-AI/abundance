@@ -18,7 +18,12 @@ import type { EnterpriseAuthSession, Permission } from '../identity/types.js';
 import { hasPermission } from '../identity/types.js';
 import { TwoOfThreeCustody, defaultSigners, custodyApprovalTypedData } from '../custody/two-of-three.js';
 import { LitMPCClient } from '../mpc/lit-client.js';
-import type { MultisigPolicy, MultisigProposal } from '../custody/two-of-three.js';
+import type {
+  CustodyExecutionInput,
+  CustodySafeExecutor,
+  MultisigPolicy,
+  MultisigProposal,
+} from '../custody/two-of-three.js';
 import type { TaskManager } from '../tasks/manager.js';
 import type { ConsensusEngine } from '../consensus/engine.js';
 import { authorizeSpend, policyEvidence } from '../policy/cedar.js';
@@ -116,6 +121,12 @@ export interface BankSnapshot {
 export interface BankEngineOptions {
   /** Populate the Helios/Veridian demo fixtures. Refused when NODE_ENV=production. */
   seedDemo?: boolean;
+  /**
+   * Safe executor custody execution submits through (`SafeProtocolAdapter`).
+   * Absent = custody proposals can be approved but execution refuses with a
+   * typed CUSTODY_SAFE_UNCONFIGURED error; no hash is ever fabricated.
+   */
+  custodySafeExecutor?: CustodySafeExecutor;
 }
 
 export class AbundanceBankEngine {
@@ -191,7 +202,9 @@ export class AbundanceBankEngine {
       process.env.LIT_HUB_URL,
       44005
     );
-    this.custody = new TwoOfThreeCustody(this.mpcClient);
+    this.custody = new TwoOfThreeCustody(this.mpcClient, undefined, {
+      safeExecutor: options.custodySafeExecutor,
+    });
   }
 
   private seedDemoState(): void {
@@ -2422,10 +2435,16 @@ export class AbundanceBankEngine {
     return this.custody.signProposal(input);
   }
 
-  /** Execute an approved custody proposal (submits threshold signature on-chain). */
+  /**
+   * Execute an approved custody proposal through the configured Safe
+   * executor. Throws a typed CustodyExecutionError/SafeProtocolError when
+   * unconfigured or below the Safe threshold — the entity policy is only
+   * applied after a real adapter execution hash comes back.
+   */
   async executeCustodyProposal(
     proposalId: string,
-    authSession?: EnterpriseAuthSession | null
+    authSession?: EnterpriseAuthSession | null,
+    execution?: CustodyExecutionInput
   ): Promise<{
     executed: boolean;
     reason?: string;
@@ -2435,7 +2454,7 @@ export class AbundanceBankEngine {
     if (!proposal) throw new Error(`Proposal ${proposalId} not found`);
     this.requirePermission(authSession, 'kill_switch:toggle');
     this.enforceEntityScope(authSession, proposal.entityId);
-    const result = await this.custody.executeProposal(proposalId);
+    const result = await this.custody.executeProposal(proposalId, execution);
     if (!result.executed) return result;
 
     // Apply the approved 2-of-3 decision to the entity (the whole point of custody).

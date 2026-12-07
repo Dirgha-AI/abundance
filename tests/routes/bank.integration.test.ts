@@ -259,7 +259,7 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
       expect(body.policy.total).toBe(3);
     });
 
-    it('signs and executes a kill-switch custody proposal', async () => {
+    it('signs a kill-switch custody proposal and refuses execution with no Safe adapter configured', async () => {
       await createPolicy();
 
       const proposeRes = await app.request('/api/bank/custody/propose/kill-switch', {
@@ -304,15 +304,18 @@ describe('Bank Routes — Integration (middleware → engine → contract)', () 
       const sign2Body = await sign2Res.json();
       expect(sign2Body.thresholdReached).toBe(true);
 
-      // Execute
+      // Execute: this engine has no Safe executor configured, so execution
+      // must refuse with a typed error — never a fabricated hash or a
+      // silently applied kill switch. (Configured execution is covered in
+      // tests/custody/two-of-three-execution.test.ts.)
       const execRes = await app.request('/api/bank/custody/execute', {
         method: 'POST',
         headers: bearerHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ proposalId: proposeBody.proposalId }),
       });
-      expect(execRes.status).toBe(200);
+      expect(execRes.status).toBe(400);
       const execBody = await execRes.json();
-      expect(execBody.executed).toBe(true);
+      expect(execBody.error).toMatch(/CUSTODY_SAFE_UNCONFIGURED|refusing to fabricate/);
     });
 
     it('rejects invalid custody signature', async () => {

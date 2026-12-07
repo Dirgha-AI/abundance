@@ -13,8 +13,9 @@ import { Pool } from 'pg';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { privateKeyToAccount, signTypedData, type Hex, type TypedData } from 'viem/accounts';
-import { TwoOfThreeCustody } from '../../src/custody/two-of-three.js';
+import { TwoOfThreeCustody, type CustodySafeExecutor } from '../../src/custody/two-of-three.js';
 import { LitMPCClient } from '../../src/mpc/lit-client.js';
+import { buildSafeTxMessage } from '../../src/payments/safe-protocol.js';
 
 const url = process.env.TEST_DATABASE_URL ?? '';
 const durable = url.length > 0;
@@ -60,8 +61,8 @@ async function signAs(privateKey: Hex, proposal: { approvalDomain: unknown; appr
   } as any)) as string;
 }
 
-function daemon(): TwoOfThreeCustody {
-  return new TwoOfThreeCustody(new LitMPCClient());
+function daemon(safeExecutor?: CustodySafeExecutor): TwoOfThreeCustody {
+  return new TwoOfThreeCustody(new LitMPCClient(), undefined, { safeExecutor });
 }
 
 describe.skipIf(!durable)('A4.1f — custody state is shared by every daemon', () => {
@@ -175,7 +176,13 @@ describe.skipIf(!durable)('A4.1f — custody state is shared by every daemon', (
   });
 
   it('executes on one daemon a proposal approved and raised on others', async () => {
-    const alpha = daemon();
+    // Execution submits through the Safe executor exactly once; unconfigured
+    // custody refuses instead of fabricating a hash (see custody tests).
+    const executorHash = `0x${'ab'.repeat(32)}` as const;
+    const executor: CustodySafeExecutor = {
+      executeIfThresholdMet: async () => ({ hash: executorHash, validSigners: [] }),
+    };
+    const alpha = daemon(executor);
     const beta = daemon();
     const gamma = daemon();
     await alpha.createPolicy({ entityId: 'ent-exec', signers });
@@ -203,8 +210,17 @@ describe.skipIf(!durable)('A4.1f — custody state is shared by every daemon', (
     const pending = await alpha.listPendingProposals('ent-exec');
     expect(pending.length).toBe(0);
 
-    const executed = await alpha.executeProposal(proposal.id);
+    const executed = await alpha.executeProposal(proposal.id, {
+      safeTx: buildSafeTxMessage({
+        to: proposal.approval.escrow,
+        value: 0n,
+        data: '0x',
+        nonce: 1n,
+      }),
+      signatures: [{ signer: sponsor.address, signature: `0x${'00'.repeat(65)}` }],
+    });
     expect(executed.executed).toBe(true);
+    expect(executed.txHash).toBe(executorHash);
     expect((await beta.getProposal(proposal.id))?.status).toBe('executed');
   });
 });

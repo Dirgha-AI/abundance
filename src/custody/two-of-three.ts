@@ -13,6 +13,23 @@
  *   - Emergency Kill Switch toggle
  *   - Wind-Down Beneficiary change
  *   - Session key rotation for treasury
+ *
+ * Execution (Safe peer teardown GAPS #1): an approved proposal is NOT
+ * executed by inventing a hash. `executeProposal` submits through the
+ * injected Safe executor (the {@link SafeProtocolAdapter} in
+ * `src/payments/safe-protocol.ts`, or any object with the same
+ * `executeIfThresholdMet` shape) and returns only the hash that adapter
+ * returns. With no executor configured — or without the SafeTx and its
+ * owner signatures — it throws a typed {@link CustodyExecutionError} and
+ * the proposal stays `approved`. Custody Approval signatures are over the
+ * custody EIP-712 Approval digest, not over a SafeTx, so they are never
+ * forwarded to the adapter as SafeTx signatures: the owners must sign the
+ * SafeTx itself (via the Protocol Kit flow), and the adapter re-counts
+ * those signatures over that exact transaction before executing.
+ *
+ * Trust assumption (GAPS #2/#3) — see SESSION_KEY_TRUST_ASSUMPTION below:
+ * session-key caps are enforced off-chain only. Nobody should believe the
+ * chain enforces them today.
  */
 
 import { LitMPCClient, MPCOperationType } from '../mpc/lit-client.js';
@@ -20,6 +37,69 @@ import { createHash } from 'crypto';
 import { isAddress, verifyTypedData, type Hex, type TypedData } from 'viem';
 import { CHAINS, DEFAULT_CHAIN_KEY, type ChainConfig } from '../config/chains.js';
 import { MultisigStore, type StoredSignature } from '../db/multisig-store.js';
+import type { OwnerSignature, SafeTxMessage } from '../payments/safe-protocol.js';
+
+/**
+ * Trust assumption, stated once so docs, code and tests cannot drift apart:
+ * session-key spend caps (per-tx, daily, target allowlist, expiry) are
+ * enforced off-chain only — the PostgreSQL session-key store plus the
+ * pre-RPC gate in `src/account-abstraction/smart-account.ts`. There is no
+ * on-chain session validator and no Safe transaction guard enforcing them
+ * yet (a future step: an ERC-4337 `validateUserOp` session validator
+ * and/or a Safe `checkTransaction` guard), so a compromised host holding
+ * the raw session key can bypass the caps by skipping this server.
+ */
+export const SESSION_KEY_TRUST_ASSUMPTION =
+  'Session-key caps are enforced off-chain only (PostgreSQL store + pre-RPC gate); ' +
+  'no on-chain validator or Safe guard enforces them yet, so a compromised host ' +
+  'holding the raw session key can bypass the caps. On-chain enforcement ' +
+  '(validateUserOp session validator / Safe transaction guard) is a future step.';
+
+export type CustodyExecutionErrorCode =
+  | 'CUSTODY_SAFE_UNCONFIGURED'
+  | 'CUSTODY_SAFE_EXECUTION_INPUT_REQUIRED'
+  | 'CUSTODY_SAFE_HASH_INVALID';
+
+/** Typed, fail-closed refusal from custody execution. Never a fabricated hash. */
+export class CustodyExecutionError extends Error {
+  readonly code: CustodyExecutionErrorCode;
+
+  constructor(code: CustodyExecutionErrorCode, message: string, cause?: unknown) {
+    super(message);
+    this.name = 'CustodyExecutionError';
+    this.code = code;
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
+}
+
+/**
+ * The slice of `SafeProtocolAdapter` custody execution needs. The real
+ * adapter satisfies this structurally; tests may inject a fake kit-backed
+ * adapter. Custody never constructs kit transactions itself.
+ */
+export interface CustodySafeExecutor {
+  executeIfThresholdMet(args: {
+    safeTx: SafeTxMessage;
+    signatures: OwnerSignature[];
+  }): Promise<{ hash: Hex; validSigners: string[] }>;
+}
+
+/** The SafeTx + owner SafeTx signatures an approved proposal executes with. */
+export interface CustodyExecutionInput {
+  safeTx: SafeTxMessage;
+  signatures: OwnerSignature[];
+}
+
+export interface TwoOfThreeCustodyOptions {
+  /**
+   * Safe executor for `executeProposal`. Absent = custody can propose and
+   * collect approvals, but execution refuses with
+   * CUSTODY_SAFE_UNCONFIGURED instead of fabricating a hash.
+   */
+  safeExecutor?: CustodySafeExecutor;
+}
 
 export type MultisigSigner = {
   id: string;
@@ -160,10 +240,16 @@ export class TwoOfThreeCustody {
    * and two daemons must never hand out the same Approval.nonce.
    */
   private readonly store: MultisigStore;
+  private readonly safeExecutor?: CustodySafeExecutor;
 
-  constructor(mpcClient: LitMPCClient, store: MultisigStore = new MultisigStore()) {
+  constructor(
+    mpcClient: LitMPCClient,
+    store: MultisigStore = new MultisigStore(),
+    options: TwoOfThreeCustodyOptions = {}
+  ) {
     this.mpcClient = mpcClient;
     this.store = store;
+    this.safeExecutor = options.safeExecutor;
   }
 
   /**
@@ -422,10 +508,27 @@ export class TwoOfThreeCustody {
   }
 
   /**
-   * Execute an approved 2-of-3 proposal.
-   * In production, this submits the combined threshold signature on-chain.
+   * Execute an approved 2-of-3 proposal through the configured Safe
+   * executor (`SafeProtocolAdapter.executeIfThresholdMet`).
+   *
+   * The custody Approval threshold (status `approved`) is the off-chain
+   * policy gate; it is not a SafeTx signature set. The caller supplies the
+   * SafeTx the owners signed and those SafeTx signatures, the adapter
+   * re-counts them over that exact transaction, verifies the on-chain Safe
+   * policy, derives the kit transaction and executes it — and custody
+   * returns the adapter's own hash, marking the proposal `executed` only
+   * after that success.
+   *
+   * Fail-closed: no executor configured, or no SafeTx/signatures supplied,
+   * throws a typed {@link CustodyExecutionError} (the proposal stays
+   * `approved`); adapter refusals (unconfigured, below threshold, policy
+   * mismatch, RPC error) propagate as the adapter's typed
+   * `SafeProtocolError`. This method never fabricates a hash.
    */
-  async executeProposal(proposalId: string): Promise<{ executed: boolean; reason?: string; txHash?: string }> {
+  async executeProposal(
+    proposalId: string,
+    execution?: CustodyExecutionInput
+  ): Promise<{ executed: boolean; reason?: string; txHash?: string }> {
     const proposal = await this.store.getProposal(proposalId);
     if (!proposal) {
       throw new Error(`Proposal not found: ${proposalId}`);
@@ -443,13 +546,48 @@ export class TwoOfThreeCustody {
       return { executed: false, reason: 'Proposal has expired' };
     }
 
-    // In production, combine the 2+ signature shares using Lit Protocol's
-    // combineShares and submit the threshold signature to the target
-    // contract (e.g., AbundanceTreasuryEscrow.setKillSwitch).
-    const executionResult = {
-      success: true,
-      txHash: `0x${createHash('sha256').update(`${proposalId}${Date.now()}`).digest('hex')}`,
-    };
+    if (!this.safeExecutor) {
+      throw new CustodyExecutionError(
+        'CUSTODY_SAFE_UNCONFIGURED',
+        'Custody execution refused (CUSTODY_SAFE_UNCONFIGURED): no Safe executor ' +
+          '(SafeProtocolAdapter) is configured for this TwoOfThreeCustody, and ' +
+          'refusing to fabricate a transaction hash. Configure one via ' +
+          'TwoOfThreeCustodyOptions.safeExecutor (src/payments/safe-protocol.ts).'
+      );
+    }
+
+    if (
+      !execution?.safeTx ||
+      !isAddress(execution.safeTx.to) ||
+      typeof execution.safeTx.nonce !== 'bigint' ||
+      !Array.isArray(execution.signatures) ||
+      execution.signatures.length === 0
+    ) {
+      throw new CustodyExecutionError(
+        'CUSTODY_SAFE_EXECUTION_INPUT_REQUIRED',
+        'Custody execution refused (CUSTODY_SAFE_EXECUTION_INPUT_REQUIRED): the ' +
+          'approved SafeTx and its owner SafeTx signatures are required. Custody ' +
+          'Approval signatures sign a different digest and are never forwarded ' +
+          'as SafeTx signatures; collect owner signatures over the SafeTx via ' +
+          'the Safe Protocol Kit flow and pass them in.'
+      );
+    }
+
+    // Exactly one adapter submission. If the adapter refuses, its typed
+    // error propagates and the proposal remains `approved` for a retry.
+    const result = await this.safeExecutor.executeIfThresholdMet({
+      safeTx: execution.safeTx,
+      signatures: execution.signatures,
+    });
+
+    if (!result || typeof result.hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(result.hash)) {
+      throw new CustodyExecutionError(
+        'CUSTODY_SAFE_HASH_INVALID',
+        `Custody execution refused (CUSTODY_SAFE_HASH_INVALID): Safe executor returned a malformed transaction hash: ${String(result?.hash)}`
+      );
+    }
+
+    const executionResult = { success: true, txHash: result.hash };
     await this.store.setStatus(proposalId, 'executed', executionResult);
 
     return {

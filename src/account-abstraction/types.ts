@@ -1,15 +1,19 @@
 /**
  * ERC-4337 Account Abstraction types for Abundance Protocol 2.0.
  *
- * Session keys give each robot / AI agent a scoped signing key enforced on-chain:
+ * Session keys give each robot / AI agent a scoped signing key:
  *   - max per-tx amount
  *   - UTC-day spend cap
  *   - expiry timestamp
  *   - approved target contracts (allowlist)
  *
- * These are tracked in our PostgreSQL ledger (tenant-isolated) and enforced
- * both server-side (before accepting a UserOperation) and on-chain
- * (via the smart account's validateUserOp).
+ * TRUST ASSUMPTION: these caps are enforced off-chain only — tracked in our
+ * PostgreSQL ledger (tenant-isolated) and checked server-side before
+ * accepting a UserOperation. There is no on-chain validator enforcing them
+ * yet: no `validateUserOp` session validator and no Safe transaction guard
+ * ship today (a future step), so a compromised host holding the raw session
+ * key can bypass the caps by skipping this server. See
+ * SESSION_KEY_TRUST_ASSUMPTION in `src/custody/two-of-three.ts`.
  */
 
 export type SessionKeyRole =

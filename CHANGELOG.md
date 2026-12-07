@@ -54,6 +54,16 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **Custody execution submits through the Safe adapter instead of fabricating a hash.**
+  `TwoOfThreeCustody.executeProposal` no longer returns a sha256-invented `txHash`: it calls
+  the configured `SafeProtocolAdapter.executeIfThresholdMet` exactly once with the caller-supplied
+  SafeTx and owner SafeTx signatures, returns only the adapter's hash, and throws typed
+  `CustodyExecutionError`s (`CUSTODY_SAFE_UNCONFIGURED` / `CUSTODY_SAFE_EXECUTION_INPUT_REQUIRED`)
+  when unconfigured, leaving the proposal `approved`. Custody Approval signatures are never
+  forwarded as SafeTx signatures (different digest). Session-key caps are now documented as
+  enforced off-chain only (`SESSION_KEY_TRUST_ASSUMPTION`, `docs/guides/session-keys.md`);
+  on-chain enforcement remains a future step.
+
 - **The Docker image's daemon actually starts, and its health check reports `healthy` (T-185).**
   Three bugs stacked: `dist/` was loaded as ESM although `tsc` emits CommonJS, `libp2p@2.10.0`
   publishes only an `import` condition while `tsc` rewrites `import('x')` to `require('x')`, and
