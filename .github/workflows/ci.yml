@@ -32,7 +32,7 @@ jobs:
       # ledger and audit paths; a database URL in the ambient environment changes
       # what those tests exercise. The PostgreSQL path is covered separately by
       # tests/e2e-postgres.ts after `docs/CI.md`'s migration step.
-      - name: Release gates (typecheck, tests, contracts, build, audit)
+      - name: Release gates (typecheck, contracts, tests, build, audit)
         run: |
           export PATH="$HOME/.foundry/bin:$PATH"
           node scripts/ci-local.mjs --no-audit
@@ -69,6 +69,7 @@ jobs:
       - name: Slither
         run: |
           export PATH="$HOME/.foundry/bin:$HOME/.local/bin:$PATH"
+          mkdir -p artifacts
           if ! command -v slither >/dev/null; then
             python3 -m pip install --user slither-analyzer==0.11.6
             solc-select install 0.8.24

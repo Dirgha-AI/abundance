@@ -54,6 +54,13 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **CI: the contracts gate runs before the test gate, and Slither's output directory exists.**
+  `scripts/ci-local.mjs` now runs `forge test` before `vitest run`, so the anvil suites find the
+  Foundry artifacts in `out/` on a fresh runner instead of failing with `ENOENT` in `beforeAll`
+  (`tests/erc8004/client.anvil.test.ts`). The `contracts-static` job creates `artifacts/` before
+  Slither writes `artifacts/slither.json`, so a clean analysis no longer fails on a missing
+  directory.
+
 - **Custody execution submits through the Safe adapter instead of fabricating a hash.**
   `TwoOfThreeCustody.executeProposal` no longer returns a sha256-invented `txHash`: it calls
   the configured `SafeProtocolAdapter.executeIfThresholdMet` exactly once with the caller-supplied
