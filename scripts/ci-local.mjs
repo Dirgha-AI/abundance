@@ -2,7 +2,9 @@
 /**
  * ci-local.mjs — the release gates, runnable on any machine with Node and npm.
  *
- * Runs, in order: typecheck, tests, contracts (forge test), build, audit.
+ * Runs, in order: typecheck, contracts (forge test), tests, build, audit.
+ * The contracts gate runs before the tests gate because the anvil suites read
+ * Foundry artifacts from out/, which forge test builds.
  * Prints a per-gate summary and exits non-zero if any executed blocking gate failed.
  * The audit gate reports but never fails the run.
  *
@@ -111,13 +113,6 @@ function buildGates(options) {
       run: () => ({ command: 'npm', args: ['run', 'lint'] }),
     },
     {
-      name: 'tests',
-      blocking: true,
-      // Worker count comes from vitest.config.ts (2), because each engine owns a
-      // PostgreSQL pool and PostgreSQL's connection limit, not CPU, is the cap.
-      run: () => ({ command: 'npx', args: ['vitest', 'run'] }),
-    },
-    {
       name: 'contracts',
       blocking: true,
       run: () => {
@@ -141,6 +136,13 @@ function buildGates(options) {
         }
         return { command: forge, args: ['test'] };
       },
+    },
+    {
+      name: 'tests',
+      blocking: true,
+      // Worker count comes from vitest.config.ts (2), because each engine owns a
+      // PostgreSQL pool and PostgreSQL's connection limit, not CPU, is the cap.
+      run: () => ({ command: 'npx', args: ['vitest', 'run'] }),
     },
     {
       name: 'build',
@@ -195,7 +197,7 @@ async function main() {
     return 0;
   }
 
-  const gateNames = ['typecheck', 'tests', 'contracts', 'build', 'audit'];
+  const gateNames = ['typecheck', 'contracts', 'tests', 'build', 'audit'];
   if (options.only && !gateNames.includes(options.only)) {
     console.error(`ci-local: unknown gate "${options.only}" in --only. Known gates: ${gateNames.join(', ')}`);
     return 2;
