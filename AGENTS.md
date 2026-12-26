@@ -62,6 +62,8 @@ current than any other document here. When it disagrees with a README, the audit
 | `src/db/migrations/005_payment_idempotency.sql` | Durable x402 settlement keys (`x402_payment_claims`) |
 | `contracts/AbundanceTreasuryEscrow.sol` | Escrow, splits, dual-signed caps/allowlist, hot-path cap, EIP-712 sponsor+manager payment approval, dual-signed role rotation |
 | `test/AbundanceTreasuryEscrow.t.sol` | Foundry behavioural tests |
+| `test/ConcurrentSpendStress.t.sol` | Same-block concurrent-spend stress: caps, hot-path, nonce and paymentId replay |
+| `tests/stress/` | Off-chain engine and anvil concurrent-spend stress suites |
 | `test/EscrowApproval.t.sol` | Dual-signature path: signer set, order, deadline, nonce replay, chain id |
 | `docs/research/` | The decision audit and the market analysis behind it |
 
@@ -99,7 +101,7 @@ npm run lint            # must be clean (root + web tsconfigs)
 npx vitest run          # 55 files; 567 pass, 11 skipped with DATABASE_URL set (578 pass when anvil is on PATH too)
 TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
   npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
-forge test              # 73 tests across 7 suites
+forge test              # 83 tests across 8 suites
 npx vitest run tests/invariants   # one test per § Security-critical invariant (2–3 need forge)
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts

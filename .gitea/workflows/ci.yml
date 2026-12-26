@@ -18,7 +18,7 @@ jobs:
           node -v
           npm ci --no-audit --no-fund
           npm run typecheck
-      - name: Foundry smart-contract build & test suite (73 tests)
+      - name: Foundry smart-contract build & test suite (83 tests)
         run: |
           export PATH="$HOME/.foundry/bin:/usr/local/bin:$PATH"
           forge --version

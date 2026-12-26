@@ -349,6 +349,36 @@ contract AbundanceTreasuryEscrowTest is Test {
         assertEq(token.balanceOf(worker), 50 ether);
     }
 
+    function testSamePaymentIdCannotSettleTwiceOnSingleKeyPath() public {
+        vm.prank(sponsor);
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(77)), worker, 100 ether);
+        vm.prank(manager);
+        vm.expectRevert("PAYMENT_ID_USED");
+        escrow.settleX402Payment(ENTITY, bytes32(uint256(77)), worker, 100 ether);
+        assertEq(token.balanceOf(worker), 100 ether);
+        assertEq(_utcDaySpent(), 100 ether);
+    }
+
+    function testLockTaskEscrowEnforcesHotPathCap() public {
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 digest = escrow.capChangeDigest(ENTITY, 1_000 ether, 3_000 ether, 50 ether, 46, deadline);
+        escrow.setCaps(
+            ENTITY, 1_000 ether, 3_000 ether, 50 ether, 46, deadline,
+            _sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest)
+        );
+
+        vm.prank(sponsor);
+        vm.expectRevert("EXCEEDS_HOT_PATH_CAP");
+        escrow.lockTaskEscrow(bytes32(uint256(51)), ENTITY, worker, 100 ether, block.timestamp + 1 days);
+        assertEq(_utcDaySpent(), 0);
+        assertEq(escrow.totalEscrowed(), 0);
+
+        vm.prank(sponsor);
+        escrow.lockTaskEscrow(bytes32(uint256(52)), ENTITY, worker, 50 ether, block.timestamp + 1 days);
+        assertEq(_utcDaySpent(), 50 ether);
+        assertEq(escrow.totalEscrowed(), 50 ether);
+    }
+
     function testFuzzSplitConservation(uint128 rawAmount) public {
         uint256 amount = bound(uint256(rawAmount), 3, 1_000 ether);
         uint256 workerAmount = (amount * escrow.WORKER_BPS()) / escrow.BPS_DENOMINATOR();

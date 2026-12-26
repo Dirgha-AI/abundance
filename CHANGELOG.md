@@ -70,6 +70,30 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **Concurrent spend intents are serialized per entity in the treasury engine.** `settleX402Payment`,
+  `createEscrowJob` and `runPayrollCycle` now run under a per-entity promise chain
+  (`withEntitySpendLock`). The policy check reads `dailySpentMicro` before awaits (on-chain
+  verification, session-key lookup, AP2 mandate check) and the debit happens after them, so
+  concurrent intents for the same entity could all pass the cap check and all debit: 30 concurrent
+  session-key or live-verification intents of 100 tUSD8 spent 3,184.50 against a 1,184.50 limit and
+  wrote 30 settled ledger rows for 10 resolved settlements. With the lock, the same stress settles
+  10, refuses 20, and leaves the ledger and balance consistent.
+
+- **`paymentId` is a single-use key on chain.** `AbundanceTreasuryEscrow` now records
+  `paymentIdUsed[entityId][paymentId]` on both `settleX402Payment` and
+  `settleX402PaymentWithApproval` and refuses a reused id with `PAYMENT_ID_USED`. Before, two
+  dual-signed approvals that shared a `paymentId` but carried distinct nonces both settled; the
+  nonce was the only on-chain replay key.
+
+- **`lockTaskEscrow` enforces `hotPathCap`.** A single key can no longer lock more than the
+  dual-signed hot-path ceiling in escrow; the check matches `settleX402Payment`
+  (`EXCEEDS_HOT_PATH_CAP`, reverting the recorded day spend).
+
+- **Concurrent-spend stress suites.** `test/ConcurrentSpendStress.t.sol` (same-block Foundry
+  intents, 10 tests incl. a 1,000-run fuzz), `tests/stress/anvil-concurrent-stress.test.ts`
+  (concurrent transactions on anvil, 5 tests) and `tests/stress/engine-concurrent-stress.test.ts`
+  (50-100 concurrent intents against the engine, replay registry and HTTP route, 8 scenarios).
+
 - **CI: the contracts gate runs before the test gate, and Slither's output directory exists.**
   `scripts/ci-local.mjs` now runs `forge test` before `vitest run`, so the anvil suites find the
   Foundry artifacts in `out/` on a fresh runner instead of failing with `ENOENT` in `beforeAll`

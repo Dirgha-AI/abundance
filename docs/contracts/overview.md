@@ -29,15 +29,28 @@ ceilings: worker ≤ 80%, protocol ≤ 25%, treasury ≥ 10%. The three ceilings
 |----------|--------|-------------|
 | `incorporateEntity` | Anyone (becomes sponsor) | Register an entity; manager must differ from sponsor |
 | `setKillSwitch` | Sponsor **or** manager | Dual-control: both must approve within 1 day |
-| `setPayeeAllowlist` | Sponsor or manager | Add/remove an allowlisted payee |
+| `setPayeeAllowlist` | Sponsor + manager (EIP-712) | Add/remove an allowlisted payee |
 | `setCaps` | Sponsor + manager (EIP-712) | Change per-tx, daily and hot-path caps |
 | `setEntitySplit` | Sponsor + manager (EIP-712) | Change the entity's split inside the immutable ceilings |
-| `settleX402Payment` | Sponsor or manager | Enforce caps + allowlist, transfer tUSD8 |
-| `lockTaskEscrow` | Sponsor or manager | Lock funds for a job; adds to `escrowedByEntity` |
+| `settleX402Payment` | Sponsor or manager | Enforce caps, hot-path ceiling, allowlist and single-use `paymentId`; transfer tUSD8 |
+| `settleX402PaymentWithApproval` | Sponsor + manager (EIP-712) | Dual-signed settlement; single-use nonce and `paymentId`; same caps and allowlist |
+| `lockTaskEscrow` | Sponsor or manager | Lock funds for a job (bounded by `hotPathCap`); adds to `escrowedByEntity` |
 | `settleTaskEscrow` | Payer / sponsor / manager; a disputed job only the manager | Split the job by the entity's policy |
 | `raiseDispute` | Payer or worker | Freeze the job |
 | `refundEscrow` | Payer or sponsor; a disputed job only the manager | Return funds after dispute/timeout |
 | `solvency` | Anyone (view) | `(tokenBalance, obligations, solvent)` from `tUSD8.balanceOf(this)` vs `totalEscrowed` |
+
+## Replay protection
+
+Two single-use keys are enforced on chain per entity:
+
+- **Nonce** (`approvalNonceUsed[entityId][nonce]`) — every dual-signed approval (payment, allowlist,
+  caps, split, role rotation) consumes its nonce once; a replay reverts `NONCE_USED`.
+- **`paymentId`** (`paymentIdUsed[entityId][paymentId]`) — a payment id settles at most once across
+  both `settleX402Payment` and `settleX402PaymentWithApproval`; a reuse reverts `PAYMENT_ID_USED`.
+
+The HTTP x402 route additionally reserves V1 `paymentId` and V2 payer+nonce keys in the off-chain
+replay registry (`src/payments/x402-replay.ts`) before the engine runs.
 
 ## Solvency accounting
 
@@ -67,7 +80,10 @@ A single party alone can never toggle the kill switch.
 
 ## Tests
 
-`test/AbundanceTreasuryEscrow.t.sol` — 17 Foundry tests: caps, dual-control, split conservation via a
-1000-run fuzz, dispute/refund-once, allowlist, per-entity solvency, and the dual-signed
-`setEntitySplit` ceilings. `test/EscrowApproval.t.sol` covers the EIP-712 approval path. Run with
+`test/AbundanceTreasuryEscrow.t.sol` — 19 Foundry tests: caps, hot-path ceiling on both single-key
+paths, single-use `paymentId`, dual-control, split conservation via a 1000-run fuzz,
+dispute/refund-once, allowlist, per-entity solvency, and the dual-signed `setEntitySplit` ceilings.
+`test/EscrowApproval.t.sol` covers the EIP-712 approval path (14 tests, including `paymentId`
+reuse across distinct nonces). `test/ConcurrentSpendStress.t.sol` runs same-block concurrent
+intents against the caps, nonce and `paymentId` (10 tests, including a 1,000-run fuzz). Run with
 `forge test`.

@@ -237,4 +237,35 @@ contract EscrowApprovalTest is Test {
             _sig(MANAGER_PK, digest)
         );
     }
+
+    function testSamePaymentIdWithDistinctNoncesIsRefused() public {
+        bytes32 digest = _digest(DEADLINE);
+        _settle(_sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest), DEADLINE);
+
+        uint256 nextNonce = NONCE + 1;
+        bytes32 nextDigest = escrow.paymentApprovalDigest(ENTITY, PAYMENT_ID, worker, AMOUNT, nextNonce, DEADLINE);
+        vm.prank(sponsor);
+        vm.expectRevert("PAYMENT_ID_USED");
+        escrow.settleX402PaymentWithApproval(
+            ENTITY,
+            PAYMENT_ID,
+            worker,
+            AMOUNT,
+            nextNonce,
+            DEADLINE,
+            _sig(SPONSOR_PK, nextDigest),
+            _sig(MANAGER_PK, nextDigest)
+        );
+        assertEq(token.balanceOf(worker), AMOUNT);
+    }
+
+    function testSamePaymentIdIsRefusedOnTheSingleKeyPathAfterApproval() public {
+        bytes32 digest = _digest(DEADLINE);
+        _settle(_sig(SPONSOR_PK, digest), _sig(MANAGER_PK, digest), DEADLINE);
+
+        vm.prank(sponsor);
+        vm.expectRevert("PAYMENT_ID_USED");
+        escrow.settleX402Payment(ENTITY, PAYMENT_ID, worker, AMOUNT);
+        assertEq(token.balanceOf(worker), AMOUNT);
+    }
 }
