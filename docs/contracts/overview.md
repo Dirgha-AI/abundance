@@ -52,6 +52,16 @@ Two single-use keys are enforced on chain per entity:
 The HTTP x402 route additionally reserves V1 `paymentId` and V2 payer+nonce keys in the off-chain
 replay registry (`src/payments/x402-replay.ts`) before the engine runs.
 
+## Concurrent spend intents (off-chain engine)
+
+The treasury engine serializes spend intents per entity with an in-process promise chain
+(`withEntitySpendLock` in `src/bank/engine.ts`), so concurrent `settleX402Payment`,
+`createEscrowJob` and `runPayrollCycle` calls for the same entity cannot all pass the daily-cap
+check before an await and all debit. The lock is **per process**: two daemon replicas sharing one
+PostgreSQL database are not serialized by it, and the entity daily cap is still read from the
+in-memory entity record. Running more than one spending replica needs a database-level reservation
+or a single-writer topology.
+
 ## Solvency accounting
 
 `lockTaskEscrow` adds the amount to `escrowedByEntity[entityId]` and to `totalEscrowed`;

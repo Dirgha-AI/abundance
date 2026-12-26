@@ -70,6 +70,16 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Fixed
 
+- **Payroll concurrency stress and review follow-ups.** `tests/stress/engine-concurrent-stress.ts` adds
+  scenario S8: `runPayrollCycle` racing 10 direct x402 settles on the same 600 tUSD8 daily remainder
+  (the pre-loop session-key awaits sit between the policy read and the debit). With the per-entity
+  lock the payroll run settles 3 schedules (555 tUSD8), the 10 settles are blocked, the day total
+  stays under the limit and the ledger matches the resolved operations. Also corrects the test
+  counts in `AGENTS.md` and the gitea/forgejo workflow labels (87 Foundry tests across 8 suites;
+  88 vitest files, 853 pass, 55 skipped without `DATABASE_URL`), notes in
+  `docs/contracts/overview.md` that the engine lock is per process (not a distributed lock), and
+  fixes the anvil stress test's output-path comment and its dead `forge build` fallback.
+
 - **Concurrent spend intents are serialized per entity in the treasury engine.** `settleX402Payment`,
   `createEscrowJob` and `runPayrollCycle` now run under a per-entity promise chain
   (`withEntitySpendLock`). The policy check reads `dailySpentMicro` before awaits (on-chain

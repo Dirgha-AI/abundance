@@ -7,7 +7,7 @@
  * concurrently and they land in the same block (or the next one). The test
  * records how many settled, how many reverted, the block distribution, and
  * whether any cap was breached. Evidence is written to
- * results/anvil-concurrent-stress.json.
+ * artifacts/proof-pack/anvil-concurrent-stress.json (override with PROOF_PACK_OUTPUT).
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -355,9 +355,6 @@ describe.skipIf(!hasAnvil())('concurrent-spend stress — anvil', () => {
   }
 
   beforeAll(async () => {
-    if (!existsSync(resolve(repoRoot, ESCROW_ARTIFACT))) {
-      throw new Error(`Missing ${ESCROW_ARTIFACT}; run forge test first`);
-    }
     escrowAbi = readArtifact(ESCROW_ARTIFACT).abi;
     escrowBytecode = readArtifact(ESCROW_ARTIFACT).bytecode;
     tokenAbi = readArtifact(TOKEN_ARTIFACT).abi;
