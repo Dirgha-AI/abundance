@@ -23,6 +23,14 @@ export interface AutonomousEntity {
   perTxLimitMicro: number;
   killSwitchActive: boolean;
   enforceAllowlist: boolean;
+  /** Funds held for open job escrow reservations (not available to spend). */
+  reservedMicro?: number;
+  /** Funds held for in-flight job settlements whose rail result is not yet confirmed. */
+  pendingMicro?: number;
+  /** Incremented whenever the spending policy changes; approvals bind this revision. */
+  policyRevision?: number;
+  /** Explicit wallet mandate allowing auto-release when a requester review expires. */
+  allowAutoReleaseOnReviewExpiry?: boolean;
   /**
    * S5 — require a signed AP2 mandate on every x402 settlement. When true, a
    * payment without a valid, covering mandate is blocked before the debit.
@@ -152,7 +160,7 @@ export interface LedgerTransaction {
   agentId: string;
   agentName: string;
   direction: 'outbound' | 'inbound' | 'escrow_lock' | 'escrow_settle' | 'refund';
-  protocol: 'x402' | 'escrow_70_20_10' | 'payroll' | 'capital_deposit' | 'bounty_earn';
+  protocol: 'x402' | 'escrow_70_20_10' | 'job_escrow' | 'payroll' | 'capital_deposit' | 'bounty_earn';
   amountMicro: number;
   counterparty: string;
   counterpartyAddress: string;
@@ -218,3 +226,92 @@ export const AEVUM_NETWORK = {
   tusd8Contract: '0x456569838f1d43009A91ebA4263147Afd7233483' as `0x${string}`,
   tusd8Decimals: 6,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Job escrow wallet records (src/orders/escrow.ts wraps these)
+// ---------------------------------------------------------------------------
+
+export interface JobWalletBalance {
+  walletId: string;
+  currency: string;
+  availableMicro: number;
+  reservedMicro: number;
+  pendingMicro: number;
+  asOf: string;
+}
+
+export interface JobWalletPolicyView {
+  walletId: string;
+  ownerPrincipalId: string;
+  currency: string;
+  approvalPolicyId: string;
+  policyRevision: number;
+  killSwitchActive: boolean;
+  perTransactionLimitMinor: string;
+  dailyLimitMinor: string;
+  dailySpentMinor: string;
+  enforceAllowlist: boolean;
+  allowlistedBeneficiaries: string[];
+  approverIds: string[];
+  fundingApprovalsRequired: number;
+  releaseApprovalsRequired: number;
+  approvalThresholdMinor: string;
+  allowAutoReleaseOnReviewExpiry: boolean;
+}
+
+export interface JobWalletAllocation {
+  beneficiaryId: string;
+  walletId: string;
+  role: string;
+  amountMicro: number;
+}
+
+export type JobWalletOperationStatus = 'succeeded' | 'failed' | 'pending' | 'unknown';
+export type JobWalletExternalState = 'not-applicable' | 'pending' | 'confirmed' | 'failed' | 'unknown';
+
+export interface JobWalletOperationRecord {
+  operationKey: string;
+  kind: 'reserve' | 'release' | 'refund';
+  status: JobWalletOperationStatus;
+  entityId: string;
+  jobId: string;
+  milestoneId: string | null;
+  reservationRef: string | null;
+  amountMicro: number;
+  currency: string;
+  allocations: JobWalletAllocation[];
+  transactionRefs: string[];
+  externalRef: string | null;
+  externalState: JobWalletExternalState;
+  reason: string | null;
+  code: string | null;
+  balanceAfter: JobWalletBalance | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobReservationRecord {
+  reservationRef: string;
+  entityId: string;
+  jobId: string;
+  amountMicro: number;
+  currency: string;
+  releasedMicro: number;
+  refundedMicro: number;
+  pendingMicro: number;
+  remainingMicro: number;
+  status: 'reserved' | 'partially-released' | 'released' | 'partially-refunded' | 'refunded';
+  transactionRefs: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export class JobWalletError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = 'JobWalletError';
+  }
+}
