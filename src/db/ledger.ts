@@ -12,6 +12,7 @@ export type LedgerDirection = 'debit' | 'credit';
 export type LedgerTxType =
   | 'x402'
   | 'escrow_70_20_10'
+  | 'job_escrow'
   | 'payroll'
   | 'capital_deposit'
   | 'bounty_earn'

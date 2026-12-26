@@ -30,6 +30,22 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ### Added
 
+- **Orders module — Phase 0–1 order-and-payment system of record** (`src/orders/`,
+  `src/routes/orders.ts`, `docs/ORDERS.md`): pinned `dirgha.job.v1` validator with
+  zero-rake enforcement (platform fee 0, beneficiary-only allocations summing exactly
+  to the accepted amount, third-party costs separate); RFC 8785 canonical JSON,
+  strict parsing and Ed25519-signed bids/approvals; event-sourced store with
+  hash-chained events, replay and optional JSONL log; explicit job/funds/execution/
+  milestone state machines; escrow reservations, partial releases, refunds and
+  scoped dispute resolutions over the existing bank ledger (`protocol: 'job_escrow'`)
+  with deterministic wallet operation keys for crash safety and pending/unknown
+  reconciliation; approval binding to action, amount, beneficiaries, wallet, terms
+  digest and wallet policy revision (dual control, replay/forgery/expiry/stale-policy
+  refusal, model approvers forbidden); public/private projection separation with
+  allowlisted public events; receipt bundles separating execution from financial
+  evidence; typed HTTP service at `/api/v1/jobs`, `/api/v1/operations` and
+  `/api/v1/public/*`; 111 tests under `tests/orders/`.
+
 - **Encrypted-file signer** (`src/wallet/file-signer.ts`, E0.2): the CLI/dev
   `WalletSigner` backend — scrypt + AES-256-GCM key file (0o600), wrong-passphrase and
   tamper indistinguishable by design, generation round-trip asserted. Production paths

@@ -6,6 +6,9 @@ import type { HardwareCapabilities } from './hardware.js';
 import { registerDaemonRoutes } from './handlers.js';
 import { AbundanceBankEngine } from '../bank/engine.js';
 import { createBankRouter } from '../routes/bank.js';
+import { createOrdersRouter } from '../routes/orders.js';
+import { createBankOrderService } from '../orders/service.js';
+import { OrderStore } from '../orders/store.js';
 import { BankAuthService } from '../bank/auth.js';
 import { info, error } from '../utils/logger.js';
 import { metricsMiddleware, metricsEndpoint } from '../middleware/metrics.js';
@@ -147,6 +150,21 @@ export function createDaemonApp(services: CoreServices, meta: DaemonMeta): Hono 
       // example settles locally. Production keeps the secure defaults.
       { allowClientSandbox: process.env.NODE_ENV !== 'production' }
     )
+  );
+
+  // Mount the order-and-payment system of record (/api/v1/jobs, /api/v1/public/jobs).
+  // The order store is in-memory per daemon; money movements go through the same
+  // bank engine and ledger as the rest of Abundance.
+  const orderService = createBankOrderService(bank, { store: new OrderStore() });
+  app.route(
+    '/',
+    createOrdersRouter({
+      service: orderService,
+      authenticate: (c) => {
+        const session = auth.verifyBearerToken(c.req.header('authorization'));
+        return session ? { principalId: session.sub } : null;
+      },
+    })
   );
 
   // Mount existing daemon routes (/health, /peers, /tasks, /balance, /stake, /v1/chat/completions, /vm/*, /code/*, /governance/*)

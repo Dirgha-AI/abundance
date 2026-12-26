@@ -30,11 +30,17 @@ import { authorizeSpend, policyEvidence } from '../policy/cedar.js';
 import type { CumulativeBudgetRule } from '../policy/cedar.js';
 import {
   AEVUM_NETWORK,
+  JobWalletError,
   type AgentPassport,
   type AuditEvent,
   type AutonomousEntity,
   type EscrowJob,
   type EscrowSplit,
+  type JobReservationRecord,
+  type JobWalletAllocation,
+  type JobWalletBalance,
+  type JobWalletOperationRecord,
+  type JobWalletPolicyView,
   type LedgerTransaction,
   type MarketCategory,
   type MarketListing,
@@ -148,6 +154,10 @@ export class AbundanceBankEngine {
   private pendingChallenges = new Map<string, X402Challenge>();
   private ledger: LedgerTransaction[] = [];
   private auditLog: AuditEvent[] = [];
+  /** Job escrow reservations and idempotent wallet operations (src/orders/escrow.ts). */
+  private jobReservations = new Map<string, JobReservationRecord>();
+  private jobWalletOperations = new Map<string, JobWalletOperationRecord>();
+  private jobReservationByJob = new Map<string, string>();
 
   /** Durable PostgreSQL double-entry ledger (used when DATABASE_URL/NEON_DATABASE_URL is set). */
   private readonly dbLedger = new LedgerService();
@@ -2089,6 +2099,7 @@ export class AbundanceBankEngine {
         '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
         '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
       ],
+      policyRevision: 0,
       createdAt: new Date().toISOString(),
     };
 
@@ -2163,6 +2174,8 @@ export class AbundanceBankEngine {
       requirePaymentMandate?: boolean;
       addAllowlistPayee?: string;
       depositTusd8?: number;
+      approverSet?: { id?: string; members: string[]; quorum: number; thresholdMicro?: number };
+      allowAutoReleaseOnReviewExpiry?: boolean;
     },
     authSession?: EnterpriseAuthSession | null
   ): Promise<AutonomousEntity> {
@@ -2223,6 +2236,19 @@ export class AbundanceBankEngine {
         entity.allowlistedPayees.push(patch.addAllowlistPayee);
       }
     }
+    if (patch.approverSet) {
+      entity.approverSets = [
+        {
+          id: patch.approverSet.id ?? `approvers_${entity.id}`,
+          members: [...patch.approverSet.members],
+          quorum: patch.approverSet.quorum,
+          thresholdMicro: patch.approverSet.thresholdMicro ?? 0,
+        },
+      ];
+    }
+    if (typeof patch.allowAutoReleaseOnReviewExpiry === 'boolean') {
+      entity.allowAutoReleaseOnReviewExpiry = patch.allowAutoReleaseOnReviewExpiry;
+    }
     if (typeof patch.depositTusd8 === 'number' && patch.depositTusd8 > 0) {
       const addMicro = toMicroTusd8(patch.depositTusd8);
       entity.tusd8BalanceMicro += addMicro;
@@ -2259,6 +2285,19 @@ export class AbundanceBankEngine {
         counterparty: entity.sponsoringMember,
         counterpartyAddr: entity.windDownBeneficiary,
       });
+    }
+
+    const policyChanged =
+      typeof patch.killSwitchActive === 'boolean' ||
+      typeof patch.perTxLimitTusd8 === 'number' ||
+      typeof patch.dailySpendLimitTusd8 === 'number' ||
+      typeof patch.enforceAllowlist === 'boolean' ||
+      typeof patch.requirePaymentMandate === 'boolean' ||
+      typeof patch.addAllowlistPayee === 'string' ||
+      patch.approverSet !== undefined ||
+      typeof patch.allowAutoReleaseOnReviewExpiry === 'boolean';
+    if (policyChanged) {
+      entity.policyRevision = (entity.policyRevision ?? 0) + 1;
     }
 
     return entity;
@@ -2520,5 +2559,1157 @@ export class AbundanceBankEngine {
       input.trustedThirdPartyAddress,
       input.backupGuardianAddress
     );
+  }
+
+  // ===================================================================
+  // Job escrow wallet operations (src/orders/escrow.ts)
+  //
+  // These methods are the wallet side of the order protocol: they move
+  // available -> reserved -> pending -> beneficiary/available, record the
+  // movement once in the existing ledger (no second ledger), and keep
+  // idempotent operation records so a retried or crashed order operation
+  // never double-reserves, double-releases or double-refunds.
+  // ===================================================================
+
+  hasEntity(entityId: string): boolean {
+    return this.entities.has(entityId);
+  }
+
+  getJobWalletBalance(entityId: string): JobWalletBalance {
+    const entity = this.getEntity(entityId);
+    return {
+      walletId: entity.id,
+      currency: 'tusd8_micro',
+      availableMicro: entity.tusd8BalanceMicro,
+      reservedMicro: entity.reservedMicro ?? 0,
+      pendingMicro: entity.pendingMicro ?? 0,
+      asOf: new Date().toISOString(),
+    };
+  }
+
+  getJobWalletPolicy(entityId: string): JobWalletPolicyView {
+    const entity = this.getEntity(entityId);
+    const set = entity.approverSets?.[0];
+    const approverIds = set ? [...set.members] : [entity.managerAgentId];
+    const quorum = set ? Math.max(1, set.quorum) : 1;
+    return {
+      walletId: entity.id,
+      ownerPrincipalId: entity.managerAgentId,
+      currency: 'tusd8_micro',
+      approvalPolicyId: `apol_${entity.id}`,
+      policyRevision: entity.policyRevision ?? 0,
+      killSwitchActive: entity.killSwitchActive,
+      perTransactionLimitMinor: String(entity.perTxLimitMicro),
+      dailyLimitMinor: String(entity.dailySpendLimitMicro),
+      dailySpentMinor: String(entity.dailySpentMicro),
+      enforceAllowlist: entity.enforceAllowlist,
+      allowlistedBeneficiaries: [...entity.allowlistedPayees],
+      approverIds,
+      fundingApprovalsRequired: quorum,
+      releaseApprovalsRequired: quorum,
+      approvalThresholdMinor: set ? String(set.thresholdMicro) : '0',
+      allowAutoReleaseOnReviewExpiry: entity.allowAutoReleaseOnReviewExpiry ?? false,
+    };
+  }
+
+  getJobReservation(reservationRef: string): JobReservationRecord | null {
+    const reservation = this.jobReservations.get(reservationRef);
+    return reservation ? structuredClone(reservation) : null;
+  }
+
+  findJobWalletOperation(operationKey: string): JobWalletOperationRecord | null {
+    const operation = this.jobWalletOperations.get(operationKey);
+    return operation ? structuredClone(operation) : null;
+  }
+
+  private failJobWalletOperation(input: {
+    operationKey: string;
+    kind: 'reserve' | 'release' | 'refund';
+    entityId: string;
+    jobId: string;
+    milestoneId: string | null;
+    reservationRef: string | null;
+    amountMicro: number;
+    currency: string;
+    allocations: JobWalletAllocation[];
+    code: string;
+    reason: string;
+  }): JobWalletOperationRecord {
+    const now = new Date().toISOString();
+    const record: JobWalletOperationRecord = {
+      operationKey: input.operationKey,
+      kind: input.kind,
+      status: 'failed',
+      entityId: input.entityId,
+      jobId: input.jobId,
+      milestoneId: input.milestoneId,
+      reservationRef: input.reservationRef,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      allocations: input.allocations,
+      transactionRefs: [],
+      externalRef: null,
+      externalState: input.kind === 'reserve' ? 'not-applicable' : 'failed',
+      reason: input.reason,
+      code: input.code,
+      balanceAfter: this.entities.has(input.entityId) ? this.getJobWalletBalance(input.entityId) : null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobWalletOperations.set(input.operationKey, record);
+    return structuredClone(record);
+  }
+
+  failJobOperation(input: {
+    operationKey: string;
+    kind: 'reserve' | 'release' | 'refund';
+    entityId: string;
+    jobId: string;
+    milestoneId: string | null;
+    reservationRef: string | null;
+    amountMicro: number;
+    currency: string;
+    allocations?: JobWalletAllocation[];
+    reason: string;
+    code: string;
+  }): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(input.operationKey);
+    if (existing) return structuredClone(existing);
+    return this.failJobWalletOperation({ ...input, allocations: input.allocations ?? [] });
+  }
+
+  reserveJobFunds(input: {
+    operationKey: string;
+    entityId: string;
+    jobId: string;
+    amountMicro: number;
+    currency: string;
+    beneficiaryIds: string[];
+    beneficiaryWallets: string[];
+    description?: string;
+  }): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(input.operationKey);
+    if (existing) {
+      if (
+        existing.kind !== 'reserve' ||
+        existing.entityId !== input.entityId ||
+        existing.jobId !== input.jobId ||
+        existing.amountMicro !== input.amountMicro ||
+        existing.currency !== input.currency
+      ) {
+        throw new JobWalletError(
+          'IDEMPOTENCY_KEY_REUSED',
+          `Wallet operation key ${input.operationKey} was already used with a different payload`
+        );
+      }
+      return structuredClone(existing);
+    }
+    const now = new Date().toISOString();
+    const fail = (code: string, reason: string): JobWalletOperationRecord =>
+      this.failJobWalletOperation({
+        operationKey: input.operationKey,
+        kind: 'reserve',
+        entityId: input.entityId,
+        jobId: input.jobId,
+        milestoneId: null,
+        reservationRef: null,
+        amountMicro: input.amountMicro,
+        currency: input.currency,
+        allocations: [],
+        code,
+        reason,
+      });
+    const entity = this.entities.get(input.entityId);
+    if (!entity) return fail('WALLET_NOT_FOUND', `Wallet ${input.entityId} not found`);
+    if (input.currency !== 'tusd8_micro') {
+      return fail('CURRENCY_MISMATCH', `Wallet ${input.entityId} settles in tusd8_micro, not ${input.currency}`);
+    }
+    if (!Number.isSafeInteger(input.amountMicro) || input.amountMicro <= 0) {
+      return fail('INVALID_AMOUNT', 'Reservation amount must be a positive integer in micro units');
+    }
+    if (
+      input.beneficiaryIds.length === 0 ||
+      input.beneficiaryIds.length !== input.beneficiaryWallets.length
+    ) {
+      return fail('INVALID_ALLOCATION', 'Beneficiary IDs and wallets must be non-empty and aligned');
+    }
+    for (const walletId of input.beneficiaryWallets) {
+      if (!this.entities.has(walletId)) {
+        return fail('UNKNOWN_BENEFICIARY_WALLET', `Beneficiary wallet ${walletId} not found`);
+      }
+    }
+    // Crash safety: one active reservation per job, even if a retry uses a new key.
+    const existingRef = this.jobReservationByJob.get(input.jobId);
+    if (existingRef) {
+      const res = this.jobReservations.get(existingRef)!;
+      if (
+        res.entityId === input.entityId &&
+        res.amountMicro === input.amountMicro &&
+        res.currency === input.currency
+      ) {
+        const record: JobWalletOperationRecord = {
+          operationKey: input.operationKey,
+          kind: 'reserve',
+          status: 'succeeded',
+          entityId: input.entityId,
+          jobId: input.jobId,
+          milestoneId: null,
+          reservationRef: res.reservationRef,
+          amountMicro: input.amountMicro,
+          currency: input.currency,
+          allocations: [],
+          transactionRefs: [...res.transactionRefs],
+          externalRef: null,
+          externalState: 'not-applicable',
+          reason: null,
+          code: null,
+          balanceAfter: this.getJobWalletBalance(input.entityId),
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.jobWalletOperations.set(input.operationKey, record);
+        return structuredClone(record);
+      }
+      return fail('JOB_ALREADY_RESERVED', `Job ${input.jobId} already has reservation ${existingRef}`);
+    }
+    const checks: PolicyCheckResult[] = [];
+    const killOk = !entity.killSwitchActive;
+    checks.push({
+      rule: 'Emergency Kill Switch',
+      passed: killOk,
+      detail: killOk ? 'Disarmed' : 'ACTIVE — job funding frozen',
+    });
+    const perTxOk = input.amountMicro <= entity.perTxLimitMicro;
+    checks.push({
+      rule: 'Per-Transaction Cap',
+      passed: perTxOk,
+      detail: `${input.amountMicro} <= ${entity.perTxLimitMicro} micro-tUSD8`,
+    });
+    const committed =
+      entity.dailySpentMicro +
+      (entity.reservedMicro ?? 0) +
+      (entity.pendingMicro ?? 0) +
+      input.amountMicro;
+    const dailyOk = committed <= entity.dailySpendLimitMicro;
+    checks.push({
+      rule: 'Daily Spend Cap',
+      passed: dailyOk,
+      detail: `${committed} / ${entity.dailySpendLimitMicro} micro-tUSD8 (includes reserved and pending)`,
+    });
+    const balanceOk = entity.tusd8BalanceMicro >= input.amountMicro;
+    checks.push({
+      rule: 'Treasury Solvency',
+      passed: balanceOk,
+      detail: `Available ${entity.tusd8BalanceMicro} micro-tUSD8`,
+    });
+    let allowlistOk = true;
+    if (entity.enforceAllowlist) {
+      for (const walletId of input.beneficiaryWallets) {
+        const beneficiary = this.entities.get(walletId)!;
+        const allowed = entity.allowlistedPayees.some(
+          (p) =>
+            p.toLowerCase() === beneficiary.treasuryAddress.toLowerCase() ||
+            p.toLowerCase() === beneficiary.id.toLowerCase()
+        );
+        if (!allowed) {
+          allowlistOk = false;
+          break;
+        }
+      }
+    }
+    checks.push({
+      rule: 'Beneficiary Allowlist',
+      passed: allowlistOk,
+      detail: allowlistOk ? 'Beneficiaries permitted' : 'Beneficiary wallet not in strict allowlist',
+    });
+    const failedCheck = checks.find((c) => !c.passed);
+    if (failedCheck) {
+      const code =
+        failedCheck.rule === 'Emergency Kill Switch'
+          ? 'KILL_SWITCH_ACTIVE'
+          : failedCheck.rule === 'Per-Transaction Cap'
+            ? 'PER_TX_CAP_EXCEEDED'
+            : failedCheck.rule === 'Daily Spend Cap'
+              ? 'DAILY_CAP_EXCEEDED'
+              : failedCheck.rule === 'Treasury Solvency'
+                ? 'INSUFFICIENT_FUNDS'
+                : 'ALLOWLIST_VIOLATION';
+      return fail(code, `${failedCheck.rule}: ${failedCheck.detail}`);
+    }
+    const reservationRef = `resv_${randomUUID()}`;
+    entity.tusd8BalanceMicro -= input.amountMicro;
+    entity.reservedMicro = (entity.reservedMicro ?? 0) + input.amountMicro;
+    const txId = `tx-${randomUUID().slice(0, 8)}`;
+    const txHash = makeSyntheticTxHash(`job-reserve-${reservationRef}`);
+    const reservation: JobReservationRecord = {
+      reservationRef,
+      entityId: entity.id,
+      jobId: input.jobId,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      releasedMicro: 0,
+      refundedMicro: 0,
+      pendingMicro: 0,
+      remainingMicro: input.amountMicro,
+      status: 'reserved',
+      transactionRefs: [txId],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobReservations.set(reservationRef, reservation);
+    this.jobReservationByJob.set(input.jobId, reservationRef);
+    const tx: LedgerTransaction = {
+      id: txId,
+      entityId: entity.id,
+      agentId: entity.managerAgentId,
+      agentName: 'Job Escrow',
+      direction: 'escrow_lock',
+      protocol: 'job_escrow',
+      amountMicro: input.amountMicro,
+      counterparty: input.beneficiaryIds.join(', '),
+      counterpartyAddress: input.beneficiaryWallets[0] ?? '',
+      description: input.description ?? `Reserved for job ${input.jobId}`,
+      status: 'settled',
+      settlementMode: 'sandbox',
+      txHash,
+      policyChecks: checks,
+      timestamp: now,
+    };
+    this.ledger.unshift(tx);
+    this.recordAudit(
+      entity.id,
+      'Job Escrow',
+      'JOB_FUNDS_RESERVED',
+      'allowed',
+      `Reserved ${formatTusd8(input.amountMicro)} tUSD8 for job ${input.jobId} (${reservationRef}).`
+    );
+    void this.recordJobLedgerTx({
+      transactionId: txId,
+      entityId: entity.id,
+      description: tx.description,
+      entries: [
+        {
+          entityId: entity.id,
+          direction: 'debit',
+          amountMicro: input.amountMicro,
+          counterparty: input.beneficiaryIds.join(', '),
+          counterpartyAddr: input.beneficiaryWallets[0],
+          idempotencyKey: `job-reserve:${input.operationKey}:debit`,
+        },
+        {
+          entityId: `escrow:${reservationRef}`,
+          direction: 'credit',
+          amountMicro: input.amountMicro,
+          counterparty: input.beneficiaryIds.join(', '),
+          counterpartyAddr: input.beneficiaryWallets[0],
+          idempotencyKey: `job-reserve:${input.operationKey}:credit`,
+        },
+      ],
+    });
+    const record: JobWalletOperationRecord = {
+      operationKey: input.operationKey,
+      kind: 'reserve',
+      status: 'succeeded',
+      entityId: entity.id,
+      jobId: input.jobId,
+      milestoneId: null,
+      reservationRef,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      allocations: [],
+      transactionRefs: [txId],
+      externalRef: null,
+      externalState: 'not-applicable',
+      reason: null,
+      code: null,
+      balanceAfter: this.getJobWalletBalance(entity.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobWalletOperations.set(input.operationKey, record);
+    return structuredClone(record);
+  }
+
+  validateJobRelease(input: {
+    entityId: string;
+    reservationRef: string;
+    jobId: string;
+    milestoneId: string;
+    amountMicro: number;
+    currency: string;
+    allocations: JobWalletAllocation[];
+  }): { ok: true } | { ok: false; code: string; reason: string } {
+    const entity = this.entities.get(input.entityId);
+    if (!entity) return { ok: false, code: 'WALLET_NOT_FOUND', reason: `Wallet ${input.entityId} not found` };
+    const reservation = this.jobReservations.get(input.reservationRef);
+    if (!reservation) {
+      return { ok: false, code: 'RESERVATION_NOT_FOUND', reason: `Reservation ${input.reservationRef} not found` };
+    }
+    if (reservation.entityId !== input.entityId || reservation.jobId !== input.jobId) {
+      return { ok: false, code: 'RESERVATION_MISMATCH', reason: 'Reservation does not belong to this wallet and job' };
+    }
+    if (reservation.currency !== input.currency) {
+      return { ok: false, code: 'CURRENCY_MISMATCH', reason: `Reservation currency ${reservation.currency} != ${input.currency}` };
+    }
+    if (!Number.isSafeInteger(input.amountMicro) || input.amountMicro <= 0) {
+      return { ok: false, code: 'INVALID_AMOUNT', reason: 'Release amount must be a positive integer in micro units' };
+    }
+    if (reservation.remainingMicro < input.amountMicro) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_RESERVED',
+        reason: `Reservation remaining ${reservation.remainingMicro} < release ${input.amountMicro}`,
+      };
+    }
+    if (input.allocations.length === 0) {
+      return { ok: false, code: 'INVALID_ALLOCATION', reason: 'At least one beneficiary allocation is required' };
+    }
+    let allocationTotal = 0;
+    for (const alloc of input.allocations) {
+      if (!Number.isSafeInteger(alloc.amountMicro) || alloc.amountMicro <= 0) {
+        return { ok: false, code: 'INVALID_ALLOCATION', reason: 'Allocation amounts must be positive integers' };
+      }
+      if (['platform', 'protocol', 'treasury', 'fee', 'rake'].includes(alloc.role)) {
+        return { ok: false, code: 'PLATFORM_ALLOCATION_FORBIDDEN', reason: `Allocation role ${alloc.role} is not a beneficiary role` };
+      }
+      if (!this.entities.has(alloc.walletId)) {
+        return { ok: false, code: 'UNKNOWN_BENEFICIARY_WALLET', reason: `Beneficiary wallet ${alloc.walletId} not found` };
+      }
+      allocationTotal += alloc.amountMicro;
+    }
+    if (allocationTotal !== input.amountMicro) {
+      return {
+        ok: false,
+        code: 'ALLOCATION_SUM_MISMATCH',
+        reason: `Allocations sum to ${allocationTotal} but the release amount is ${input.amountMicro}`,
+      };
+    }
+    if (entity.killSwitchActive) {
+      return { ok: false, code: 'KILL_SWITCH_ACTIVE', reason: 'Emergency Kill Switch is active — job settlement blocked' };
+    }
+    return { ok: true };
+  }
+
+  validateJobRefund(input: {
+    entityId: string;
+    reservationRef: string;
+    jobId: string;
+    milestoneId: string | null;
+    amountMicro: number;
+    currency: string;
+  }): { ok: true } | { ok: false; code: string; reason: string } {
+    const entity = this.entities.get(input.entityId);
+    if (!entity) return { ok: false, code: 'WALLET_NOT_FOUND', reason: `Wallet ${input.entityId} not found` };
+    const reservation = this.jobReservations.get(input.reservationRef);
+    if (!reservation) {
+      return { ok: false, code: 'RESERVATION_NOT_FOUND', reason: `Reservation ${input.reservationRef} not found` };
+    }
+    if (reservation.entityId !== input.entityId || reservation.jobId !== input.jobId) {
+      return { ok: false, code: 'RESERVATION_MISMATCH', reason: 'Reservation does not belong to this wallet and job' };
+    }
+    if (reservation.currency !== input.currency) {
+      return { ok: false, code: 'CURRENCY_MISMATCH', reason: `Reservation currency ${reservation.currency} != ${input.currency}` };
+    }
+    if (!Number.isSafeInteger(input.amountMicro) || input.amountMicro <= 0) {
+      return { ok: false, code: 'INVALID_AMOUNT', reason: 'Refund amount must be a positive integer in micro units' };
+    }
+    if (reservation.remainingMicro < input.amountMicro) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_RESERVED',
+        reason: `Reservation remaining ${reservation.remainingMicro} < refund ${input.amountMicro}`,
+      };
+    }
+    return { ok: true };
+  }
+
+  releaseJobFunds(input: {
+    operationKey: string;
+    entityId: string;
+    reservationRef: string;
+    jobId: string;
+    milestoneId: string;
+    amountMicro: number;
+    currency: string;
+    allocations: JobWalletAllocation[];
+    description?: string;
+  }): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(input.operationKey);
+    if (existing) {
+      if (
+        existing.kind !== 'release' ||
+        existing.entityId !== input.entityId ||
+        existing.jobId !== input.jobId ||
+        existing.milestoneId !== input.milestoneId ||
+        existing.amountMicro !== input.amountMicro ||
+        existing.reservationRef !== input.reservationRef
+      ) {
+        throw new JobWalletError(
+          'IDEMPOTENCY_KEY_REUSED',
+          `Wallet operation key ${input.operationKey} was already used with a different payload`
+        );
+      }
+      return structuredClone(existing);
+    }
+    // Crash safety: a release already settled or pending for this job + milestone + amount is returned.
+    for (const op of this.jobWalletOperations.values()) {
+      if (
+        op.kind === 'release' &&
+        op.entityId === input.entityId &&
+        op.jobId === input.jobId &&
+        op.milestoneId === input.milestoneId &&
+        op.amountMicro === input.amountMicro &&
+        (op.status === 'succeeded' || op.status === 'pending' || op.status === 'unknown')
+      ) {
+        return structuredClone(op);
+      }
+    }
+    const fail = (code: string, reason: string): JobWalletOperationRecord =>
+      this.failJobWalletOperation({
+        operationKey: input.operationKey,
+        kind: 'release',
+        entityId: input.entityId,
+        jobId: input.jobId,
+        milestoneId: input.milestoneId,
+        reservationRef: input.reservationRef,
+        amountMicro: input.amountMicro,
+        currency: input.currency,
+        allocations: input.allocations,
+        code,
+        reason,
+      });
+    const entity = this.entities.get(input.entityId);
+    if (!entity) return fail('WALLET_NOT_FOUND', `Wallet ${input.entityId} not found`);
+    const reservation = this.jobReservations.get(input.reservationRef);
+    if (!reservation) return fail('RESERVATION_NOT_FOUND', `Reservation ${input.reservationRef} not found`);
+    if (reservation.entityId !== input.entityId || reservation.jobId !== input.jobId) {
+      return fail('RESERVATION_MISMATCH', 'Reservation does not belong to this wallet and job');
+    }
+    if (reservation.currency !== input.currency) {
+      return fail('CURRENCY_MISMATCH', `Reservation currency ${reservation.currency} != ${input.currency}`);
+    }
+    if (!Number.isSafeInteger(input.amountMicro) || input.amountMicro <= 0) {
+      return fail('INVALID_AMOUNT', 'Release amount must be a positive integer in micro units');
+    }
+    if (reservation.remainingMicro < input.amountMicro) {
+      return fail(
+        'INSUFFICIENT_RESERVED',
+        `Reservation remaining ${reservation.remainingMicro} < release ${input.amountMicro}`
+      );
+    }
+    if (input.allocations.length === 0) {
+      return fail('INVALID_ALLOCATION', 'At least one beneficiary allocation is required');
+    }
+    let allocationTotal = 0;
+    for (const alloc of input.allocations) {
+      if (!Number.isSafeInteger(alloc.amountMicro) || alloc.amountMicro <= 0) {
+        return fail('INVALID_ALLOCATION', 'Allocation amounts must be positive integers');
+      }
+      if (['platform', 'protocol', 'treasury', 'fee', 'rake'].includes(alloc.role)) {
+        return fail('PLATFORM_ALLOCATION_FORBIDDEN', `Allocation role ${alloc.role} is not a beneficiary role`);
+      }
+      if (!this.entities.has(alloc.walletId)) {
+        return fail('UNKNOWN_BENEFICIARY_WALLET', `Beneficiary wallet ${alloc.walletId} not found`);
+      }
+      allocationTotal += alloc.amountMicro;
+    }
+    if (allocationTotal !== input.amountMicro) {
+      return fail(
+        'ALLOCATION_SUM_MISMATCH',
+        `Allocations sum to ${allocationTotal} but the release amount is ${input.amountMicro}`
+      );
+    }
+    if (entity.killSwitchActive) {
+      return fail('KILL_SWITCH_ACTIVE', 'Emergency Kill Switch is active — job settlement blocked');
+    }
+    const now = new Date().toISOString();
+    entity.reservedMicro = Math.max(0, (entity.reservedMicro ?? 0) - input.amountMicro);
+    for (const alloc of input.allocations) {
+      const beneficiary = this.entities.get(alloc.walletId)!;
+      beneficiary.tusd8BalanceMicro += alloc.amountMicro;
+    }
+    reservation.releasedMicro += input.amountMicro;
+    reservation.remainingMicro -= input.amountMicro;
+    reservation.status = reservation.remainingMicro === 0 ? 'released' : 'partially-released';
+    reservation.updatedAt = now;
+    const txId = `tx-${randomUUID().slice(0, 8)}`;
+    const txHash = makeSyntheticTxHash(`job-release-${input.operationKey}`);
+    const tx: LedgerTransaction = {
+      id: txId,
+      entityId: entity.id,
+      agentId: entity.managerAgentId,
+      agentName: 'Job Escrow',
+      direction: 'escrow_settle',
+      protocol: 'job_escrow',
+      amountMicro: input.amountMicro,
+      counterparty: input.allocations
+        .map((a) => `${a.beneficiaryId}:${a.amountMicro}`)
+        .join(', '),
+      counterpartyAddress: input.allocations[0]?.walletId ?? '',
+      description:
+        input.description ??
+        `Released ${formatTusd8(input.amountMicro)} tUSD8 for job ${input.jobId} milestone ${input.milestoneId}`,
+      status: 'settled',
+      settlementMode: 'sandbox',
+      txHash,
+      policyChecks: [
+        {
+          rule: 'Zero-Rake Conservation',
+          passed: true,
+          detail: `allocations sum ${allocationTotal} == release ${input.amountMicro}; platform fee 0`,
+        },
+        {
+          rule: 'Beneficiary Wallets',
+          passed: true,
+          detail: `${input.allocations.length} beneficiary wallet(s) credited`,
+        },
+      ],
+      timestamp: now,
+    };
+    this.ledger.unshift(tx);
+    reservation.transactionRefs.push(txId);
+    this.recordAudit(
+      entity.id,
+      'Job Escrow',
+      'JOB_FUNDS_RELEASED',
+      'allowed',
+      `Released ${formatTusd8(input.amountMicro)} tUSD8 for job ${input.jobId} milestone ${input.milestoneId} to ${input.allocations.length} beneficiary wallet(s).`
+    );
+    void this.recordJobLedgerTx({
+      transactionId: txId,
+      entityId: entity.id,
+      description: tx.description,
+      entries: [
+        {
+          entityId: `escrow:${reservation.reservationRef}`,
+          direction: 'debit',
+          amountMicro: input.amountMicro,
+          counterparty: input.allocations.map((a) => a.beneficiaryId).join(', '),
+          idempotencyKey: `job-release:${input.operationKey}:debit`,
+        },
+        ...input.allocations.map((alloc, index) => ({
+          entityId: alloc.walletId,
+          direction: 'credit' as const,
+          amountMicro: alloc.amountMicro,
+          counterparty: alloc.beneficiaryId,
+          counterpartyAddr: alloc.walletId,
+          idempotencyKey: `job-release:${input.operationKey}:credit:${index}`,
+        })),
+      ],
+    });
+    const record: JobWalletOperationRecord = {
+      operationKey: input.operationKey,
+      kind: 'release',
+      status: 'succeeded',
+      entityId: entity.id,
+      jobId: input.jobId,
+      milestoneId: input.milestoneId,
+      reservationRef: input.reservationRef,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      allocations: input.allocations,
+      transactionRefs: [txId],
+      externalRef: null,
+      externalState: 'confirmed',
+      reason: null,
+      code: null,
+      balanceAfter: this.getJobWalletBalance(entity.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobWalletOperations.set(input.operationKey, record);
+    return structuredClone(record);
+  }
+
+  refundJobFunds(input: {
+    operationKey: string;
+    entityId: string;
+    reservationRef: string;
+    jobId: string;
+    milestoneId: string | null;
+    amountMicro: number;
+    currency: string;
+    description?: string;
+  }): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(input.operationKey);
+    if (existing) {
+      if (
+        existing.kind !== 'refund' ||
+        existing.entityId !== input.entityId ||
+        existing.jobId !== input.jobId ||
+        existing.milestoneId !== input.milestoneId ||
+        existing.amountMicro !== input.amountMicro ||
+        existing.reservationRef !== input.reservationRef
+      ) {
+        throw new JobWalletError(
+          'IDEMPOTENCY_KEY_REUSED',
+          `Wallet operation key ${input.operationKey} was already used with a different payload`
+        );
+      }
+      return structuredClone(existing);
+    }
+    for (const op of this.jobWalletOperations.values()) {
+      if (
+        op.kind === 'refund' &&
+        op.entityId === input.entityId &&
+        op.jobId === input.jobId &&
+        op.milestoneId === input.milestoneId &&
+        op.amountMicro === input.amountMicro &&
+        (op.status === 'succeeded' || op.status === 'pending' || op.status === 'unknown')
+      ) {
+        return structuredClone(op);
+      }
+    }
+    const fail = (code: string, reason: string): JobWalletOperationRecord =>
+      this.failJobWalletOperation({
+        operationKey: input.operationKey,
+        kind: 'refund',
+        entityId: input.entityId,
+        jobId: input.jobId,
+        milestoneId: input.milestoneId,
+        reservationRef: input.reservationRef,
+        amountMicro: input.amountMicro,
+        currency: input.currency,
+        allocations: [],
+        code,
+        reason,
+      });
+    const entity = this.entities.get(input.entityId);
+    if (!entity) return fail('WALLET_NOT_FOUND', `Wallet ${input.entityId} not found`);
+    const reservation = this.jobReservations.get(input.reservationRef);
+    if (!reservation) return fail('RESERVATION_NOT_FOUND', `Reservation ${input.reservationRef} not found`);
+    if (reservation.entityId !== input.entityId || reservation.jobId !== input.jobId) {
+      return fail('RESERVATION_MISMATCH', 'Reservation does not belong to this wallet and job');
+    }
+    if (reservation.currency !== input.currency) {
+      return fail('CURRENCY_MISMATCH', `Reservation currency ${reservation.currency} != ${input.currency}`);
+    }
+    if (!Number.isSafeInteger(input.amountMicro) || input.amountMicro <= 0) {
+      return fail('INVALID_AMOUNT', 'Refund amount must be a positive integer in micro units');
+    }
+    if (reservation.remainingMicro < input.amountMicro) {
+      return fail(
+        'INSUFFICIENT_RESERVED',
+        `Reservation remaining ${reservation.remainingMicro} < refund ${input.amountMicro}`
+      );
+    }
+    const now = new Date().toISOString();
+    entity.reservedMicro = Math.max(0, (entity.reservedMicro ?? 0) - input.amountMicro);
+    entity.tusd8BalanceMicro += input.amountMicro;
+    reservation.refundedMicro += input.amountMicro;
+    reservation.remainingMicro -= input.amountMicro;
+    reservation.status =
+      reservation.remainingMicro === 0
+        ? reservation.releasedMicro > 0
+          ? 'released'
+          : 'refunded'
+        : reservation.releasedMicro > 0
+          ? 'partially-released'
+          : 'partially-refunded';
+    reservation.updatedAt = now;
+    const txId = `tx-${randomUUID().slice(0, 8)}`;
+    const txHash = makeSyntheticTxHash(`job-refund-${input.operationKey}`);
+    const tx: LedgerTransaction = {
+      id: txId,
+      entityId: entity.id,
+      agentId: entity.managerAgentId,
+      agentName: 'Job Escrow',
+      direction: 'refund',
+      protocol: 'job_escrow',
+      amountMicro: input.amountMicro,
+      counterparty: entity.legalName,
+      counterpartyAddress: entity.treasuryAddress,
+      description:
+        input.description ??
+        `Refunded ${formatTusd8(input.amountMicro)} tUSD8 for job ${input.jobId} milestone ${input.milestoneId ?? 'job'}`,
+      status: 'settled',
+      settlementMode: 'sandbox',
+      txHash,
+      policyChecks: [
+        {
+          rule: 'Authorized Refund',
+          passed: true,
+          detail: 'Reserved funds returned to the requester wallet',
+        },
+      ],
+      timestamp: now,
+    };
+    this.ledger.unshift(tx);
+    reservation.transactionRefs.push(txId);
+    this.recordAudit(
+      entity.id,
+      'Job Escrow',
+      'JOB_FUNDS_REFUNDED',
+      'allowed',
+      `Refunded ${formatTusd8(input.amountMicro)} tUSD8 for job ${input.jobId} milestone ${input.milestoneId ?? 'job'}.`
+    );
+    void this.recordJobLedgerTx({
+      transactionId: txId,
+      entityId: entity.id,
+      description: tx.description,
+      entries: [
+        {
+          entityId: `escrow:${reservation.reservationRef}`,
+          direction: 'debit',
+          amountMicro: input.amountMicro,
+          counterparty: entity.legalName,
+          idempotencyKey: `job-refund:${input.operationKey}:debit`,
+        },
+        {
+          entityId: entity.id,
+          direction: 'credit',
+          amountMicro: input.amountMicro,
+          counterparty: entity.legalName,
+          counterpartyAddr: entity.treasuryAddress,
+          idempotencyKey: `job-refund:${input.operationKey}:credit`,
+        },
+      ],
+    });
+    const record: JobWalletOperationRecord = {
+      operationKey: input.operationKey,
+      kind: 'refund',
+      status: 'succeeded',
+      entityId: entity.id,
+      jobId: input.jobId,
+      milestoneId: input.milestoneId,
+      reservationRef: input.reservationRef,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      allocations: [],
+      transactionRefs: [txId],
+      externalRef: null,
+      externalState: 'confirmed',
+      reason: null,
+      code: null,
+      balanceAfter: this.getJobWalletBalance(entity.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobWalletOperations.set(input.operationKey, record);
+    return structuredClone(record);
+  }
+
+  holdJobFundsPending(input: {
+    operationKey: string;
+    kind: 'release' | 'refund';
+    entityId: string;
+    reservationRef: string;
+    jobId: string;
+    milestoneId: string | null;
+    amountMicro: number;
+    currency: string;
+    allocations: JobWalletAllocation[];
+    externalRef: string | null;
+    status: 'pending' | 'unknown';
+    reason?: string | null;
+  }): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(input.operationKey);
+    if (existing) return structuredClone(existing);
+    const now = new Date().toISOString();
+    const entity = this.entities.get(input.entityId);
+    const reservation = this.jobReservations.get(input.reservationRef);
+    if (
+      !entity ||
+      !reservation ||
+      reservation.entityId !== input.entityId ||
+      reservation.jobId !== input.jobId ||
+      reservation.remainingMicro < input.amountMicro
+    ) {
+      return this.failJobWalletOperation({
+        operationKey: input.operationKey,
+        kind: input.kind,
+        entityId: input.entityId,
+        jobId: input.jobId,
+        milestoneId: input.milestoneId,
+        reservationRef: input.reservationRef,
+        amountMicro: input.amountMicro,
+        currency: input.currency,
+        allocations: input.allocations,
+        code: 'RESERVATION_INVALID',
+        reason: 'Reservation missing or insufficient for pending hold',
+      });
+    }
+    entity.reservedMicro = Math.max(0, (entity.reservedMicro ?? 0) - input.amountMicro);
+    entity.pendingMicro = (entity.pendingMicro ?? 0) + input.amountMicro;
+    reservation.pendingMicro += input.amountMicro;
+    reservation.remainingMicro -= input.amountMicro;
+    reservation.updatedAt = now;
+    const record: JobWalletOperationRecord = {
+      operationKey: input.operationKey,
+      kind: input.kind,
+      status: input.status,
+      entityId: input.entityId,
+      jobId: input.jobId,
+      milestoneId: input.milestoneId,
+      reservationRef: input.reservationRef,
+      amountMicro: input.amountMicro,
+      currency: input.currency,
+      allocations: input.allocations,
+      transactionRefs: [],
+      externalRef: input.externalRef,
+      externalState: input.status === 'pending' ? 'pending' : 'unknown',
+      reason: input.reason ?? null,
+      code: null,
+      balanceAfter: this.getJobWalletBalance(entity.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobWalletOperations.set(input.operationKey, record);
+    this.recordAudit(
+      entity.id,
+      'Job Escrow',
+      input.status === 'pending' ? 'JOB_FUNDS_PENDING' : 'JOB_FUNDS_UNKNOWN',
+      'recorded',
+      `${input.kind} for job ${input.jobId} is ${input.status}; funds held in pending, not available.`
+    );
+    return structuredClone(record);
+  }
+
+  settlePendingJobFunds(
+    operationKey: string,
+    outcome: 'succeeded' | 'failed',
+    reason?: string
+  ): JobWalletOperationRecord {
+    const existing = this.jobWalletOperations.get(operationKey);
+    if (!existing) {
+      throw new JobWalletError('OPERATION_NOT_FOUND', `Wallet operation ${operationKey} not found`);
+    }
+    if (existing.status !== 'pending' && existing.status !== 'unknown') {
+      return structuredClone(existing);
+    }
+    const now = new Date().toISOString();
+    const entity = this.entities.get(existing.entityId);
+    const reservation = existing.reservationRef
+      ? this.jobReservations.get(existing.reservationRef)
+      : undefined;
+    if (!entity || !reservation) {
+      existing.status = 'failed';
+      existing.externalState = 'failed';
+      existing.reason = 'Reservation or wallet missing during settlement';
+      existing.code = 'RESERVATION_NOT_FOUND';
+      existing.updatedAt = now;
+      return structuredClone(existing);
+    }
+    if (outcome === 'failed') {
+      entity.pendingMicro = Math.max(0, (entity.pendingMicro ?? 0) - existing.amountMicro);
+      entity.reservedMicro = (entity.reservedMicro ?? 0) + existing.amountMicro;
+      reservation.pendingMicro -= existing.amountMicro;
+      reservation.remainingMicro += existing.amountMicro;
+      reservation.updatedAt = now;
+      existing.status = 'failed';
+      existing.externalState = 'failed';
+      existing.reason = reason ?? existing.reason ?? 'Rail reported failure';
+      existing.code = existing.code ?? 'RAIL_FAILED';
+      existing.updatedAt = now;
+      existing.balanceAfter = this.getJobWalletBalance(entity.id);
+      this.recordAudit(
+        entity.id,
+        'Job Escrow',
+        'JOB_FUNDS_PENDING_FAILED',
+        'blocked',
+        `Pending ${existing.kind} for job ${existing.jobId} failed; funds returned to reserved.`
+      );
+      return structuredClone(existing);
+    }
+    entity.pendingMicro = Math.max(0, (entity.pendingMicro ?? 0) - existing.amountMicro);
+    reservation.pendingMicro -= existing.amountMicro;
+    reservation.updatedAt = now;
+    const txId = `tx-${randomUUID().slice(0, 8)}`;
+    const txHash = makeSyntheticTxHash(`job-${existing.kind}-${operationKey}`);
+    if (existing.kind === 'release') {
+      for (const alloc of existing.allocations) {
+        const beneficiary = this.entities.get(alloc.walletId);
+        if (!beneficiary) {
+          existing.status = 'failed';
+          existing.externalState = 'failed';
+          existing.reason = `Beneficiary wallet ${alloc.walletId} not found at settlement`;
+          existing.code = 'UNKNOWN_BENEFICIARY_WALLET';
+          existing.updatedAt = now;
+          return structuredClone(existing);
+        }
+      }
+      for (const alloc of existing.allocations) {
+        this.entities.get(alloc.walletId)!.tusd8BalanceMicro += alloc.amountMicro;
+      }
+      reservation.releasedMicro += existing.amountMicro;
+      reservation.status = reservation.remainingMicro === 0 ? 'released' : 'partially-released';
+      reservation.transactionRefs.push(txId);
+      const tx: LedgerTransaction = {
+        id: txId,
+        entityId: entity.id,
+        agentId: entity.managerAgentId,
+        agentName: 'Job Escrow',
+        direction: 'escrow_settle',
+        protocol: 'job_escrow',
+        amountMicro: existing.amountMicro,
+        counterparty: existing.allocations
+          .map((a) => `${a.beneficiaryId}:${a.amountMicro}`)
+          .join(', '),
+        counterpartyAddress: existing.allocations[0]?.walletId ?? '',
+        description: `Settled pending release for job ${existing.jobId} milestone ${existing.milestoneId}`,
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash,
+        policyChecks: [
+          {
+            rule: 'Zero-Rake Conservation',
+            passed: true,
+            detail: `allocations sum ${existing.amountMicro} == release ${existing.amountMicro}; platform fee 0`,
+          },
+        ],
+        timestamp: now,
+      };
+      this.ledger.unshift(tx);
+      void this.recordJobLedgerTx({
+        transactionId: txId,
+        entityId: entity.id,
+        description: tx.description,
+        entries: [
+          {
+            entityId: `escrow:${reservation.reservationRef}`,
+            direction: 'debit',
+            amountMicro: existing.amountMicro,
+            counterparty: existing.allocations.map((a) => a.beneficiaryId).join(', '),
+            idempotencyKey: `job-release:${operationKey}:debit`,
+          },
+          ...existing.allocations.map((alloc, index) => ({
+            entityId: alloc.walletId,
+            direction: 'credit' as const,
+            amountMicro: alloc.amountMicro,
+            counterparty: alloc.beneficiaryId,
+            counterpartyAddr: alloc.walletId,
+            idempotencyKey: `job-release:${operationKey}:credit:${index}`,
+          })),
+        ],
+      });
+      existing.status = 'succeeded';
+      existing.externalState = 'confirmed';
+      existing.transactionRefs = [txId];
+      existing.reason = null;
+      existing.code = null;
+      existing.updatedAt = now;
+      existing.balanceAfter = this.getJobWalletBalance(entity.id);
+      this.recordAudit(
+        entity.id,
+        'Job Escrow',
+        'JOB_FUNDS_RELEASED',
+        'allowed',
+        `Settled pending release of ${formatTusd8(existing.amountMicro)} tUSD8 for job ${existing.jobId} milestone ${existing.milestoneId}.`
+      );
+    } else {
+      entity.tusd8BalanceMicro += existing.amountMicro;
+      reservation.refundedMicro += existing.amountMicro;
+      reservation.status =
+        reservation.remainingMicro === 0
+          ? reservation.releasedMicro > 0
+            ? 'released'
+            : 'refunded'
+          : reservation.releasedMicro > 0
+            ? 'partially-released'
+            : 'partially-refunded';
+      reservation.transactionRefs.push(txId);
+      const tx: LedgerTransaction = {
+        id: txId,
+        entityId: entity.id,
+        agentId: entity.managerAgentId,
+        agentName: 'Job Escrow',
+        direction: 'refund',
+        protocol: 'job_escrow',
+        amountMicro: existing.amountMicro,
+        counterparty: entity.legalName,
+        counterpartyAddress: entity.treasuryAddress,
+        description: `Settled pending refund for job ${existing.jobId} milestone ${existing.milestoneId ?? 'job'}`,
+        status: 'settled',
+        settlementMode: 'sandbox',
+        txHash,
+        policyChecks: [
+          {
+            rule: 'Authorized Refund',
+            passed: true,
+            detail: 'Pending refund settled back to the requester wallet',
+          },
+        ],
+        timestamp: now,
+      };
+      this.ledger.unshift(tx);
+      void this.recordJobLedgerTx({
+        transactionId: txId,
+        entityId: entity.id,
+        description: tx.description,
+        entries: [
+          {
+            entityId: `escrow:${reservation.reservationRef}`,
+            direction: 'debit',
+            amountMicro: existing.amountMicro,
+            counterparty: entity.legalName,
+            idempotencyKey: `job-refund:${operationKey}:debit`,
+          },
+          {
+            entityId: entity.id,
+            direction: 'credit',
+            amountMicro: existing.amountMicro,
+            counterparty: entity.legalName,
+            counterpartyAddr: entity.treasuryAddress,
+            idempotencyKey: `job-refund:${operationKey}:credit`,
+          },
+        ],
+      });
+      existing.status = 'succeeded';
+      existing.externalState = 'confirmed';
+      existing.transactionRefs = [txId];
+      existing.reason = null;
+      existing.code = null;
+      existing.updatedAt = now;
+      existing.balanceAfter = this.getJobWalletBalance(entity.id);
+      this.recordAudit(
+        entity.id,
+        'Job Escrow',
+        'JOB_FUNDS_REFUNDED',
+        'allowed',
+        `Settled pending refund of ${formatTusd8(existing.amountMicro)} tUSD8 for job ${existing.jobId} milestone ${existing.milestoneId ?? 'job'}.`
+      );
+    }
+    return structuredClone(existing);
+  }
+
+  private async recordJobLedgerTx(input: {
+    transactionId: string;
+    entityId: string;
+    description: string;
+    entries: Array<{
+      entityId: string;
+      direction: 'debit' | 'credit';
+      amountMicro: number;
+      counterparty?: string;
+      counterpartyAddr?: string;
+      idempotencyKey: string;
+    }>;
+  }): Promise<void> {
+    if (!process.env.DATABASE_URL && !process.env.NEON_DATABASE_URL) return;
+    try {
+      await this.dbLedger.commitTransaction({
+        transaction: {
+          transactionId: input.transactionId,
+          entityId: input.entityId,
+          type: 'job_escrow',
+          description: input.description,
+          status: 'settled',
+        },
+        entries: input.entries.map((e) => ({
+          transactionId: input.transactionId,
+          entityId: e.entityId,
+          direction: e.direction,
+          amountMicro: e.amountMicro,
+          counterparty: e.counterparty,
+          counterpartyAddr: e.counterpartyAddr,
+          idempotencyKey: e.idempotencyKey,
+        })),
+      });
+    } catch (err) {
+      console.error(
+        '[AbundanceBank] job ledger persistence failed:',
+        err instanceof Error ? err.message : err
+      );
+    }
   }
 }
