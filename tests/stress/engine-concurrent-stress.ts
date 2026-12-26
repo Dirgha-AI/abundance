@@ -535,6 +535,146 @@ async function s7EscrowLocks(): Promise<void> {
   });
 }
 
+// ---------------------------------------------------------------------------
+// S8 — runPayrollCycle racing direct x402 settles on the same daily remainder
+// ---------------------------------------------------------------------------
+async function s8PayrollRace(): Promise<void> {
+  const bank = AbundanceBankEngine.withDemoState();
+  // Seed day spend is 184.5 tUSD8; limit 784.5 leaves exactly 600 tUSD8.
+  // The three active seed schedules total 555 tUSD8 (320 + 85 + 150).
+  await bank.updateEntityPolicy(ENTITY, { perTxLimitTusd8: 1_000, dailySpendLimitTusd8: 784.5 });
+  const listingId = publishPricedListing(bank, 100, 'Proof pack payroll-race 100 tUSD8 job');
+  const listing = bank.getSnapshot().listings.find((l) => l.id === listingId)!;
+  const key = await bank.createSessionKey({
+    entityId: ENTITY,
+    agentId: AGENT,
+    sessionSigner: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    smartAccountAddress: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    role: 'robot_amr',
+    maxPerTxMicro: toMicroTusd8(1_000),
+    dailyLimitMicro: toMicroTusd8(1_000),
+    expiresAt: Date.now() + 86_400_000,
+    // runPayrollCycle validates the session key against the zero address.
+    approvedTargets: [listing.sellerAddress, '0x0000000000000000000000000000000000000000'],
+  });
+  const before = bank.getEntity(ENTITY);
+  const balanceBefore = before.tusd8BalanceMicro;
+  const spentBefore = before.dailySpentMicro;
+
+  type PayrollOutcome =
+    | { kind: 'payroll'; executed: number; blocked: number; executedMicro: number }
+    | { kind: 'error'; reason: string };
+  type SettleOutcome =
+    | { kind: 'settled'; amountMicro: number }
+    | { kind: 'blocked'; reason: string }
+    | { kind: 'error'; reason: string };
+
+  const [payrollOutcome, ...settleOutcomes] = await Promise.all([
+    (async (): Promise<PayrollOutcome> => {
+      try {
+        const res = await bank.runPayrollCycle(ENTITY, 'sandbox', key.id);
+        return {
+          kind: 'payroll',
+          executed: res.executed.length,
+          blocked: res.blocked.length,
+          executedMicro: res.executed.reduce((sum, tx) => sum + tx.amountMicro, 0),
+        };
+      } catch (err) {
+        return {
+          kind: 'error',
+          reason: `${(err as { code?: string }).code ?? 'ERROR'}: ${(err as Error).message}`,
+        };
+      }
+    })(),
+    ...Array.from({ length: 10 }, async (): Promise<SettleOutcome> => {
+      try {
+        const res = await bank.settleX402Payment({
+          resourceId: listingId,
+          entityId: ENTITY,
+          agentId: AGENT,
+          sessionKeyId: key.id,
+        });
+        return res.settled
+          ? { kind: 'settled', amountMicro: res.transaction.amountMicro }
+          : { kind: 'blocked', reason: res.reason ?? '' };
+      } catch (err) {
+        return {
+          kind: 'error',
+          reason: `${(err as { code?: string }).code ?? 'ERROR'}: ${(err as Error).message}`,
+        };
+      }
+    }),
+  ]);
+  const payroll = payrollOutcome as PayrollOutcome;
+  const settles = settleOutcomes as SettleOutcome[];
+  const x402Settled = settles.filter((o): o is { kind: 'settled'; amountMicro: number } => o.kind === 'settled');
+  const x402Blocked = settles.filter((o): o is { kind: 'blocked'; reason: string } => o.kind === 'blocked');
+  const errors = [payroll, ...settles].filter((o) => o.kind === 'error') as Array<{ kind: 'error'; reason: string }>;
+  const payrollExecuted = payroll.kind === 'payroll' ? payroll.executed : 0;
+  const payrollBlocked = payroll.kind === 'payroll' ? payroll.blocked : 0;
+  const payrollExecutedMicro = payroll.kind === 'payroll' ? payroll.executedMicro : 0;
+  const x402SettledMicro = x402Settled.reduce((sum, o) => sum + o.amountMicro, 0);
+  const settledMicro = payrollExecutedMicro + x402SettledMicro;
+
+  const entity = bank.getEntity(ENTITY);
+  const sessionKeyAfter = await bank.getSessionKey(key.id);
+  const settledLedgerRows = bank
+    .getSnapshot()
+    .ledger.filter(
+      (tx) =>
+        tx.entityId === ENTITY &&
+        tx.status === 'settled' &&
+        tx.direction === 'outbound' &&
+        (tx.protocol === 'payroll' || (tx.protocol === 'x402' && tx.amountMicro === toMicroTusd8(100)))
+    ).length;
+  const dailyBreached = entity.dailySpentMicro > entity.dailySpendLimitMicro;
+  const sessionKeyBreached = (sessionKeyAfter?.dailySpentMicro ?? 0) > (sessionKeyAfter?.dailyLimitMicro ?? 0);
+  const balanceMismatch = balanceBefore - entity.tusd8BalanceMicro !== settledMicro;
+  const ledgerMismatch = settledLedgerRows !== payrollExecuted + x402Settled.length;
+  const spentMismatch = entity.dailySpentMicro !== spentBefore + settledMicro;
+  const breached =
+    dailyBreached || sessionKeyBreached || balanceMismatch || ledgerMismatch || spentMismatch || errors.length > 0;
+
+  record({
+    id: 'S8',
+    title: 'runPayrollCycle racing 10 direct x402 settles on the same 600 tUSD8 daily remainder',
+    path: 'engine.runPayrollCycle + engine.settleX402Payment with sessionKeyId (pre-loop session-key awaits)',
+    intents: 11,
+    settled: payrollExecuted + x402Settled.length,
+    blocked: payrollBlocked + x402Blocked.length,
+    errors: errors.length,
+    cap: {
+      dailyLimitTusd8: 784.5,
+      dailySpentBefore: formatTusd8(spentBefore),
+      dailySpentAfter: formatTusd8(entity.dailySpentMicro),
+      dailySpentAfterMicro: entity.dailySpentMicro,
+      dailyLimitMicro: entity.dailySpendLimitMicro,
+      dailyCapBreached: dailyBreached,
+      payrollExecuted,
+      payrollBlocked,
+      payrollExecutedTusd8: formatTusd8(payrollExecutedMicro),
+      x402Settled: x402Settled.length,
+      x402Blocked: x402Blocked.length,
+      x402SettledTusd8: formatTusd8(x402SettledMicro),
+      balanceBefore: formatTusd8(balanceBefore),
+      balanceAfter: formatTusd8(entity.tusd8BalanceMicro),
+      balanceMatchesSettled: !balanceMismatch,
+      settledLedgerRows,
+      ledgerRowsMatchSettled: !ledgerMismatch,
+      sessionKeyDailySpentAfterMicro: sessionKeyAfter?.dailySpentMicro,
+      sessionKeyDailyLimitMicro: sessionKeyAfter?.dailyLimitMicro,
+      sessionKeyCapBreached: sessionKeyBreached,
+      errorSample: errors.slice(0, 2).map((e) => e.reason),
+    },
+    breached,
+    verdict: breached ? 'FAIL' : 'PASS',
+    notes: [
+      'The per-entity lock serializes runPayrollCycle with direct settles; the daily cap holds and the ledger matches the resolved operations.',
+      ...x402Blocked.slice(0, 2).map((o) => o.reason),
+    ],
+  });
+}
+
 export async function runStress(outputPath: string = OUTPUT): Promise<{
   breachedScenarios: string[];
   scenarios: ScenarioResult[];
@@ -549,6 +689,7 @@ export async function runStress(outputPath: string = OUTPUT): Promise<{
   await s5SessionKey();
   await s6LivePath();
   await s7EscrowLocks();
+  await s8PayrollRace();
 
   const summary = {
     generatedAt: new Date().toISOString(),

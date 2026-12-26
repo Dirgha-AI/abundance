@@ -98,10 +98,10 @@ a test there is a claim, not an invariant — do not weaken one to make a suite 
 ```bash
 npm install
 npm run lint            # must be clean (root + web tsconfigs)
-npx vitest run          # 55 files; 567 pass, 11 skipped with DATABASE_URL set (578 pass when anvil is on PATH too)
+npx vitest run          # 88 files; 853 pass, 55 skipped without DATABASE_URL (anvil on PATH; PostgreSQL suites skip)
 TEST_DATABASE_URL=postgres://ubuntu:ubuntu@localhost:5432/app \
   npx vitest run tests/payments/x402-replay.test.ts   # the durable replay suite
-forge test              # 83 tests across 8 suites
+forge test              # 87 tests across 8 suites
 npx vitest run tests/invariants   # one test per § Security-critical invariant (2–3 need forge)
 npm run ci              # the local gate: typecheck + tests + contracts
 npm run dev             # tsx watch src/daemon/index.ts

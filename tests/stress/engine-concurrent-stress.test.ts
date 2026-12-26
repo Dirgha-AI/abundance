@@ -24,5 +24,8 @@ describe('concurrent-spend stress — off-chain engine', () => {
     expect(byId('S5').errors).toBe(0);
     expect(byId('S6').settled).toBe(10);
     expect(byId('S7').settled).toBe(10);
+    expect(byId('S8').settled).toBe(3);
+    expect(byId('S8').blocked).toBe(10);
+    expect(byId('S8').errors).toBe(0);
   });
 });
