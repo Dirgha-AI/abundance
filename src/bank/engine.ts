@@ -167,6 +167,29 @@ export class AbundanceBankEngine {
   /** 2-of-3 multisig custody for kill switch and wind-down beneficiary. */
   private readonly custody: TwoOfThreeCustody;
 
+  /**
+   * Per-entity spend serialization. A spend intent can await an on-chain
+   * verification, a session-key lookup or a mandate check between the policy
+   * check and the debit; without a lock, concurrent intents for the same entity
+   * all read the pre-spend daily total and all debit. One promise chain per
+   * entity makes each intent see the previous intent's debit.
+   */
+  private readonly entitySpendLocks = new Map<string, Promise<void>>();
+
+  private withEntitySpendLock<T>(entityId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.entitySpendLocks.get(entityId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    this.entitySpendLocks.set(entityId, tail);
+    void tail.then(() => {
+      if (this.entitySpendLocks.get(entityId) === tail) this.entitySpendLocks.delete(entityId);
+    });
+    return run;
+  }
+
   constructor(
     private readonly taskManager?: TaskManager,
     private readonly consensus?: ConsensusEngine,
@@ -894,7 +917,13 @@ export class AbundanceBankEngine {
   }
 
   /** Settle a machine-to-machine x402 payment after validating challenge + entity policy */
-  async settleX402Payment(input: {
+  async settleX402Payment(
+    input: Parameters<AbundanceBankEngine['settleX402PaymentUnlocked']>[0]
+  ): Promise<Awaited<ReturnType<AbundanceBankEngine['settleX402PaymentUnlocked']>>> {
+    return this.withEntitySpendLock(input.entityId, () => this.settleX402PaymentUnlocked(input));
+  }
+
+  private async settleX402PaymentUnlocked(input: {
     resourceId: string;
     entityId: string;
     agentId: string;
@@ -1454,7 +1483,13 @@ export class AbundanceBankEngine {
   }
 
   /** Lock funds in Abundance 70/20/10 Compute Escrow */
-  async createEscrowJob(input: {
+  async createEscrowJob(
+    input: Parameters<AbundanceBankEngine['createEscrowJobUnlocked']>[0]
+  ): Promise<Awaited<ReturnType<AbundanceBankEngine['createEscrowJobUnlocked']>>> {
+    return this.withEntitySpendLock(input.entityId, () => this.createEscrowJobUnlocked(input));
+  }
+
+  private async createEscrowJobUnlocked(input: {
     entityId: string;
     payerAgentId: string;
     workerName: string;
@@ -1865,6 +1900,20 @@ export class AbundanceBankEngine {
   }
 
   async runPayrollCycle(
+    entityId: string,
+    settlementMode: SettlementMode = 'sandbox',
+    sessionKeyId?: string,
+    authSession?: EnterpriseAuthSession | null
+  ): Promise<{
+    executed: LedgerTransaction[];
+    blocked: LedgerTransaction[];
+  }> {
+    return this.withEntitySpendLock(entityId, () =>
+      this.runPayrollCycleUnlocked(entityId, settlementMode, sessionKeyId, authSession)
+    );
+  }
+
+  private async runPayrollCycleUnlocked(
     entityId: string,
     settlementMode: SettlementMode = 'sandbox',
     sessionKeyId?: string,

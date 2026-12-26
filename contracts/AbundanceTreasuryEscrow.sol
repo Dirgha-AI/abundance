@@ -162,6 +162,9 @@ contract AbundanceTreasuryEscrow is EIP712 {
     );
     /// entityId => nonce => used. A nonce is single-use per entity, whoever relays it.
     mapping(bytes32 => mapping(uint256 => bool)) public approvalNonceUsed;
+    /// entityId => paymentId => used. A paymentId settles at most once per
+    /// entity on chain, across both the single-key and the dual-signed paths.
+    mapping(bytes32 => mapping(bytes32 => bool)) public paymentIdUsed;
 
     /// EIP-712 type for a dual-signed allowlist change (A1.3).
     bytes32 public constant ALLOWLIST_CHANGE_TYPEHASH = keccak256(
@@ -446,11 +449,13 @@ contract AbundanceTreasuryEscrow is EIP712 {
         EntityPolicy storage policy = entities[entityId];
         require(payee != address(0), "ZERO_PAYEE");
         require(allowlistedPayees[entityId][payee], "PAYEE_NOT_ALLOWLISTED");
+        require(!paymentIdUsed[entityId][paymentId], "PAYMENT_ID_USED");
         _enforcePolicyAndTrackSpend(entityId, amount);
         // One key alone is limited to the hot-path ceiling (A1.3). Checked
         // after the hard caps so an over-cap payment reports the real cap, and
         // a revert here rolls back the spend recorded just above.
         require(amount <= policy.hotPathCap, "EXCEEDS_HOT_PATH_CAP");
+        paymentIdUsed[entityId][paymentId] = true;
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402Settled(entityId, paymentId, payee, amount);
     }
@@ -505,6 +510,7 @@ contract AbundanceTreasuryEscrow is EIP712 {
         require(policy.exists, "ENTITY_NOT_FOUND");
         require(block.timestamp <= deadline, "APPROVAL_EXPIRED");
         require(!approvalNonceUsed[entityId][nonce], "NONCE_USED");
+        require(!paymentIdUsed[entityId][paymentId], "PAYMENT_ID_USED");
         require(payee != address(0), "ZERO_PAYEE");
         require(allowlistedPayees[entityId][payee], "PAYEE_NOT_ALLOWLISTED");
 
@@ -516,6 +522,7 @@ contract AbundanceTreasuryEscrow is EIP712 {
         );
 
         approvalNonceUsed[entityId][nonce] = true;
+        paymentIdUsed[entityId][paymentId] = true;
         _enforcePolicyAndTrackSpend(entityId, amount);
         require(tusd8.transferFrom(msg.sender, payee, amount), "TUSD8_TRANSFER_FAILED");
         emit DirectX402SettledWithApproval(entityId, paymentId, payee, amount, nonce);
@@ -650,12 +657,16 @@ contract AbundanceTreasuryEscrow is EIP712 {
         uint256 amount,
         uint256 deadline
     ) external nonReentrant onlySponsorOrManager(entityId) {
+        EntityPolicy storage policy = entities[entityId];
         require(escrows[jobId].status == EscrowStatus.NONE, "JOB_EXISTS");
         require(worker != address(0), "ZERO_WORKER");
         require(allowlistedPayees[entityId][worker], "PAYEE_NOT_ALLOWLISTED");
         require(deadline > block.timestamp, "INVALID_DEADLINE");
 
         _enforcePolicyAndTrackSpend(entityId, amount);
+        // One key alone is limited to the hot-path ceiling here too: locking
+        // escrow moves treasury funds, so it is bounded like a direct payment.
+        require(amount <= policy.hotPathCap, "EXCEEDS_HOT_PATH_CAP");
 
         // Effects before the token call: a re-entrant or hook-bearing token sees
         // this job as already locked. `nonReentrant` is the second line of
