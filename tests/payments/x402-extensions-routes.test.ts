@@ -226,6 +226,8 @@ describe('x402 challenge extensions', () => {
     const response = await app.request(`/api/x402/resource/${RESOURCE_ID}`);
     const paymentRequired = decodePaymentRequiredHeader(response.headers.get(PAYMENT_REQUIRED_HEADER)!);
     expect(paymentRequired.extensions?.['builder-code']).toMatchObject({ info: { a: 'my_app' } });
+    // x402 HTTP transport: the encoded PAYMENT-REQUIRED header stays <= 8190 bytes.
+    expect((response.headers.get(PAYMENT_REQUIRED_HEADER) ?? '').length).toBeLessThanOrEqual(8190);
 
     const supported = (await (await app.request('/api/x402/supported')).json()) as {
       extensions: string[];
@@ -275,6 +277,19 @@ describe('payment-identifier over the resource route', () => {
     expect(replay.headers.get(PAYMENT_RESPONSE_HEADER)).toBe(first.headers.get(PAYMENT_RESPONSE_HEADER));
     expect(bank.getEntity(ENTITY_ID).tusd8BalanceMicro).toBe(afterFirst);
 
+    // Same id, different payment payload (new nonce/signature, same terms):
+    // 409 Conflict — a cached response is only replayed to the same payment.
+    const otherPayload = await signedPayload(aevum, { paymentId: PAYMENT_ID });
+    const payloadConflict = await app.request(`/api/x402/resource/${RESOURCE_ID}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [PAYMENT_SIGNATURE_HEADER]: encodePaymentSignatureHeader(otherPayload),
+      },
+    });
+    expect(payloadConflict.status).toBe(409);
+    expect(await payloadConflict.json()).toMatchObject({ error: 'payment_identifier_conflict' });
+    expect(bank.getEntity(ENTITY_ID).tusd8BalanceMicro).toBe(afterFirst);
+
     // Same id, different terms (another network): 409 Conflict, no debit.
     const otherTerms = await signedPayload(base, { paymentId: PAYMENT_ID });
     const conflict = await app.request(`/api/x402/resource/${RESOURCE_ID}`, {
@@ -286,6 +301,30 @@ describe('payment-identifier over the resource route', () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: 'payment_identifier_conflict' });
     expect(bank.getEntity(ENTITY_ID).tusd8BalanceMicro).toBe(afterFirst);
+  });
+
+  it('rejects a builder-code echo that does not match the declared app code', async () => {
+    process.env.BASE_BUILDER_CODE = 'my_app';
+    try {
+      const { app } = makeApp();
+      const token = await sandboxToken(app);
+      const accepts = await challengeFor(app);
+      const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
+      const payload = await signedPayload(aevum, {
+        paymentId: PAYMENT_ID,
+        extensions: { 'builder-code': { info: { a: 'other_app' } } },
+      });
+      const response = await app.request(`/api/x402/resource/${RESOURCE_ID}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          [PAYMENT_SIGNATURE_HEADER]: encodePaymentSignatureHeader(payload),
+        },
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: 'extension_echo_mismatch' });
+    } finally {
+      delete process.env.BASE_BUILDER_CODE;
+    }
   });
 
   it('rejects a malformed id with 400 and a missing required id with 400', async () => {
@@ -425,11 +464,14 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     };
     const payload = await signedPayload(aevum, {
       paymentId: PAYMENT_ID,
-      extensions: { bazaar },
+      extensions: { bazaar: { ...bazaar, routeTemplate: '../evil' } },
       resource: {
         url: 'https://treasury.example/api/x402/resource/weather',
         description: 'Weather feed',
         mimeType: 'application/json',
+        serviceName: 'x'.repeat(40),
+        tags: ['ok', 'bad tag!'],
+        iconUrl: 'http://127.0.0.1/icon.png',
       },
     });
 
@@ -443,7 +485,13 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     const header = verify.headers.get(EXTENSION_RESPONSES_HEADER);
     expect(header).toBeTruthy();
     expect(decodeExtensionResponses(header!)).toEqual({ bazaar: { status: 'success' } });
-    expect(catalog.all().some((e) => e.resource === 'https://treasury.example/api/x402/resource/weather')).toBe(true);
+    const cataloged = catalog.all().find((e) => e.resource === 'https://treasury.example/api/x402/resource/weather');
+    expect(cataloged).toBeDefined();
+    // Untrusted client metadata is soft-dropped before it reaches the catalog.
+    expect(cataloged?.serviceName).toBeUndefined();
+    expect(cataloged?.iconUrl).toBeUndefined();
+    expect(cataloged?.tags).toEqual(['ok']);
+    expect((cataloged?.extensions?.bazaar as { routeTemplate?: string }).routeTemplate).toBeUndefined();
 
     const settle = await app.request('/api/x402/settle', {
       method: 'POST',
