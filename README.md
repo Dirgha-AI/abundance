@@ -91,6 +91,7 @@ Current enforcement status and roadmap:
 ## Status and roadmap
 
 - **Preview.** An independent contract audit is scheduled before mainnet funds.
+- **Release channel.** Source install from this repository; no public package. The `v0.1.1` tag marks the current preview snapshot.
 - **Payout rail scope.** The spend boundary is wired in Dirgha and produces a decision receipt before the rail; the rail is this repository's work.
 - **Non-custodial and chain-agnostic.** No token and no chain of its own.
 - **Non-custodial software; not a licensed money transmitter or bank.**
