@@ -17,7 +17,7 @@
 
 import type { Network, SettleResponse, VerifyResponse } from '@x402/core/types';
 
-/** The canonical codes from x402 V2 §9 Error Handling. */
+/** §9 standard codes plus `duplicate_settlement` from the clearing scheme. */
 export const X402_CANONICAL_ERROR_CODES = [
   'insufficient_funds',
   'invalid_exact_evm_payload_authorization_valid_after',

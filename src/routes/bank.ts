@@ -710,6 +710,26 @@ export function createBankRouter(
       );
     }
     const result = await facilitatorServer.verify(body);
+    comp.recordEvent({
+      eventType: 'treasury_write',
+      outcome: result.isValid ? 'allowed' : 'blocked',
+      actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
+      entityId: gate.gate.authorizedEntity ?? undefined,
+      ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+      resource: '/api/x402/verify',
+      action: 'x402_facilitate',
+      detail: result.isValid
+        ? `x402 facilitator verified payment (payer ${result.payer ?? 'unknown'})`
+        : `x402 facilitator verify refused: ${result.invalidReason ?? 'unknown'}`,
+      riskScore: result.isValid ? 10 : 50,
+      requiresReview: !result.isValid,
+      metadata: {
+        valid: result.isValid,
+        invalidReason: result.invalidReason,
+        payer: result.payer,
+        network: body.paymentRequirements?.network,
+      },
+    });
     return c.json(result, 200);
   });
 
@@ -721,6 +741,33 @@ export function createBankRouter(
       requireAuth: x402.facilitatorRequireAuth,
     });
     if (!gate.ok) return gate.response;
+    // A sandbox session is a self-serve token; it must never make the
+    // facilitator wallet broadcast a real transaction and spend gas.
+    if (gate.gate.isSandboxSession) {
+      comp.recordEvent({
+        eventType: 'permission_denied',
+        outcome: 'blocked',
+        actorType: 'user',
+        ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+        resource: '/api/x402/settle',
+        action: 'x402_facilitate',
+        detail: 'Sandbox session cannot broadcast facilitator settlements',
+        riskScore: 80,
+        requiresReview: true,
+        metadata: {},
+      });
+      return c.json(
+        {
+          error: 'Sandbox sessions cannot broadcast facilitator settlements',
+          success: false,
+          errorReason: 'invalid_payment_requirements',
+          errorMessage: 'sandbox sessions cannot broadcast facilitator settlements',
+          transaction: '',
+          network: '',
+        },
+        403
+      );
+    }
     let body: X402FacilitatorRequest;
     try {
       body = (await c.req.json()) as X402FacilitatorRequest;
@@ -736,10 +783,61 @@ export function createBankRouter(
         400
       );
     }
+    // The facilitator wallet is the treasury's, not a public relayer: it only
+    // settles on networks it can broadcast on and to payees the treasury knows.
+    const requirements = body.paymentRequirements;
+    if (requirements && typeof requirements === 'object') {
+      const network = String(requirements.network ?? '');
+      const registered = new Set(facilitatorServer.registeredKinds.map((kind) => kind.network));
+      if (!registered.has(network)) {
+        return c.json(
+          {
+            success: false,
+            errorReason: 'invalid_network',
+            errorMessage: `network ${network || '(missing)'} is not supported by this facilitator`,
+            transaction: '',
+            network,
+          },
+          200
+        );
+      }
+      const payTo = String(requirements.payTo ?? '').toLowerCase();
+      const knownPayees = new Set(
+        bank.getSnapshot().listings.map((listing) => listing.sellerAddress.toLowerCase())
+      );
+      if (!payTo || !knownPayees.has(payTo)) {
+        comp.recordEvent({
+          eventType: 'treasury_write',
+          outcome: 'blocked',
+          actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
+          entityId: gate.gate.authorizedEntity ?? undefined,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: '/api/x402/settle',
+          action: 'x402_facilitate',
+          detail: `x402 facilitator settle refused: payTo ${String(requirements.payTo)} is not a treasury payee`,
+          riskScore: 70,
+          requiresReview: true,
+          metadata: { network, payTo: requirements.payTo },
+        });
+        return c.json(
+          {
+            success: false,
+            errorReason: 'invalid_payment_requirements',
+            errorMessage: 'payTo is not a treasury payee',
+            transaction: '',
+            network,
+          },
+          200
+        );
+      }
+    }
     const result = await facilitatorServer.settle(body);
+    // settlement_pending is non-terminal: the transaction was broadcast and may
+    // still confirm, so it is not a blocked outcome (it does need reconciliation).
+    const pending = result.errorReason === 'settlement_pending';
     comp.recordEvent({
       eventType: 'treasury_write',
-      outcome: result.success ? 'allowed' : 'blocked',
+      outcome: result.success || pending ? 'allowed' : 'blocked',
       actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
       entityId: gate.gate.authorizedEntity ?? undefined,
       ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
@@ -747,14 +845,17 @@ export function createBankRouter(
       action: 'x402_facilitate',
       detail: result.success
         ? `x402 facilitator settled ${result.network} tx ${String(result.transaction).slice(0, 14)}…`
-        : `x402 facilitator settle refused: ${result.errorReason ?? 'unknown'}`,
-      riskScore: result.success ? 30 : 60,
+        : pending
+          ? `x402 facilitator settlement pending ${result.network} tx ${String(result.transaction).slice(0, 14)}…`
+          : `x402 facilitator settle refused: ${result.errorReason ?? 'unknown'}`,
+      riskScore: result.success ? 30 : pending ? 50 : 60,
       requiresReview: !result.success,
       metadata: {
         network: result.network,
         transaction: result.transaction,
         errorReason: result.errorReason,
         payer: result.payer,
+        pending,
       },
     });
     return c.json(result, 200);
@@ -989,6 +1090,7 @@ export function createBankRouter(
           {
             error: 'x402 V2 authorization already settled',
             x402Version: X402_V2_VERSION,
+            // The reference exact-EVM scheme's code for a consumed EIP-3009 nonce.
             errorReason: 'invalid_exact_evm_nonce_already_used',
           },
           409

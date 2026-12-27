@@ -311,18 +311,26 @@ describe('facilitator routes', () => {
   let bank: AbundanceBankEngine;
   let app: ReturnType<typeof createBankRouter>;
   let adapter: X402V2Adapter;
+  let comp: ComplianceService;
   let sandboxToken: string;
+  let apiKey: string;
 
   beforeEach(async () => {
     x402ReplayRegistry.reset();
     bank = AbundanceBankEngine.withDemoState();
     adapter = makeAdapter();
-    const comp = new ComplianceService(
+    comp = new ComplianceService(
       (null as unknown) as import('../../src/db/ledger.js').LedgerService
     );
     app = createBankRouter(bank, undefined, undefined, comp, undefined, adapter);
     const login = await app.request('/api/auth/sandbox', { method: 'POST' });
     sandboxToken = ((await login.json()) as { token: string }).token;
+    const created = await comp.createAPIKey({
+      name: 'facilitator-key',
+      entityId: ENTITY_ID,
+      scopes: ['x402:execute'],
+    });
+    apiKey = created.plaintextKey;
   });
 
   it('serves GET /api/x402/supported publicly', async () => {
@@ -349,6 +357,21 @@ describe('facilitator routes', () => {
     expect(settle.status).toBe(401);
   });
 
+  it('refuses to broadcast a facilitator settlement for a sandbox session', async () => {
+    const challengeResponse = await app.request(`/api/x402/resource/${RESOURCE_ID}`);
+    const paymentRequired = decodePaymentRequiredHeader(challengeResponse.headers.get(PAYMENT_REQUIRED_HEADER)!);
+    const requirements = paymentRequired.accepts[0];
+    const payload = await signedPayload(requirements);
+    const settle = await app.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${sandboxToken}` },
+      body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: requirements }),
+    });
+    expect(settle.status).toBe(403);
+    expect(await settle.json()).toMatchObject({ success: false, errorReason: 'invalid_payment_requirements' });
+    expect(comp.getEvents().some((e) => e.resource === '/api/x402/settle' && e.eventType === 'permission_denied')).toBe(true);
+  });
+
   it('verifies and settles a real authorization through the HTTP facilitator endpoints', async () => {
     const challengeResponse = await app.request(`/api/x402/resource/${RESOURCE_ID}`);
     expect(challengeResponse.status).toBe(402);
@@ -358,31 +381,131 @@ describe('facilitator routes', () => {
 
     const verify = await app.request('/api/x402/verify', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${sandboxToken}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
       body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: requirements }),
     });
     expect(verify.status).toBe(200);
     expect(await verify.json()).toMatchObject({ isValid: true });
+    const verifyAudit = comp.getEvents().find((e) => e.resource === '/api/x402/verify' && e.action === 'x402_facilitate');
+    expect(verifyAudit).toMatchObject({ outcome: 'allowed', action: 'x402_facilitate' });
+    expect(verifyAudit?.metadata).toMatchObject({ valid: true });
 
     const settle = await app.request('/api/x402/settle', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${sandboxToken}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
       body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: requirements }),
     });
     expect(settle.status).toBe(200);
     expect(await settle.json()).toMatchObject({ success: true, transaction: TX_HASH, network: requirements.network });
+    const settleAudit = comp.getEvents().find((e) => e.resource === '/api/x402/settle' && e.action === 'x402_facilitate');
+    expect(settleAudit).toMatchObject({ outcome: 'allowed' });
+  });
+
+  it('reports settlement_pending as a non-terminal outcome over HTTP', async () => {
+    const pendingAdapter = makeAdapter({
+      receipt: async () => {
+        throw new Error('RPC timeout waiting for receipt');
+      },
+    });
+    const pendingComp = new ComplianceService(
+      (null as unknown) as import('../../src/db/ledger.js').LedgerService
+    );
+    const pendingApp = createBankRouter(bank, undefined, undefined, pendingComp, undefined, pendingAdapter);
+    const pendingKey = (
+      await pendingComp.createAPIKey({ name: 'pending-key', entityId: ENTITY_ID, scopes: ['x402:execute'] })
+    ).plaintextKey;
+    const challengeResponse = await pendingApp.request(`/api/x402/resource/${RESOURCE_ID}`);
+    const paymentRequired = decodePaymentRequiredHeader(challengeResponse.headers.get(PAYMENT_REQUIRED_HEADER)!);
+    const requirements = paymentRequired.accepts[0];
+    const payload = await signedPayload(requirements);
+    const settle = await pendingApp.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': pendingKey },
+      body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: requirements }),
+    });
+    expect(settle.status).toBe(200);
+    expect(await settle.json()).toMatchObject({
+      success: false,
+      errorReason: 'settlement_pending',
+      transaction: TX_HASH,
+      network: requirements.network,
+    });
+    const audit = pendingComp.getEvents().find((e) => e.resource === '/api/x402/settle' && e.action === 'x402_facilitate');
+    expect(audit).toMatchObject({ outcome: 'allowed', requiresReview: true });
+    expect(audit?.metadata).toMatchObject({ pending: true, errorReason: 'settlement_pending' });
+  });
+
+  it('refuses to settle to a payee the treasury does not know, or on an unregistered network', async () => {
+    const challengeResponse = await app.request(`/api/x402/resource/${RESOURCE_ID}`);
+    const paymentRequired = decodePaymentRequiredHeader(challengeResponse.headers.get(PAYMENT_REQUIRED_HEADER)!);
+    const requirements = paymentRequired.accepts[0];
+    const payload = await signedPayload(requirements);
+
+    const stranger = await app.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+      body: JSON.stringify({
+        x402Version: 2,
+        paymentPayload: payload,
+        paymentRequirements: { ...requirements, payTo: '0x00000000000000000000000000000000000000EE' },
+      }),
+    });
+    expect(stranger.status).toBe(200);
+    expect(await stranger.json()).toMatchObject({
+      success: false,
+      errorReason: 'invalid_payment_requirements',
+      transaction: '',
+    });
+
+    const wrongNetwork = await app.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+      body: JSON.stringify({
+        x402Version: 2,
+        paymentPayload: payload,
+        paymentRequirements: { ...requirements, network: 'eip155:999999' },
+      }),
+    });
+    expect(wrongNetwork.status).toBe(200);
+    expect(await wrongNetwork.json()).toMatchObject({
+      success: false,
+      errorReason: 'invalid_network',
+      transaction: '',
+    });
   });
 
   it('returns a canonical 402 body for a malformed verify request', async () => {
     const response = await app.request('/api/x402/verify', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${sandboxToken}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
       body: JSON.stringify({ x402Version: 2, paymentPayload: {}, paymentRequirements: {} }),
     });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { isValid: boolean; invalidReason: string };
     expect(body.isValid).toBe(false);
     expect(body.invalidReason).toMatch(/^invalid_/);
+  });
+
+  it('refreshes PAYMENT-REQUIRED with the canonical code when the resource route rejects a payment', async () => {
+    const challengeResponse = await app.request(`/api/x402/resource/${RESOURCE_ID}`);
+    const paymentRequired = decodePaymentRequiredHeader(challengeResponse.headers.get(PAYMENT_REQUIRED_HEADER)!);
+    const requirements = paymentRequired.accepts[0];
+    const underpaid = await signedPayload(requirements, AMR_PRIVATE_KEY, {
+      value: (BigInt(requirements.amount) - 1n).toString(),
+    });
+    const rejected = await app.request(`/api/x402/resource/${RESOURCE_ID}`, {
+      headers: {
+        Authorization: `Bearer ${sandboxToken}`,
+        [PAYMENT_SIGNATURE_HEADER]: encodePaymentSignatureHeader(underpaid),
+      },
+    });
+    expect(rejected.status).toBe(402);
+    expect(await rejected.json()).toMatchObject({
+      invalidReason: 'invalid_exact_evm_payload_authorization_value_mismatch',
+    });
+    const refreshed = decodePaymentRequiredHeader(rejected.headers.get(PAYMENT_REQUIRED_HEADER)!);
+    expect(refreshed.error).toBe('invalid_exact_evm_payload_authorization_value_mismatch');
+    expect(refreshed.accepts.length).toBeGreaterThanOrEqual(1);
   });
 
   it('keeps the resource route settling the same authorization the facilitator verified', async () => {
