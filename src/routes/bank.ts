@@ -39,10 +39,15 @@ import {
 } from '../payments/mpp.js';
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
 import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleResponse } from '@x402/core/types';
-import type { ListDiscoveryResourcesParams } from '@x402/extensions/bazaar';
+import {
+  isValidRouteTemplate,
+  sanitizeResourceServiceMetadata,
+  type ListDiscoveryResourcesParams,
+} from '@x402/extensions/bazaar';
 import {
   declarePaymentIdentifierExtension,
   extractPaymentIdentifier,
+  payloadDigest,
   paymentFingerprint,
   paymentIdentifierProblem,
   x402IdempotencyStore,
@@ -63,7 +68,7 @@ import {
   processBazaarPayload,
   type X402DiscoveryCatalogEntry,
 } from '../payments/x402-bazaar.js';
-import { builderCodeExtensionFromEnv } from '../payments/builder-code.js';
+import { builderCodeEchoProblem, builderCodeExtensionFromEnv } from '../payments/builder-code.js';
 
 /**
  * x402 route security configuration.
@@ -218,18 +223,25 @@ export function createBankRouter(
       | undefined;
     const url = resourceUrl ?? resourceInfo?.url;
     if (!url) return;
+    // Client-echoed metadata is untrusted: soft-drop invalid service metadata
+    // and route templates before they reach the public catalog.
+    const serviceMetadata = sanitizeResourceServiceMetadata(resourceInfo as never);
+    const routeTemplate =
+      discovery.routeTemplate && isValidRouteTemplate(discovery.routeTemplate)
+        ? discovery.routeTemplate
+        : undefined;
     discoveryCatalog.upsert(
       catalogEntryFromBazaar({
         resourceUrl: url,
         description: resourceInfo?.description,
         mimeType: resourceInfo?.mimeType,
-        serviceName: resourceInfo?.serviceName,
-        tags: resourceInfo?.tags,
-        iconUrl: resourceInfo?.iconUrl,
+        serviceName: serviceMetadata.serviceName,
+        tags: serviceMetadata.tags,
+        iconUrl: serviceMetadata.iconUrl,
         accepts: [requirements],
         extension: {
           info: discovery.info,
-          ...(discovery.routeTemplate ? { routeTemplate: discovery.routeTemplate } : {}),
+          ...(routeTemplate ? { routeTemplate } : {}),
         },
       })
     );
@@ -1225,6 +1237,28 @@ export function createBankRouter(
           400
         );
       }
+      // builder-code echo validation: the client must echo the declared app
+      // code exactly and may not pad the service list beyond the budget.
+      const builderCodeProblem = builderCodeEchoProblem(builderCodeExtension, payload);
+      if (builderCodeProblem) {
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          entityId: gate.authorizedEntity ?? undefined,
+          detail: `x402 V2 builder-code echo rejected: ${builderCodeProblem.message}`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 70, requiresReview: true,
+        });
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          {
+            error: builderCodeProblem.code,
+            message: builderCodeProblem.message,
+            x402Version: X402_V2_VERSION,
+          },
+          400
+        );
+      }
       const idempotencyScope = `resource:${resourceId}`;
       const fingerprint = paymentFingerprint({
         scheme: requirements.scheme,
@@ -1234,6 +1268,7 @@ export function createBankRouter(
         payTo: requirements.payTo,
         resource: `/api/x402/resource/${resourceId}`,
         method: 'GET',
+        payloadDigest: payloadDigest(payload),
       });
       let idempotencyClaimed = false;
       if (identifier.present && identifier.id) {
@@ -1551,7 +1586,15 @@ export function createBankRouter(
       );
       };
 
-      const response = await settleV2();
+      let response: Response;
+      try {
+        response = await settleV2();
+      } catch (error) {
+        if (idempotencyClaimed && identifier.id) {
+          await x402IdempotencyStore.release(idempotencyScope, identifier.id);
+        }
+        throw error;
+      }
       if (idempotencyClaimed && identifier.id) {
         if (response.status === 200) {
           const body = await response.clone().json();

@@ -139,6 +139,8 @@ export interface PaymentFingerprintInput {
   method?: string;
   /** Application-level operation or order identifier, when one exists. */
   operationId?: string;
+  /** Digest of the signed payload, so a replay must present the same payment. */
+  payloadDigest?: string;
 }
 
 /**
@@ -156,8 +158,18 @@ export function paymentFingerprint(input: PaymentFingerprintInput): string {
     resource: input.resource,
     method: (input.method ?? 'GET').toUpperCase(),
     operationId: input.operationId ?? null,
+    payloadDigest: input.payloadDigest ?? null,
   });
   return createHash('sha256').update(canonical).digest('hex');
+}
+
+/**
+ * Digest of the signed payment payload. Binding it into the fingerprint means
+ * a cached response is only replayed to the holder of the same signed payment,
+ * never to another caller who merely knows the id.
+ */
+export function payloadDigest(payload: PaymentPayload | null | undefined): string {
+  return createHash('sha256').update(JSON.stringify(payload?.payload ?? null)).digest('hex');
 }
 
 export interface X402IdempotencyRecord {
@@ -190,13 +202,19 @@ export interface X402IdempotencyStore {
 interface MemoryEntry {
   fingerprint: string;
   state: 'in_flight' | 'complete';
+  claimedAt: number;
   record?: X402IdempotencyRecord;
 }
+
+/** How long an in-flight claim may sit before a retry may take it over. */
+export const DEFAULT_IDEMPOTENCY_STALE_MS = 5 * 60 * 1000;
 
 /** In-process store. Development and tests only: a restart forgets every id. */
 export class InMemoryX402IdempotencyStore implements X402IdempotencyStore {
   readonly kind = 'memory' as const;
   private readonly entries = new Map<string, MemoryEntry>();
+
+  constructor(private readonly staleAfterMs: number = DEFAULT_IDEMPOTENCY_STALE_MS) {}
 
   private key(scope: string, id: string): string {
     return `${scope}\u0000${id}`;
@@ -206,7 +224,12 @@ export class InMemoryX402IdempotencyStore implements X402IdempotencyStore {
     const key = this.key(scope, id);
     const existing = this.entries.get(key);
     if (!existing) {
-      this.entries.set(key, { fingerprint, state: 'in_flight' });
+      this.entries.set(key, { fingerprint, state: 'in_flight', claimedAt: Date.now() });
+      return { kind: 'new' };
+    }
+    if (existing.state === 'in_flight' && Date.now() - existing.claimedAt > this.staleAfterMs) {
+      // A crashed or failed request left the claim behind; let a retry take it.
+      this.entries.set(key, { fingerprint, state: 'in_flight', claimedAt: Date.now() });
       return { kind: 'new' };
     }
     if (existing.fingerprint !== fingerprint) {
@@ -220,6 +243,7 @@ export class InMemoryX402IdempotencyStore implements X402IdempotencyStore {
     this.entries.set(this.key(scope, id), {
       fingerprint: record.fingerprint,
       state: 'complete',
+      claimedAt: Date.now(),
       record,
     });
   }
@@ -242,7 +266,10 @@ export class InMemoryX402IdempotencyStore implements X402IdempotencyStore {
 export class PostgresX402IdempotencyStore implements X402IdempotencyStore {
   readonly kind = 'postgres' as const;
 
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly staleAfterMs: number = DEFAULT_IDEMPOTENCY_STALE_MS
+  ) {}
 
   async claim(scope: string, id: string, fingerprint: string): Promise<X402IdempotencyLookup> {
     const inserted = await this.pool.query(
@@ -253,6 +280,18 @@ export class PostgresX402IdempotencyStore implements X402IdempotencyStore {
       [scope, id, fingerprint]
     );
     if ((inserted.rowCount ?? 0) > 0) return { kind: 'new' };
+
+    // A crashed or failed request can leave an in_flight row behind; a retry
+    // after the stale window takes it over instead of being stuck forever.
+    const takenOver = await this.pool.query(
+      `UPDATE x402_payment_identifiers
+       SET fingerprint = $3, created_at = NOW()
+       WHERE scope = $1 AND identifier = $2 AND state = 'in_flight'
+         AND created_at < NOW() - ($4 * interval '1 millisecond')
+       RETURNING identifier`,
+      [scope, id, fingerprint, this.staleAfterMs]
+    );
+    if ((takenOver.rowCount ?? 0) > 0) return { kind: 'new' };
 
     const existing = await this.pool.query<{
       fingerprint: string;

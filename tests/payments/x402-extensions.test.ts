@@ -24,9 +24,14 @@ import {
   declarePaymentIdentifierExtension,
   extractPaymentIdentifier,
   isValidPaymentId,
+  payloadDigest,
   paymentFingerprint,
   paymentIdentifierProblem,
 } from '../../src/payments/x402-payment-identifier.js';
+import {
+  builderCodeEchoProblem,
+  builderCodeExtensionFromEnv,
+} from '../../src/payments/builder-code.js';
 import {
   offerReceiptConfigFromEnv,
   offerReceiptExtensionForChallenge,
@@ -161,6 +166,23 @@ describe('payment-identifier extension', () => {
     expect(paymentFingerprint({ ...base, network: 'eip155:8453' })).not.toBe(fp);
     expect(paymentFingerprint({ ...base, resource: '/api/x402/resource/other' })).not.toBe(fp);
     expect(paymentFingerprint({ ...base, operationId: 'order-1' })).not.toBe(fp);
+    // The signed payload is bound into the fingerprint: a different payment
+    // with the same id is a conflict, not a cache hit.
+    expect(paymentFingerprint({ ...base, payloadDigest: 'a'.repeat(64) })).not.toBe(
+      paymentFingerprint({ ...base, payloadDigest: 'b'.repeat(64) })
+    );
+    expect(
+      payloadDigest({ x402Version: 2, payload: { signature: '0x1' } } as never)
+    ).not.toBe(payloadDigest({ x402Version: 2, payload: { signature: '0x2' } } as never));
+  });
+
+  it('lets a retry take over a stale in-flight claim', async () => {
+    const store = new InMemoryX402IdempotencyStore(0);
+    const scope = 'resource:mkt-charge-bay-12';
+    const id = 'pay_stale_claim_00000000000000000000';
+    expect(await store.claim(scope, id, 'fp-1')).toEqual({ kind: 'new' });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'new' });
   });
 
   it('implements new / replay / conflict / in-progress semantics', async () => {
@@ -429,5 +451,37 @@ describe('bazaar extension', () => {
     catalog.upsert(entry('live-only', { description: 'Cataloged override' }));
     const merged = catalog.list({}, [live]).items.find((i) => i.resource.endsWith('/live-only'));
     expect(merged?.description).toBe('Cataloged override');
+  });
+});
+
+describe('builder-code echo validation', () => {
+  it('rejects a mismatched app code and an over-budget service list', () => {
+    const declared = builderCodeExtensionFromEnv({ BASE_BUILDER_CODE: 'my_app' } as NodeJS.ProcessEnv);
+    const payload = (info: Record<string, unknown>) =>
+      ({ x402Version: 2, extensions: { 'builder-code': { info } } }) as never;
+
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', s: 'svc_one' }))).toBeNull();
+    expect(builderCodeEchoProblem(declared, payload({ a: 'other_app' }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(builderCodeEchoProblem(undefined, payload({ a: 'my_app' }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(
+      builderCodeEchoProblem(
+        declared,
+        payload({ a: 'my_app', s: Array.from({ length: 11 }, (_, i) => `svc_${i}`) })
+      )
+    ).toMatchObject({ code: 'extension_echo_mismatch' });
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app' }))).toBeNull();
+  });
+
+  it('rejects more than five server-declared service codes instead of truncating', () => {
+    expect(() =>
+      builderCodeExtensionFromEnv({
+        BASE_BUILDER_CODE: 'my_app',
+        X402_SERVICE_BUILDER_CODES: Array.from({ length: 6 }, (_, i) => `svc_${i}`).join(','),
+      } as NodeJS.ProcessEnv)
+    ).toThrow(/exceeds 5 service codes/);
   });
 });

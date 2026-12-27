@@ -15,6 +15,7 @@
  */
 
 import type { Hex } from 'viem';
+import type { PaymentPayload } from '@x402/core/types';
 import {
   BUILDER_CODE,
   BUILDER_CODE_PATTERN,
@@ -28,8 +29,10 @@ export { BUILDER_CODE, BUILDER_CODE_PATTERN };
 /** Chains whose attribution this module serves (Base Builder Codes). */
 export const BUILDER_CODE_CHAIN_KEYS: ReadonlySet<string> = new Set(['base', 'base-sepolia']);
 
-export const MAX_SERVICE_CODES = 11;
+export const MAX_CLIENT_SERVICE_CODES = 5;
 export const MAX_SERVER_SERVICE_CODES = 5;
+export const MAX_FACILITATOR_SERVICE_CODES = 1;
+export const MAX_SERVICE_CODES = 11;
 
 export interface BuilderCodeSuffixFields {
   /** App code — the application that exposed the paid endpoint. */
@@ -182,10 +185,53 @@ export function builderCodeExtensionFromEnv(
   const fields = builderCodeFieldsFromEnv(env);
   if (!fields?.a) return undefined;
   const services = fields.s
-    ? (typeof fields.s === 'string' ? [fields.s] : [...fields.s]).slice(0, MAX_SERVER_SERVICE_CODES)
+    ? typeof fields.s === 'string'
+      ? [fields.s]
+      : [...fields.s]
     : undefined;
+  if (services && services.length > MAX_SERVER_SERVICE_CODES) {
+    throw new Error(
+      `server builder code declaration exceeds ${MAX_SERVER_SERVICE_CODES} service codes`
+    );
+  }
   const declared = declareBuilderCodeExtension(fields.a, services);
   return { [BUILDER_CODE]: declared };
+}
+
+export interface BuilderCodeEchoProblem {
+  code: 'extension_echo_mismatch';
+  message: string;
+}
+
+/**
+ * Resource-server echo validation (builder_code.md §Validation): the client
+ * must echo the declared app code exactly, and may not pad `s` beyond the
+ * combined client + server budget. Returns the problem to reject with, or null.
+ */
+export function builderCodeEchoProblem(
+  declared: Record<string, unknown> | undefined,
+  payload: PaymentPayload | null | undefined
+): BuilderCodeEchoProblem | null {
+  const echoed = (payload?.extensions as
+    | Record<string, { info?: { a?: unknown; s?: unknown } } | undefined>
+    | undefined)?.[BUILDER_CODE]?.info;
+  if (!echoed) return null;
+  const declaredApp = (declared?.[BUILDER_CODE] as { info?: { a?: string } } | undefined)?.info?.a;
+  if (echoed.a !== undefined && echoed.a !== declaredApp) {
+    return {
+      code: 'extension_echo_mismatch',
+      message: `builder-code app code ${String(echoed.a)} does not match the declared app code ${String(declaredApp)}`,
+    };
+  }
+  const services =
+    echoed.s === undefined ? [] : Array.isArray(echoed.s) ? echoed.s : [echoed.s];
+  if (services.length > MAX_CLIENT_SERVICE_CODES + MAX_SERVER_SERVICE_CODES) {
+    return {
+      code: 'extension_echo_mismatch',
+      message: `builder-code service codes exceed the combined budget of ${MAX_CLIENT_SERVICE_CODES + MAX_SERVER_SERVICE_CODES}`,
+    };
+  }
+  return null;
 }
 
 /** The ERC-8021 suffix to configure on a wallet client for this chain, if any. */
