@@ -36,12 +36,26 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AbundanceBankEngine } from '../bank/engine.js';
+import type { X402Challenge } from '../bank/types.js';
+import { x402V2, type X402V2Adapter } from '../payments/x402-v2.js';
+import { x402ReplayRegistry, v2PaymentKey } from '../payments/x402-replay.js';
+import { settlementFailure } from '../payments/x402-errors.js';
+import {
+  extractMcpPayment,
+  mcpPaidToolResult,
+  mcpPaymentFailureResult,
+  mcpPaymentRequiredResult,
+} from '../payments/x402-mcp.js';
+import type { PaymentRequirements, SettleResponse } from '@x402/core/types';
 
 const SERVER_VERSION = '2.0.0';
 
 interface TreasuryTool {
   definition: Tool;
-  run: (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>;
+  run: (
+    args: Record<string, unknown>,
+    meta?: Record<string, unknown>
+  ) => CallToolResult | Promise<CallToolResult>;
 }
 
 /** ASCII-only usage, printed before any transport is opened. */
@@ -60,13 +74,14 @@ Options:
   -h, --help     Print this usage and exit 0
   -v, --version  Print the server version and exit 0
 
-Tools (6):
+Tools (7):
   get_state          Full treasury snapshot, optionally scoped by entityId
   get_entity         One entity's policy and balances
   list_listings      Marketplace listings, optionally filtered by category
   create_escrow      Lock funds in a 70/20/10 compute escrow
   propose_kill_switch  Propose a 2-of-3 custody kill-switch toggle
   list_proposals     Pending custody proposals for an entity
+  purchase_resource  Buy a marketplace resource with an x402 payment in _meta["x402/payment"]
 
 Environment:
   NODE_ENV=production          Production policy checks
@@ -105,8 +120,9 @@ const proposeKillSwitchInput = z.object({
   proposedBy: z.string(),
 });
 const listProposalsInput = z.object({ entityId: z.string() });
+const purchaseResourceInput = z.object({ resourceId: z.string().min(1) });
 
-function treasuryTools(bank: AbundanceBankEngine): TreasuryTool[] {
+function treasuryTools(bank: AbundanceBankEngine, x402: X402V2Adapter = x402V2): TreasuryTool[] {
   return [
     {
       definition: {
@@ -272,18 +288,157 @@ function treasuryTools(bank: AbundanceBankEngine): TreasuryTool[] {
         return text(await bank.listPendingCustodyProposals(parsed.data.entityId));
       },
     },
+    {
+      definition: {
+        name: 'purchase_resource',
+        description:
+          'Buy a marketplace resource with an x402 V2 payment. Call without payment to receive a PaymentRequired challenge; retry with the signed PaymentPayload in _meta["x402/payment"]. The settlement response comes back in _meta["x402/payment-response"].',
+        inputSchema: {
+          type: 'object',
+          properties: { resourceId: { type: 'string' } },
+          required: ['resourceId'],
+          additionalProperties: false,
+        },
+      },
+      run: async (args, meta) => {
+        const parsed = purchaseResourceInput.safeParse(args);
+        if (!parsed.success) return failure(`Invalid arguments: ${parsed.error.message}`);
+        const { resourceId } = parsed.data;
+        let challenge: X402Challenge;
+        try {
+          challenge = bank.createX402Challenge(resourceId);
+        } catch (err) {
+          return thrown(err);
+        }
+        const resourceUrl = `mcp://tool/purchase_resource/${resourceId}`;
+        const { paymentRequired } = await x402.challengeFor(challenge, resourceUrl);
+        const payload = extractMcpPayment({ _meta: meta });
+        if (!payload) return mcpPaymentRequiredResult(paymentRequired) as CallToolResult;
+
+        const accepted = payload.accepted as { scheme?: string; network?: string } | undefined;
+        const requirements: PaymentRequirements | undefined =
+          paymentRequired.accepts.find(
+            (option) => option.scheme === accepted?.scheme && option.network === accepted?.network
+          ) ?? paymentRequired.accepts[0];
+        if (!requirements) return mcpPaymentRequiredResult(paymentRequired) as CallToolResult;
+
+        const verification = await x402.verifyPayment(payload, requirements);
+        if (!verification.valid || !verification.payer) {
+          const rejected = {
+            ...paymentRequired,
+            error: verification.invalidReason ?? 'invalid_payload',
+          };
+          return mcpPaymentFailureResult(rejected) as CallToolResult;
+        }
+        const payer = verification.payer;
+        const agent = bank
+          .getSnapshot()
+          .agents.find((candidate) => candidate.walletAddress.toLowerCase() === payer.toLowerCase());
+        if (!agent) return failure(`Payer wallet ${payer} is not a registered agent wallet`);
+        const authorization = (payload.payload as { authorization?: { nonce?: string } }).authorization;
+        if (!authorization?.nonce) {
+          return failure('Payment payload carries no EIP-3009 authorization nonce');
+        }
+
+        const reserved = await x402ReplayRegistry.tryReserve(
+          [
+            v2PaymentKey({
+              network: requirements.network,
+              asset: requirements.asset,
+              payer,
+              nonce: authorization.nonce,
+            }),
+          ],
+          agent.entityId
+        );
+        if (!reserved.ok) {
+          return mcpPaymentFailureResult({
+            ...paymentRequired,
+            error: 'invalid_exact_evm_nonce_already_used',
+          }) as CallToolResult;
+        }
+
+        const settlementMode: 'sandbox' | 'aevum_live' = x402.canSettleOnchain()
+          ? 'aevum_live'
+          : 'sandbox';
+        let onchainTxHash: string | undefined;
+        if (settlementMode === 'aevum_live') {
+          const settlement = await x402.settlePayment(payload, requirements);
+          if (!settlement.success || !settlement.txHash) {
+            await reserved.reservation.release();
+            const failureResponse = settlementFailure({
+              errorReason: settlement.errorReason,
+              errorMessage: settlement.errorMessage ?? settlement.reason,
+              network: requirements.network,
+              payer,
+              transaction: settlement.txHash ?? '',
+              fallback: 'unexpected_settle_error',
+            });
+            return mcpPaymentFailureResult(
+              {
+                ...paymentRequired,
+                error: failureResponse.errorReason ?? 'unexpected_settle_error',
+              },
+              failureResponse
+            ) as CallToolResult;
+          }
+          onchainTxHash = settlement.txHash;
+        }
+
+        const result = await bank.settleX402Payment({
+          resourceId,
+          entityId: agent.entityId,
+          agentId: agent.agentId,
+          paymentId: challenge.paymentId,
+          settlementMode,
+          onChainTxHash: onchainTxHash,
+          payerAddress: payer,
+          claimsToCommit: [...reserved.reservation.keys],
+        });
+        if (!result.settled) {
+          await reserved.reservation.release();
+          return failure(result.reason || 'Payment rejected by entity policy');
+        }
+        if (x402ReplayRegistry.kind === 'memory') await reserved.reservation.commit();
+
+        const settlementResponse: SettleResponse = {
+          success: true,
+          transaction: result.transaction.txHash,
+          network: requirements.network,
+          payer,
+          amount: String(result.transaction.amountMicro),
+        };
+        return mcpPaidToolResult(
+          {
+            settled: true,
+            status: 200,
+            x402Version: 2,
+            receipt: {
+              txHash: result.transaction.txHash,
+              protocol: 'x402/2.0',
+              amountFormatted: result.challenge.amountFormatted,
+              tokenSymbol: 'tUSD8',
+            },
+            transaction: result.transaction,
+            resource: result.resourcePayload,
+          },
+          settlementResponse
+        ) as CallToolResult;
+      },
+    },
   ];
 }
 
 export function createAbundanceMcpServer(
-  bank: AbundanceBankEngine = new AbundanceBankEngine()
+  bank: AbundanceBankEngine = new AbundanceBankEngine(),
+  x402: X402V2Adapter = x402V2
 ): McpServer {
   const server = new McpServer({
     name: 'abundance-bank',
     version: SERVER_VERSION,
   });
 
-  const tools = treasuryTools(bank);
+  const tools = treasuryTools(bank, x402);
   const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
 
   server.server.registerCapabilities({ tools: {} });
@@ -293,7 +448,8 @@ export function createAbundanceMcpServer(
   server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const tool = byName.get(request.params.name);
     if (!tool) return failure(`Unknown tool: ${request.params.name}`);
-    return tool.run(request.params.arguments ?? {});
+    const meta = (request.params as { _meta?: Record<string, unknown> })._meta;
+    return tool.run(request.params.arguments ?? {}, meta);
   });
 
   return server;

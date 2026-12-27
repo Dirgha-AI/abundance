@@ -61,6 +61,45 @@ export const PAYMENT_REQUIRED_HEADER = 'PAYMENT-REQUIRED';
 export const PAYMENT_SIGNATURE_HEADER = 'PAYMENT-SIGNATURE';
 export const PAYMENT_RESPONSE_HEADER = 'PAYMENT-RESPONSE';
 
+/**
+ * x402 HTTP transport: the encoded `PAYMENT-REQUIRED` header should stay at or
+ * under 8,190 bytes (aiohttp rejects a single header value over that, and
+ * undici overflows at 16 KB of response headers in total). Extensions count
+ * toward the limit, so when a challenge is too large the optional extensions
+ * are dropped in order — bazaar first (largest schema), then offer-receipt —
+ * before giving up.
+ */
+export const MAX_PAYMENT_REQUIRED_HEADER_BYTES = 8190;
+
+function encodeChallengeWithinHeaderLimit(paymentRequired: PaymentRequired): X402V2Challenge {
+  const header = encodePaymentRequiredHeader(paymentRequired);
+  if (header.length <= MAX_PAYMENT_REQUIRED_HEADER_BYTES) return { paymentRequired, header };
+  const extensions = paymentRequired.extensions;
+  if (extensions) {
+    const kept: Record<string, unknown> = { ...extensions };
+    for (const key of ['bazaar', 'offer-receipt']) {
+      if (!(key in kept)) continue;
+      delete kept[key];
+      const candidate: PaymentRequired =
+        Object.keys(kept).length > 0
+          ? { ...paymentRequired, extensions: kept }
+          : (({ extensions: _dropped, ...rest }) => rest)(paymentRequired);
+      const encoded = encodePaymentRequiredHeader(candidate);
+      if (encoded.length <= MAX_PAYMENT_REQUIRED_HEADER_BYTES) {
+        return { paymentRequired: candidate, header: encoded };
+      }
+    }
+    const bare = (({ extensions: _dropped, ...rest }) => rest)(paymentRequired);
+    const bareHeader = encodePaymentRequiredHeader(bare);
+    if (bareHeader.length <= MAX_PAYMENT_REQUIRED_HEADER_BYTES) {
+      return { paymentRequired: bare, header: bareHeader };
+    }
+  }
+  throw new Error(
+    `PAYMENT-REQUIRED header is ${header.length} bytes, over the ${MAX_PAYMENT_REQUIRED_HEADER_BYTES}-byte limit`
+  );
+}
+
 /** Settlement token symbol the treasury prices V2 payments in. */
 const X402_SETTLEMENT_SYMBOL = 'tUSD8';
 
@@ -522,7 +561,7 @@ export class X402V2Adapter {
     if (resolved && Object.keys(resolved).length > 0) {
       paymentRequired.extensions = resolved;
     }
-    return { paymentRequired, header: encodePaymentRequiredHeader(paymentRequired) };
+    return encodeChallengeWithinHeaderLimit(paymentRequired);
   }
 
   /** Decode an SDK `PAYMENT-SIGNATURE` header (throws on malformed input). */
