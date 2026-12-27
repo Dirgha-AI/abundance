@@ -470,7 +470,7 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
         description: 'Weather feed',
         mimeType: 'application/json',
         serviceName: 'x'.repeat(40),
-        tags: ['ok', 'bad tag!'],
+        tags: ['ok', 'x'.repeat(33)],
         iconUrl: 'http://127.0.0.1/icon.png',
       },
     });

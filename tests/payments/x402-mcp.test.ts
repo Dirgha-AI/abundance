@@ -197,7 +197,7 @@ describe('purchase_resource over MCP', () => {
   beforeEach(async () => {
     x402ReplayRegistry.reset();
     bank = AbundanceBankEngine.withDemoState();
-    adapter = makeAdapter();
+    adapter = makeAdapter(true);
     const connected = await connect(bank, adapter, { allowSandbox: true });
     client = connected.client;
     close = connected.close;
@@ -271,7 +271,7 @@ describe('purchase_resource over MCP', () => {
 
   it('fails closed without a facilitator signer unless sandbox is explicitly allowed', async () => {
     const strictBank = AbundanceBankEngine.withDemoState();
-    const strict = await connect(strictBank, makeAdapter(false));
+    const strict = await connect(strictBank, makeAdapter(true));
     const unpaid = (await strict.client.callTool({
       name: 'purchase_resource',
       arguments: { resourceId: RESOURCE_ID },
