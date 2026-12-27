@@ -155,7 +155,7 @@ function makeApp(config: X402RouteConfig = {}) {
     (null as unknown) as import('../../src/db/ledger.js').LedgerService
   );
   const app = createBankRouter(bank, undefined, undefined, comp, config, adapter);
-  return { bank, adapter, app };
+  return { bank, adapter, comp, app };
 }
 
 async function sandboxToken(app: ReturnType<typeof createBankRouter>): Promise<string> {
@@ -394,8 +394,10 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
 
   it('reports EXTENSION-RESPONSES on verify/settle and catalogs a valid bazaar extension', async () => {
     const catalog = new X402DiscoveryCatalog();
-    const { app } = makeApp({ discoveryCatalog: catalog });
-    const token = await sandboxToken(app);
+    const { app, comp } = makeApp({ discoveryCatalog: catalog });
+    const token = (
+      await comp.createAPIKey({ name: 'facilitator-key', entityId: ENTITY_ID, scopes: ['x402:execute'] })
+    ).plaintextKey;
     const accepts = await challengeFor(app);
     const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
 
@@ -433,7 +435,7 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
 
     const verify = await app.request('/api/x402/verify', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
       body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: aevum }),
     });
     expect(verify.status).toBe(200);
@@ -445,7 +447,7 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
 
     const settle = await app.request('/api/x402/settle', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
       body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: aevum }),
     });
     expect(settle.status).toBe(200);
@@ -459,7 +461,7 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     });
     const invalid = await app.request('/api/x402/verify', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
       body: JSON.stringify({ x402Version: 2, paymentPayload: invalidPayload, paymentRequirements: aevum }),
     });
     expect(invalid.status).toBe(200);
