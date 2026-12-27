@@ -85,12 +85,12 @@ function stubClient(capability: Eip3009Capability = { supported: true, evidence:
   } as unknown as PublicClient;
 }
 
-function makeAdapter(): X402V2Adapter {
+function makeAdapter(withSigner = false): X402V2Adapter {
   return new X402V2Adapter({
     chain: 'qday-aevum',
     publicClient: stubClient(),
     publicClients: { base: stubClient() },
-    signer: stubSigner(),
+    ...(withSigner ? { signer: stubSigner() } : {}),
   });
 }
 
@@ -133,8 +133,12 @@ async function signedPayload(
   } as unknown as PaymentPayload;
 }
 
-async function connect(bank: AbundanceBankEngine, adapter: X402V2Adapter) {
-  const server = createAbundanceMcpServer(bank, adapter);
+async function connect(
+  bank: AbundanceBankEngine,
+  adapter: X402V2Adapter,
+  options: { allowSandbox?: boolean } = {}
+) {
+  const server = createAbundanceMcpServer(bank, adapter, options);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'vitest-mcp-client', version: '0.0.0' }, { capabilities: {} });
   await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
@@ -194,7 +198,7 @@ describe('purchase_resource over MCP', () => {
     x402ReplayRegistry.reset();
     bank = AbundanceBankEngine.withDemoState();
     adapter = makeAdapter();
-    const connected = await connect(bank, adapter);
+    const connected = await connect(bank, adapter, { allowSandbox: true });
     client = connected.client;
     close = connected.close;
   });
@@ -265,6 +269,30 @@ describe('purchase_resource over MCP', () => {
     await close();
   });
 
+  it('fails closed without a facilitator signer unless sandbox is explicitly allowed', async () => {
+    const strictBank = AbundanceBankEngine.withDemoState();
+    const strict = await connect(strictBank, makeAdapter(false));
+    const unpaid = (await strict.client.callTool({
+      name: 'purchase_resource',
+      arguments: { resourceId: RESOURCE_ID },
+    })) as { structuredContent: { accepts: PaymentRequirements[] } };
+    const aevum = unpaid.structuredContent.accepts.find(
+      (a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`
+    )!;
+    const payload = await signedPayload(aevum);
+    const before = strictBank.getEntity(ENTITY_ID).tusd8BalanceMicro;
+    const result = (await strict.client.callTool({
+      name: 'purchase_resource',
+      arguments: { resourceId: RESOURCE_ID },
+      _meta: { [X402_MCP_PAYMENT_META]: payload },
+    } as never)) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/No facilitator signer configured/);
+    expect(strictBank.getEntity(ENTITY_ID).tusd8BalanceMicro).toBe(before);
+    await strict.close();
+    await close();
+  });
+
   it('returns the canonical verification code for an underpaid payment', async () => {
     const unpaid = (await client.callTool({
       name: 'purchase_resource',
@@ -308,15 +336,36 @@ describe('x402 HTTP transport hardening', () => {
     const adapter = makeAdapter();
     const bank = AbundanceBankEngine.withDemoState();
     const challenge = bank.createX402Challenge(RESOURCE_ID);
-    const huge = { bazaar: { info: { input: { type: 'http', method: 'GET' }, output: { type: 'json', example: { blob: 'x'.repeat(9000) } } }, schema: {} } };
-    const built = await adapter.challengeFor(challenge, 'https://treasury.example/api/x402/resource/mkt-charge-bay-12', huge);
-    expect(built.header.length).toBeLessThanOrEqual(MAX_PAYMENT_REQUIRED_HEADER_BYTES);
-    expect(built.paymentRequired.extensions).toBeUndefined();
+    const url = 'https://treasury.example/api/x402/resource/mkt-charge-bay-12';
+    const hugeBazaar = { bazaar: { info: { input: { type: 'http', method: 'GET' }, output: { type: 'json', example: { blob: 'x'.repeat(9000) } } }, schema: {} } };
+    const offerReceipt = { 'offer-receipt': { info: { offers: [] }, schema: { type: 'object' } } };
 
-    const small = await adapter.challengeFor(challenge, 'https://treasury.example/api/x402/resource/mkt-charge-bay-12', {
+    // Bazaar is dropped first; offer-receipt survives.
+    const droppedBazaar = await adapter.challengeFor(challenge, url, { ...hugeBazaar, ...offerReceipt });
+    expect(droppedBazaar.header.length).toBeLessThanOrEqual(MAX_PAYMENT_REQUIRED_HEADER_BYTES);
+    expect(droppedBazaar.paymentRequired.extensions?.bazaar).toBeUndefined();
+    expect(droppedBazaar.paymentRequired.extensions?.['offer-receipt']).toBeDefined();
+
+    // Offer-receipt is dropped second; payment-identifier survives.
+    const droppedOffer = await adapter.challengeFor(challenge, url, {
       'payment-identifier': { info: { required: false }, schema: { type: 'object' } },
+      'offer-receipt': { info: { offers: [{ blob: 'x'.repeat(9000) }] }, schema: { type: 'object' } },
     });
-    expect(small.paymentRequired.extensions?.['payment-identifier']).toBeDefined();
-    expect(small.header.length).toBeLessThanOrEqual(MAX_PAYMENT_REQUIRED_HEADER_BYTES);
+    expect(droppedOffer.header.length).toBeLessThanOrEqual(MAX_PAYMENT_REQUIRED_HEADER_BYTES);
+    expect(droppedOffer.paymentRequired.extensions?.['offer-receipt']).toBeUndefined();
+    expect(droppedOffer.paymentRequired.extensions?.['payment-identifier']).toBeDefined();
+
+    // Everything dropped when even the remaining extensions overflow.
+    const allDropped = await adapter.challengeFor(challenge, url, {
+      bazaar: hugeBazaar.bazaar,
+      'offer-receipt': { info: { offers: [{ blob: 'x'.repeat(9000) }] }, schema: {} },
+    });
+    expect(allDropped.header.length).toBeLessThanOrEqual(MAX_PAYMENT_REQUIRED_HEADER_BYTES);
+    expect(allDropped.paymentRequired.extensions).toBeUndefined();
+
+    // A bare challenge that is itself over the limit fails loudly.
+    await expect(
+      adapter.challengeFor(challenge, `https://treasury.example/${'a'.repeat(9000)}`)
+    ).rejects.toThrow(/over the 8190-byte limit/);
   });
 });

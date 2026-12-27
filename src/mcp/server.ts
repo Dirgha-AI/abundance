@@ -122,7 +122,14 @@ const proposeKillSwitchInput = z.object({
 const listProposalsInput = z.object({ entityId: z.string() });
 const purchaseResourceInput = z.object({ resourceId: z.string().min(1) });
 
-function treasuryTools(bank: AbundanceBankEngine, x402: X402V2Adapter = x402V2): TreasuryTool[] {
+function treasuryTools(
+  bank: AbundanceBankEngine,
+  x402: X402V2Adapter = x402V2,
+  options: { allowSandbox?: boolean } = {}
+): TreasuryTool[] {
+  const allowSandbox =
+    options.allowSandbox ??
+    ['1', 'true'].includes((process.env.X402_MCP_ALLOW_SANDBOX ?? '').trim().toLowerCase());
   return [
     {
       definition: {
@@ -340,6 +347,19 @@ function treasuryTools(bank: AbundanceBankEngine, x402: X402V2Adapter = x402V2):
           return failure('Payment payload carries no EIP-3009 authorization nonce');
         }
 
+        // Fail closed: without a facilitator signer the MCP server must not
+        // settle in sandbox unless the operator explicitly enabled it.
+        const settlementMode: 'sandbox' | 'aevum_live' | undefined = x402.canSettleOnchain()
+          ? 'aevum_live'
+          : allowSandbox
+            ? 'sandbox'
+            : undefined;
+        if (!settlementMode) {
+          return failure(
+            'No facilitator signer configured: set X402_FACILITATOR_PRIVATE_KEY to settle x402 payments over MCP (or X402_MCP_ALLOW_SANDBOX=1 for sandbox settlement)'
+          );
+        }
+
         const reserved = await x402ReplayRegistry.tryReserve(
           [
             v2PaymentKey({
@@ -358,9 +378,6 @@ function treasuryTools(bank: AbundanceBankEngine, x402: X402V2Adapter = x402V2):
           }) as CallToolResult;
         }
 
-        const settlementMode: 'sandbox' | 'aevum_live' = x402.canSettleOnchain()
-          ? 'aevum_live'
-          : 'sandbox';
         let onchainTxHash: string | undefined;
         if (settlementMode === 'aevum_live') {
           const settlement = await x402.settlePayment(payload, requirements);
@@ -431,14 +448,15 @@ function treasuryTools(bank: AbundanceBankEngine, x402: X402V2Adapter = x402V2):
 
 export function createAbundanceMcpServer(
   bank: AbundanceBankEngine = new AbundanceBankEngine(),
-  x402: X402V2Adapter = x402V2
+  x402: X402V2Adapter = x402V2,
+  options: { allowSandbox?: boolean } = {}
 ): McpServer {
   const server = new McpServer({
     name: 'abundance-bank',
     version: SERVER_VERSION,
   });
 
-  const tools = treasuryTools(bank, x402);
+  const tools = treasuryTools(bank, x402, options);
   const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
 
   server.server.registerCapabilities({ tools: {} });
