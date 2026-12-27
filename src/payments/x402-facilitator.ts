@@ -51,14 +51,28 @@ export interface X402PaymentPayload {
 export interface X402VerifyResult {
   isValid: boolean;
   invalidReason?: string;
+  invalidMessage?: string;
   payer?: string;
 }
 
 export interface X402SettleResult {
   success: boolean;
   error?: string;
+  errorReason?: string;
+  errorMessage?: string;
   txHash?: string;
   network?: string;
+  payer?: string;
+  amount?: string;
+  /** True when the facilitator broadcast but could not confirm (`settlement_pending`). */
+  pending?: boolean;
+}
+
+/** Spec-shaped `GET /supported` response (x402 V2 §7.3). */
+export interface X402SupportedResponse {
+  kinds: Array<{ x402Version: number; scheme: string; network: string; extra?: Record<string, unknown> }>;
+  extensions: string[];
+  signers: Record<string, string[]>;
 }
 
 /**
@@ -89,20 +103,21 @@ export class AbundanceX402Facilitator {
    * - Local mode: verify the on-chain txHash against expected from/to/value.
    */
   async verify(
-    payload: X402PaymentPayload,
-    requirements: X402PaymentRequirements,
+    payload: X402PaymentPayload | Record<string, unknown>,
+    requirements: X402PaymentRequirements | Record<string, unknown>,
     localExpect?: {
       txHash: Hex;
       expectedFrom: Hex;
       expectedTo: Hex;
       expectedValueMicro: number;
       paymentId: string;
-    }
+    },
+    options: { x402Version?: number } = {}
   ): Promise<X402VerifyResult> {
     if (this.facilitatorUrl) {
-      return this.verifyRemote(payload, requirements);
+      return this.verifyRemote(payload, requirements, options.x402Version ?? 2);
     }
-    return this.verifyLocal(payload, requirements, localExpect);
+    return this.verifyLocal(payload as X402PaymentPayload, requirements as X402PaymentRequirements, localExpect);
   }
 
   /**
@@ -112,12 +127,13 @@ export class AbundanceX402Facilitator {
    *   the txHash as settled.
    */
   async settle(
-    payload: X402PaymentPayload,
-    requirements: X402PaymentRequirements,
-    localTxHash?: Hex
+    payload: X402PaymentPayload | Record<string, unknown>,
+    requirements: X402PaymentRequirements | Record<string, unknown>,
+    localTxHash?: Hex,
+    options: { x402Version?: number } = {}
   ): Promise<X402SettleResult> {
     if (this.facilitatorUrl) {
-      return this.settleRemote(payload, requirements);
+      return this.settleRemote(payload, requirements, options.x402Version ?? 2);
     }
     if (!localTxHash) {
       return { success: false, error: 'No local txHash provided for settlement' };
@@ -125,7 +141,7 @@ export class AbundanceX402Facilitator {
     return {
       success: true,
       txHash: localTxHash,
-      network: requirements.network,
+      network: (requirements as X402PaymentRequirements).network,
     };
   }
 
@@ -135,12 +151,26 @@ export class AbundanceX402Facilitator {
    * Every chain in the registry is advertised, by registry key and CAIP-2 id, so
    * a client can pick a settlement network it already trusts. X402_NETWORK
    * narrows the advertisement to one chain when an operator wants that.
+   *
+   * `kinds`, `extensions` and `signers` are the x402 V2 §7.3 shape; `schemes`
+   * and `networks` are kept for callers written against the earlier adapter.
    */
-  supported(): { schemes: string[]; networks: string[] } {
+  supported(): X402SupportedResponse & { schemes: string[]; networks: string[] } {
     const pinned = process.env.X402_NETWORK;
     const chains = pinned ? [getChain(pinned)] : listChains();
     const networks = chains.flatMap((chain) => [chain.key, chain.caip2]);
-    return { schemes: ['exact'], networks: Array.from(new Set(networks)) };
+    const kinds = chains.map((chain) => ({
+      x402Version: 2,
+      scheme: 'exact',
+      network: chain.caip2,
+    }));
+    return {
+      kinds,
+      extensions: [],
+      signers: {},
+      schemes: ['exact'],
+      networks: Array.from(new Set(networks)),
+    };
   }
 
   // ------------------------------------------------------------------
@@ -177,48 +207,94 @@ export class AbundanceX402Facilitator {
   // ------------------------------------------------------------------
 
   private async verifyRemote(
-    payload: X402PaymentPayload,
-    requirements: X402PaymentRequirements
+    payload: X402PaymentPayload | Record<string, unknown>,
+    requirements: X402PaymentRequirements | Record<string, unknown>,
+    x402Version: number
   ): Promise<X402VerifyResult> {
     try {
       const res = await fetch(`${this.facilitatorUrl}/verify`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ payload, paymentRequirements: requirements }),
+        body: JSON.stringify({
+          x402Version,
+          paymentPayload: payload,
+          paymentRequirements: requirements,
+        }),
       });
       const data = (await res.json()) as {
-        isValid: boolean;
+        isValid?: boolean;
         invalidReason?: string;
+        invalidMessage?: string;
         payer?: string;
       };
-      return data;
+      if (!res.ok) {
+        return {
+          isValid: false,
+          invalidReason: data.invalidReason ?? 'unexpected_verify_error',
+          invalidMessage: data.invalidMessage ?? `Facilitator verify failed (${res.status})`,
+        };
+      }
+      return {
+        isValid: Boolean(data.isValid),
+        ...(data.invalidReason ? { invalidReason: data.invalidReason } : {}),
+        ...(data.invalidMessage ? { invalidMessage: data.invalidMessage } : {}),
+        ...(data.payer ? { payer: data.payer } : {}),
+      };
     } catch (err) {
       return {
         isValid: false,
-        invalidReason: `Facilitator verify failed: ${(err as Error).message}`,
+        invalidReason: 'unexpected_verify_error',
+        invalidMessage: `Facilitator verify failed: ${(err as Error).message}`,
       };
     }
   }
 
   private async settleRemote(
-    payload: X402PaymentPayload,
-    requirements: X402PaymentRequirements
+    payload: X402PaymentPayload | Record<string, unknown>,
+    requirements: X402PaymentRequirements | Record<string, unknown>,
+    x402Version: number
   ): Promise<X402SettleResult> {
     try {
       const res = await fetch(`${this.facilitatorUrl}/settle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ payload, paymentRequirements: requirements }),
+        body: JSON.stringify({
+          x402Version,
+          paymentPayload: payload,
+          paymentRequirements: requirements,
+        }),
       });
       const data = (await res.json()) as {
-        success: boolean;
+        success?: boolean;
         error?: string;
+        errorReason?: string;
+        errorMessage?: string;
+        transaction?: string;
         txHash?: string;
         network?: string;
+        payer?: string;
+        amount?: string;
       };
-      return data;
+      const errorReason = data.errorReason ?? (res.ok ? undefined : 'unexpected_settle_error');
+      const pending = errorReason === 'settlement_pending';
+      return {
+        success: Boolean(data.success),
+        ...(data.error ? { error: data.error } : {}),
+        ...(errorReason ? { errorReason } : {}),
+        ...(data.errorMessage ? { errorMessage: data.errorMessage } : {}),
+        ...(data.transaction || data.txHash ? { txHash: data.transaction ?? data.txHash } : {}),
+        ...(data.network ? { network: data.network } : {}),
+        ...(data.payer ? { payer: data.payer } : {}),
+        ...(data.amount ? { amount: data.amount } : {}),
+        ...(pending ? { pending: true } : {}),
+      };
     } catch (err) {
-      return { success: false, error: `Facilitator settle failed: ${(err as Error).message}` };
+      return {
+        success: false,
+        error: `Facilitator settle failed: ${(err as Error).message}`,
+        errorReason: 'unexpected_settle_error',
+        errorMessage: `Facilitator settle failed: ${(err as Error).message}`,
+      };
     }
   }
 }
