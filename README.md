@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/banner.png" alt="Dirgha Pay: an agent can pay for things, and cannot decide how much" width="100%">
 
-  <h1>Dirgha Pay (abundance)</h1>
+  <h1>Dirgha Pay (Abundance)</h1>
 
   <p><strong>An agent can pay for things. It cannot decide how much.</strong></p>
 </div>
