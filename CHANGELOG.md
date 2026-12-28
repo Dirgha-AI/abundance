@@ -28,6 +28,9 @@ Public suite alignment release (`@dirgha/abundance`, prepared for repository ren
 
 ## [Unreleased]
 
+### Added
+- **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
 ### Security
 - **GitHub Actions pinned to commit SHAs.** Every `uses:` in `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml` and `.gitea/workflows/ci.yml` is pinned to a full 40-hex commit SHA (10 references). Regression test: `tests/workflow-pins.test.ts`.
 - **Dependency advisories reduced from 33 to 21 (5 High to 2 High, 12 Moderate to 4 Moderate).** `es-toolkit` is overridden to `^1.53.1` (resolves 1.54.0), clearing the three High advisories on `es-toolkit`, `@walletconnect/core` and `@walletconnect/sign-client`. OpenTelemetry moves to the fixed 2.12.2 line (`@opentelemetry/exporter-trace-otlp-http` 0.223.3, `@opentelemetry/resources` 2.12.2, `@opentelemetry/sdk-trace-base` 2.12.2), clearing all 8 OpenTelemetry Moderate advisories. Both `package-lock.json` and `bun.lock` are updated. The remaining 2 High advisories (`libp2p` and `@libp2p/peer-store`) need the libp2p 2.x to 3.x ecosystem migration (interface 2 to 3, gossipsub package swap) and the 4 Moderate (`glob`, `minimatch`, `vite-plugin-pwa`, `workbox-build`) need a `vite-plugin-pwa` downgrade; both are left for a dedicated change.
