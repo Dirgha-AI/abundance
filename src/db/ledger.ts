@@ -194,6 +194,22 @@ export class LedgerService {
         CREATE INDEX IF NOT EXISTS x402_payment_claims_state_idx ON x402_payment_claims(state);
         CREATE INDEX IF NOT EXISTS x402_payment_claims_entity_idx ON x402_payment_claims(entity_id);
       `);
+      // x402 payment-identifier idempotency records (019_x402_payment_identifiers.sql).
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS x402_payment_identifiers (
+          scope TEXT NOT NULL,
+          identifier TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('in_flight','complete')),
+          response_status INTEGER,
+          response_body JSONB,
+          response_headers JSONB,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          completed_at TIMESTAMPTZ,
+          PRIMARY KEY (scope, identifier)
+        );
+        CREATE INDEX IF NOT EXISTS x402_payment_identifiers_state_idx ON x402_payment_identifiers(state);
+      `);
     } finally {
       client.release();
     }

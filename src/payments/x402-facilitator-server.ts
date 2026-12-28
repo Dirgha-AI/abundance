@@ -38,6 +38,7 @@ import {
   normalizeVerifyResponse,
   type X402CanonicalErrorCode,
 } from './x402-errors.js';
+import { extractPaymentIdentifier } from './x402-payment-identifier.js';
 
 /** The request body of `POST /verify` and `POST /settle` (x402 V2 §7.1–7.2). */
 export interface X402FacilitatorRequest {
@@ -68,6 +69,8 @@ export interface X402FacilitatorServerOptions {
   schemes?: X402FacilitatorSchemeName[];
   /** Registry keys or CAIP-2 ids to serve. Defaults to the adapter's settleable networks. */
   networks?: string[];
+  /** Extension identifiers this facilitator processes, advertised by `GET /supported`. */
+  extensions?: string[];
 }
 
 interface RequestProblem {
@@ -129,7 +132,11 @@ export class X402FacilitatorServer {
 
   /** `GET /supported` — kinds, extensions and signer addresses. */
   supported(): X402SupportedResponse {
-    return this.facilitator.getSupported();
+    const supported = this.facilitator.getSupported();
+    const extensions = Array.from(
+      new Set([...(supported.extensions ?? []), ...(this.options.extensions ?? [])])
+    );
+    return { ...supported, extensions };
   }
 
   /** `POST /verify` — read-only verification; never commits state. */
@@ -137,6 +144,14 @@ export class X402FacilitatorServer {
     const problem = validateRequest(request);
     if (problem) {
       return { isValid: false, invalidReason: problem.code, invalidMessage: problem.message };
+    }
+    const identifier = extractPaymentIdentifier(request!.paymentPayload);
+    if (identifier.present && !identifier.valid) {
+      return {
+        isValid: false,
+        invalidReason: 'invalid_payload',
+        invalidMessage: 'payment-identifier id must be 16-128 characters of [A-Za-z0-9_-]',
+      };
     }
     try {
       const result = await this.facilitator.verify(

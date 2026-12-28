@@ -487,8 +487,23 @@ export class X402V2Adapter {
     return options.length ? options : [await this.requirementsFor(challenge)];
   }
 
-  /** Build the 402 challenge: SDK `PaymentRequired` plus its base64 header. */
-  async challengeFor(challenge: X402Challenge, resourceUrl: string): Promise<X402V2Challenge> {
+  /**
+   * Build the 402 challenge: SDK `PaymentRequired` plus its base64 header.
+   *
+   * `extensions` may be a plain object or a builder that receives the built
+   * `PaymentRequired` and `accepts` (signed offers and bazaar discovery need
+   * both). Extensions are omitted when the builder returns nothing.
+   */
+  async challengeFor(
+    challenge: X402Challenge,
+    resourceUrl: string,
+    extensions?:
+      | Record<string, unknown>
+      | ((context: {
+          paymentRequired: PaymentRequired;
+          accepts: PaymentRequirements[];
+        }) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined)
+  ): Promise<X402V2Challenge> {
     const accepts = await this.acceptsFor(challenge);
     const paymentRequired: PaymentRequired = {
       x402Version: X402_V2_VERSION,
@@ -500,6 +515,13 @@ export class X402V2Adapter {
       },
       accepts,
     };
+    const resolved =
+      typeof extensions === 'function'
+        ? await extensions({ paymentRequired, accepts })
+        : extensions;
+    if (resolved && Object.keys(resolved).length > 0) {
+      paymentRequired.extensions = resolved;
+    }
     return { paymentRequired, header: encodePaymentRequiredHeader(paymentRequired) };
   }
 

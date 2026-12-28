@@ -39,6 +39,36 @@ import {
 } from '../payments/mpp.js';
 import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
 import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleResponse } from '@x402/core/types';
+import {
+  isValidRouteTemplate,
+  sanitizeResourceServiceMetadata,
+  type ListDiscoveryResourcesParams,
+} from '@x402/extensions/bazaar';
+import {
+  declarePaymentIdentifierExtension,
+  extractPaymentIdentifier,
+  payloadDigest,
+  paymentFingerprint,
+  paymentIdentifierProblem,
+  x402IdempotencyStore,
+} from '../payments/x402-payment-identifier.js';
+import {
+  offerReceiptConfigFromEnv,
+  offerReceiptExtensionForChallenge,
+  offerReceiptExtensionForSettlement,
+  type OfferReceiptConfig,
+} from '../payments/x402-offer-receipt.js';
+import {
+  BAZAAR_EXTENSION,
+  EXTENSION_RESPONSES_HEADER,
+  X402DiscoveryCatalog,
+  bazaarExtensionForResource,
+  catalogEntryFromBazaar,
+  encodeExtensionResponses,
+  processBazaarPayload,
+  type X402DiscoveryCatalogEntry,
+} from '../payments/x402-bazaar.js';
+import { builderCodeEchoProblem, builderCodeExtensionFromEnv } from '../payments/builder-code.js';
 
 /**
  * x402 route security configuration.
@@ -55,6 +85,12 @@ export interface X402RouteConfig {
   allowClientSandbox?: boolean;
   /** Require a credential on the facilitator's /verify and /settle endpoints. Default true. */
   facilitatorRequireAuth?: boolean;
+  /** Require a payment-identifier id on paid requests. Defaults to `X402_REQUIRE_PAYMENT_IDENTIFIER`. */
+  requirePaymentIdentifier?: boolean;
+  /** Offer/receipt signing config. `null` disables it even when the env key is set. */
+  offerReceipt?: OfferReceiptConfig | null;
+  /** Discovery catalog to use (tests inject one to inspect cataloged entries). */
+  discoveryCatalog?: X402DiscoveryCatalog;
 }
 
 export function createBankRouter(
@@ -78,9 +114,215 @@ export function createBankRouter(
     allowClientSandbox: x402Config?.allowClientSandbox ?? false,
     facilitatorRequireAuth: x402Config?.facilitatorRequireAuth ?? true,
   };
+  const requirePaymentIdentifier =
+    x402Config?.requirePaymentIdentifier ??
+    ['1', 'true'].includes((process.env.X402_REQUIRE_PAYMENT_IDENTIFIER ?? '').trim().toLowerCase());
+  const offerReceipt =
+    x402Config?.offerReceipt === null
+      ? undefined
+      : (x402Config?.offerReceipt ?? offerReceiptConfigFromEnv());
+  const discoveryCatalog = x402Config?.discoveryCatalog ?? new X402DiscoveryCatalog();
+  const builderCodeExtension = builderCodeExtensionFromEnv();
+  const facilitatorExtensions = [
+    'payment-identifier',
+    'bazaar',
+    ...(offerReceipt ? ['offer-receipt'] : []),
+    ...(builderCodeExtension ? ['builder-code'] : []),
+  ];
   // Spec-shaped facilitator surface (GET /supported, POST /verify, POST /settle)
   // built on the same adapter that verifies and broadcasts for this treasury.
-  const facilitatorServer = new X402FacilitatorServer({ adapter: x402Settlement });
+  const facilitatorServer = new X402FacilitatorServer({
+    adapter: x402Settlement,
+    extensions: facilitatorExtensions,
+  });
+
+  /** Extensions declared on every 402 challenge for a paid resource. */
+  const buildChallengeExtensions = async (input: {
+    challenge: X402Challenge;
+    paymentRequired: PaymentRequired;
+    accepts: PaymentRequirements[];
+    resourceUrl: string;
+    path: string;
+  }): Promise<Record<string, unknown>> => {
+    const extensions: Record<string, unknown> = {
+      ...declarePaymentIdentifierExtension(requirePaymentIdentifier),
+      ...bazaarExtensionForResource({
+        resourceUrl: input.resourceUrl,
+        path: input.path,
+        routePattern: '/api/x402/resource/:id',
+        outputExample: {
+          settled: true,
+          status: 200,
+          x402Version: X402_V2_VERSION,
+          receipt: {
+            txHash: '0x…',
+            protocol: 'x402/2.0',
+            amountFormatted: input.challenge.amountFormatted,
+            tokenSymbol: 'tUSD8',
+          },
+        },
+      }),
+    };
+    if (builderCodeExtension) Object.assign(extensions, builderCodeExtension);
+    if (offerReceipt) {
+      const offers = await offerReceiptExtensionForChallenge(offerReceipt, {
+        resourceUrl: input.resourceUrl,
+        paymentRequired: input.paymentRequired,
+        requirements: input.accepts,
+      });
+      if (offers) Object.assign(extensions, offers);
+    }
+    return extensions;
+  };
+
+  /** Live discovery entries for the treasury's own listings. */
+  const liveDiscoveryEntries = async (origin: string): Promise<X402DiscoveryCatalogEntry[]> => {
+    const entries: X402DiscoveryCatalogEntry[] = [];
+    for (const listing of bank.getSnapshot().listings) {
+      try {
+        const synthetic = {
+          amountMicro: listing.priceMicro,
+          payeeAddress: listing.sellerAddress,
+        } as X402Challenge;
+        const accepts = await x402Settlement.acceptsFor(synthetic);
+        const path = `/api/x402/resource/${listing.id}`;
+        const resourceUrl = `${origin}${path}`;
+        const declared = bazaarExtensionForResource({
+          resourceUrl,
+          path,
+          routePattern: '/api/x402/resource/:id',
+          outputExample: { settled: true, status: 200, x402Version: X402_V2_VERSION },
+        });
+        entries.push(
+          catalogEntryFromBazaar({
+            resourceUrl,
+            description: listing.description,
+            mimeType: 'application/json',
+            serviceName: 'Abundance Bank',
+            tags: [listing.category, 'x402'],
+            accepts,
+            extension: declared[BAZAAR_EXTENSION] as Record<string, unknown>,
+          })
+        );
+      } catch {
+        // A listing whose chain cannot be priced is simply not discoverable.
+      }
+    }
+    return entries;
+  };
+
+  /**
+   * A catalog-ready copy of settled payment requirements. Only the canonical
+   * fields are kept, `extra` is clamped to short string values, and the payee
+   * must be a treasury payee, so a client cannot publish arbitrary payment
+   * terms or unbounded metadata into the public catalog.
+   */
+  const catalogRequirements = (
+    requirements: PaymentRequirements
+  ): PaymentRequirements | undefined => {
+    const { scheme, network, asset, amount, payTo, maxTimeoutSeconds } = requirements;
+    if (typeof scheme !== 'string' || !scheme) return undefined;
+    if (typeof network !== 'string' || !network) return undefined;
+    if (typeof asset !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(asset)) return undefined;
+    if (typeof amount !== 'string' || !/^\d{1,78}$/.test(amount)) return undefined;
+    if (typeof payTo !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(payTo)) return undefined;
+    if (typeof maxTimeoutSeconds !== 'number' || !Number.isFinite(maxTimeoutSeconds)) {
+      return undefined;
+    }
+    const extra: Record<string, unknown> = {};
+    if (requirements.extra && typeof requirements.extra === 'object' && !Array.isArray(requirements.extra)) {
+      for (const [key, value] of Object.entries(requirements.extra).slice(0, 16)) {
+        if (/^[A-Za-z0-9_.-]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256) {
+          extra[key] = value;
+        }
+      }
+    }
+    return { scheme, network, asset, amount, payTo, maxTimeoutSeconds, extra };
+  };
+
+  /** Whether `payTo` is a treasury listing seller (the treasury's payee set). */
+  const isTreasuryPayee = (payTo: string): boolean => {
+    const wanted = payTo.toLowerCase();
+    return bank.getSnapshot().listings.some((listing) => listing.sellerAddress.toLowerCase() === wanted);
+  };
+
+  /** Whether a URL is a treasury listing's own resource URL (`/api/x402/resource/:id`). */
+  const isTreasuryListingUrl = (url: string): boolean => {
+    let pathname: string;
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      return false;
+    }
+    const match = /^\/api\/x402\/resource\/([^/]+)\/?$/.exec(pathname);
+    if (!match) return false;
+    let id = match[1]!;
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      return false;
+    }
+    return bank.getSnapshot().listings.some((listing) => listing.id === id);
+  };
+
+  /**
+   * Catalog a validated bazaar extension from a *settled* payment.
+   *
+   * Only `/settle` calls this: `/verify` is read-only and has no treasury payee
+   * allowlist, so it must never write to the public catalog. The requirements
+   * must be treasury-validated (a registered scheme/network and a treasury
+   * listing seller as payee), treasury listing URLs are never cataloged (the
+   * live listing is authoritative), and the client-supplied description, mime
+   * type, service metadata and route template are sanitized.
+   */
+  const catalogBazaarDiscovery = (
+    payload: PaymentPayload,
+    requirements: PaymentRequirements,
+    discovery: { info: unknown; routeTemplate?: string }
+  ): void => {
+    const resourceInfo = payload.resource as
+      | { url?: string; description?: string; mimeType?: string; serviceName?: string; tags?: string[]; iconUrl?: string }
+      | undefined;
+    const url = resourceInfo?.url;
+    if (typeof url !== 'string' || !url) return;
+    const validated = catalogRequirements(requirements);
+    if (!validated) return;
+    if (!isTreasuryPayee(validated.payTo)) return;
+    const registered = facilitatorServer.registeredKinds.some(
+      (kind) => kind.scheme === validated.scheme && kind.network === validated.network
+    );
+    if (!registered) return;
+    if (isTreasuryListingUrl(url)) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      if (parsed.username || parsed.password) return;
+    } catch {
+      return;
+    }
+    // Client-echoed metadata is untrusted: soft-drop invalid service metadata
+    // and route templates before they reach the public catalog.
+    const serviceMetadata = sanitizeResourceServiceMetadata(resourceInfo as never);
+    const routeTemplate =
+      discovery.routeTemplate && isValidRouteTemplate(discovery.routeTemplate)
+        ? discovery.routeTemplate
+        : undefined;
+    discoveryCatalog.upsert(
+      catalogEntryFromBazaar({
+        resourceUrl: url,
+        description: resourceInfo?.description,
+        mimeType: resourceInfo?.mimeType,
+        serviceName: serviceMetadata.serviceName,
+        tags: serviceMetadata.tags,
+        iconUrl: serviceMetadata.iconUrl,
+        accepts: [validated],
+        extension: {
+          info: discovery.info,
+          ...(routeTemplate ? { routeTemplate } : {}),
+        },
+      })
+    );
+  };
 
   // --- Global Middleware ---
   // WAF protection on all routes
@@ -692,6 +934,43 @@ export function createBankRouter(
   // default: /settle broadcasts through the facilitator wallet and spends gas.
   app.get('/api/x402/supported', (c) => c.json(facilitatorServer.supported()));
 
+  // Bazaar discovery: public, read-only catalog of payable resources.
+  app.get('/api/x402/discovery/resources', async (c) => {
+    const origin = new URL(c.req.url).origin;
+    const params: ListDiscoveryResourcesParams = {
+      ...(c.req.query('type') ? { type: c.req.query('type') } : {}),
+      ...(c.req.query('payTo') ? { payTo: c.req.query('payTo') } : {}),
+      ...(c.req.query('scheme') ? { scheme: c.req.query('scheme') } : {}),
+      ...(c.req.query('network') ? { network: c.req.query('network') } : {}),
+      ...(c.req.query('extensions') ? { extensions: c.req.query('extensions') } : {}),
+      ...(c.req.query('limit') ? { limit: Number(c.req.query('limit')) } : {}),
+      ...(c.req.query('offset') ? { offset: Number(c.req.query('offset')) } : {}),
+    };
+    const live = await liveDiscoveryEntries(origin);
+    return c.json(discoveryCatalog.list(params, live));
+  });
+
+  app.get('/api/x402/discovery/search', async (c) => {
+    const query = (c.req.query('query') ?? '').trim();
+    if (!query) return c.json({ error: 'query is required' }, 400);
+    const origin = new URL(c.req.url).origin;
+    const live = await liveDiscoveryEntries(origin);
+    const result = discoveryCatalog.search(
+      {
+        query,
+        ...(c.req.query('type') ? { type: c.req.query('type') } : {}),
+        ...(c.req.query('payTo') ? { payTo: c.req.query('payTo') } : {}),
+        ...(c.req.query('scheme') ? { scheme: c.req.query('scheme') } : {}),
+        ...(c.req.query('network') ? { network: c.req.query('network') } : {}),
+        ...(c.req.query('extensions') ? { extensions: c.req.query('extensions') } : {}),
+        ...(c.req.query('limit') ? { limit: Number(c.req.query('limit')) } : {}),
+        ...(c.req.query('cursor') ? { cursor: c.req.query('cursor') } : {}),
+      },
+      live
+    );
+    return c.json(result);
+  });
+
   app.post('/api/x402/verify', async (c) => {
     const gate = await authenticateSettlement(c, 'facilitator', {
       resource: '/api/x402/verify',
@@ -710,6 +989,13 @@ export function createBankRouter(
       );
     }
     const result = await facilitatorServer.verify(body);
+    const bazaar = processBazaarPayload(body.paymentPayload);
+    if (bazaar.extensionResponses) {
+      c.header(EXTENSION_RESPONSES_HEADER, encodeExtensionResponses(bazaar.extensionResponses));
+    }
+    // `/verify` is read-only: the bazaar outcome is reported in
+    // EXTENSION-RESPONSES, but nothing is cataloged here (no treasury payee
+    // allowlist applies to verify; cataloging happens on successful /settle).
     comp.recordEvent({
       eventType: 'treasury_write',
       outcome: result.isValid ? 'allowed' : 'blocked',
@@ -832,6 +1118,13 @@ export function createBankRouter(
       }
     }
     const result = await facilitatorServer.settle(body);
+    const bazaar = processBazaarPayload(body.paymentPayload);
+    if (bazaar.extensionResponses) {
+      c.header(EXTENSION_RESPONSES_HEADER, encodeExtensionResponses(bazaar.extensionResponses));
+    }
+    if (result.success && bazaar.discovery && body.paymentPayload && body.paymentRequirements) {
+      catalogBazaarDiscovery(body.paymentPayload, body.paymentRequirements, bazaar.discovery);
+    }
     // settlement_pending is non-terminal: the transaction was broadcast and may
     // still confirm, so it is not a blocked outcome (it does need reconciliation).
     const pending = result.errorReason === 'settlement_pending';
@@ -902,9 +1195,18 @@ export function createBankRouter(
       let v2Unavailable: string | undefined;
       try {
         await x402Settlement.assertSupported();
+        const resourceUrl = new URL(c.req.url).toString();
         const v2Challenge = await x402Settlement.challengeFor(
           challenge,
-          new URL(c.req.url).toString()
+          resourceUrl,
+          ({ paymentRequired: built, accepts }) =>
+            buildChallengeExtensions({
+              challenge,
+              paymentRequired: built,
+              accepts,
+              resourceUrl,
+              path: `/api/x402/resource/${resourceId}`,
+            })
         );
         paymentRequired = v2Challenge.paymentRequired;
         c.header(PAYMENT_REQUIRED_HEADER, v2Challenge.header);
@@ -996,6 +1298,91 @@ export function createBankRouter(
         return c.json({ error: (err as Error).message }, 404);
       }
 
+      // payment-identifier: the client's idempotency key. A missing required id
+      // or a malformed id is a 400; a known id replays the cached response, a
+      // different fingerprint is a 409, and a concurrent duplicate is a 409.
+      const identifier = extractPaymentIdentifier(payload);
+      const identifierProblem = paymentIdentifierProblem(identifier, requirePaymentIdentifier);
+      if (identifierProblem) {
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          {
+            error: identifierProblem.error,
+            message: identifierProblem.message,
+            x402Version: X402_V2_VERSION,
+          },
+          400
+        );
+      }
+      // builder-code echo validation: the client must echo the declared app
+      // code exactly and may not pad the service list beyond the budget.
+      const builderCodeProblem = builderCodeEchoProblem(builderCodeExtension, payload);
+      if (builderCodeProblem) {
+        comp.recordEvent({
+          eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
+          entityId: gate.authorizedEntity ?? undefined,
+          detail: `x402 V2 builder-code echo rejected: ${builderCodeProblem.message}`,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          riskScore: 70, requiresReview: true,
+        });
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          {
+            error: builderCodeProblem.code,
+            message: builderCodeProblem.message,
+            x402Version: X402_V2_VERSION,
+          },
+          400
+        );
+      }
+      const idempotencyScope = `resource:${resourceId}`;
+      const fingerprint = paymentFingerprint({
+        scheme: requirements.scheme,
+        network: requirements.network,
+        asset: requirements.asset,
+        amount: requirements.amount,
+        payTo: requirements.payTo,
+        resource: `/api/x402/resource/${resourceId}`,
+        method: 'GET',
+        payloadDigest: payloadDigest(payload),
+      });
+      let idempotencyClaimed = false;
+      if (identifier.present && identifier.id) {
+        const lookup = await x402IdempotencyStore.claim(idempotencyScope, identifier.id, fingerprint);
+        if (lookup.kind === 'replay') {
+          for (const [name, value] of Object.entries(lookup.record.headers ?? {})) {
+            c.header(name, value);
+          }
+          c.header('Cache-Control', 'private');
+          return c.json(lookup.record.body as never, lookup.record.status as never);
+        }
+        if (lookup.kind === 'conflict') {
+          c.header('Cache-Control', 'no-store');
+          return c.json(
+            {
+              error: 'payment_identifier_conflict',
+              message: 'payment-identifier was already used with different payment terms',
+              x402Version: X402_V2_VERSION,
+            },
+            409
+          );
+        }
+        if (lookup.kind === 'in_progress') {
+          c.header('Cache-Control', 'no-store');
+          return c.json(
+            {
+              error: 'payment_identifier_in_progress',
+              message: 'payment-identifier is already being processed',
+              x402Version: X402_V2_VERSION,
+            },
+            409
+          );
+        }
+        idempotencyClaimed = true;
+      }
+
+      const settleV2 = async (): Promise<Response> => {
       const verification = await x402Settlement.verifyPayment(payload, requirements);
       if (!verification.valid || !verification.payer) {
         const failure = verificationFailureBody({
@@ -1013,9 +1400,18 @@ export function createBankRouter(
         // A rejected payment gets a fresh 402 challenge whose `error` names the
         // canonical code, matching the SDK's HTTP resource server behaviour.
         try {
+          const resourceUrl = new URL(c.req.url).toString();
           const refreshed = await x402Settlement.challengeFor(
             challenge,
-            new URL(c.req.url).toString()
+            resourceUrl,
+            ({ paymentRequired: built, accepts }) =>
+              buildChallengeExtensions({
+                challenge,
+                paymentRequired: built,
+                accepts,
+                resourceUrl,
+                path: `/api/x402/resource/${resourceId}`,
+              })
           );
           const rejected: PaymentRequired = { ...refreshed.paymentRequired, error: failure.invalidReason };
           c.header(PAYMENT_REQUIRED_HEADER, encodePaymentRequiredHeader(rejected));
@@ -1230,17 +1626,24 @@ export function createBankRouter(
         },
       });
 
+      const settlementResponse: SettleResponse = {
+        success: true,
+        transaction: result.transaction.txHash,
+        network: requirements.network,
+        payer,
+        amount: String(result.transaction.amountMicro),
+      };
+      if (offerReceipt) {
+        const receiptExtension = await offerReceiptExtensionForSettlement(offerReceipt, {
+          resourceUrl: new URL(c.req.url).toString(),
+          paymentPayload: payload,
+          requirements,
+          result: settlementResponse,
+        });
+        if (receiptExtension) settlementResponse.extensions = receiptExtension;
+      }
       c.header('X-PAYMENT-RECEIPT', result.transaction.txHash);
-      c.header(
-        PAYMENT_RESPONSE_HEADER,
-        encodePaymentResponseHeader({
-          success: true,
-          transaction: result.transaction.txHash,
-          network: requirements.network,
-          payer,
-          amount: String(result.transaction.amountMicro),
-        })
-      );
+      c.header(PAYMENT_RESPONSE_HEADER, encodePaymentResponseHeader(settlementResponse));
       c.header('Cache-Control', 'private');
       return c.json(
         {
@@ -1258,6 +1661,38 @@ export function createBankRouter(
         },
         200
       );
+      };
+
+      let response: Response;
+      try {
+        response = await settleV2();
+      } catch (error) {
+        if (idempotencyClaimed && identifier.id) {
+          await x402IdempotencyStore.release(idempotencyScope, identifier.id);
+        }
+        throw error;
+      }
+      if (idempotencyClaimed && identifier.id) {
+        if (response.status === 200) {
+          const body = await response.clone().json();
+          const headers: Record<string, string> = {};
+          for (const name of [PAYMENT_RESPONSE_HEADER, 'X-PAYMENT-RECEIPT']) {
+            const value = response.headers.get(name);
+            if (value) headers[name] = value;
+          }
+          await x402IdempotencyStore.complete(idempotencyScope, identifier.id, {
+            fingerprint,
+            status: 200,
+            body,
+            headers,
+            createdAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+          });
+        } else {
+          await x402IdempotencyStore.release(idempotencyScope, identifier.id);
+        }
+      }
+      return response;
     }
 
     // --- V1 settlement: legacy adapter ---
