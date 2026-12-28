@@ -160,13 +160,27 @@ export interface X402V2Challenge {
 export interface X402V2Verification {
   valid: boolean;
   payer?: Address;
+  /** Human-readable reason (the SDK's message when it gave one). */
   reason?: string;
+  /** Canonical x402 error code, safe for a client to match on. */
+  invalidReason?: string;
+  /** Free-form diagnostic beside the code. */
+  invalidMessage?: string;
 }
 
 export interface X402V2Settlement {
   success: boolean;
   txHash?: Hex;
   reason?: string;
+  /** Canonical x402 error code, safe for a client to match on. */
+  errorReason?: string;
+  /** Free-form diagnostic beside the code. */
+  errorMessage?: string;
+  /** True when the broadcast succeeded but confirmation could not be established. */
+  pending?: boolean;
+  network?: string;
+  payer?: string;
+  amount?: string;
 }
 
 /** One way to pay: a chain and the settlement token on it. */
@@ -503,13 +517,20 @@ export class X402V2Adapter {
     try {
       scheme = this.schemeFor(requirements.network as string);
     } catch {
-      return { valid: false, reason: `Unknown settlement network ${requirements.network}` };
+      return {
+        valid: false,
+        reason: `Unknown settlement network ${requirements.network}`,
+        invalidReason: 'invalid_network',
+        invalidMessage: `Unknown settlement network ${requirements.network}`,
+      };
     }
     const result = await scheme.verify(payload, requirements);
     return {
       valid: result.isValid,
       payer: result.payer as Address | undefined,
       reason: result.isValid ? undefined : result.invalidMessage ?? result.invalidReason,
+      invalidReason: result.isValid ? undefined : result.invalidReason,
+      invalidMessage: result.isValid ? undefined : result.invalidMessage,
     };
   }
 
@@ -528,20 +549,68 @@ export class X402V2Adapter {
     try {
       chain = getChain(requirements.network as string);
     } catch {
-      return { success: false, reason: `Unknown settlement network ${requirements.network}` };
-    }
-    if (!this.signerInjected && !this.walletFor(chain)) {
       return {
         success: false,
-        reason: `No facilitator signer configured for ${chain.key}: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements on this chain`,
+        reason: `Unknown settlement network ${requirements.network}`,
+        errorReason: 'invalid_network',
+        errorMessage: `Unknown settlement network ${requirements.network}`,
+      };
+    }
+    if (!this.signerInjected && !this.walletFor(chain)) {
+      const message = `No facilitator signer configured for ${chain.key}: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements on this chain`;
+      return {
+        success: false,
+        reason: message,
+        errorReason: 'unexpected_settle_error',
+        errorMessage: message,
       };
     }
     const result = await this.schemeFor(requirements.network as string).settle(payload, requirements);
+    const errorReason = result.success ? undefined : result.errorReason;
     return {
       success: result.success,
       txHash: result.transaction ? (result.transaction as Hex) : undefined,
       reason: result.success ? undefined : result.errorMessage ?? result.errorReason,
+      errorReason,
+      errorMessage: result.success ? undefined : result.errorMessage,
+      pending: errorReason === 'settlement_pending',
+      network: result.network,
+      payer: result.payer,
+      amount: result.amount,
     };
+  }
+
+  /**
+   * The facilitator signer bound to a network (registry key or CAIP-2), or
+   * undefined when the network is unknown. With an injected signer every
+   * network is served by it; otherwise the signer is composed from that
+   * chain's read client and env-built wallet.
+   */
+  facilitatorSignerFor(network: string): X402FacilitatorSigner | undefined {
+    let chain: ChainConfig;
+    try {
+      chain = getChain(network);
+    } catch {
+      return undefined;
+    }
+    if (this.signerInjected) return this.facilitatorSigner;
+    return this.signerFromClients(this.readClientFor(chain), this.walletFor(chain));
+  }
+
+  /**
+   * Registry keys of the chains this adapter can broadcast settlements on.
+   * With an injected signer (tests) every advertised chain qualifies;
+   * otherwise a chain qualifies only when a facilitator wallet exists for it.
+   */
+  settleableNetworks(): string[] {
+    const keys = new Set<string>([this.chain.key, ...this.acceptedOptions.map((o) => o.chain)]);
+    return [...keys].filter((key) => {
+      try {
+        return this.canSettleOn(key);
+      } catch {
+        return false;
+      }
+    });
   }
 
   private settlementToken() {

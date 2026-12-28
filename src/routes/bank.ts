@@ -21,6 +21,11 @@ import {
   PAYMENT_RESPONSE_HEADER,
   type X402V2Adapter,
 } from '../payments/x402-v2.js';
+import { X402FacilitatorServer, type X402FacilitatorRequest } from '../payments/x402-facilitator-server.js';
+import {
+  settlementFailure,
+  verificationFailureBody,
+} from '../payments/x402-errors.js';
 import { legacyV1Adapter, LEGACY_PAYMENT_HEADER } from '../payments/x402-legacy.js';
 import { x402ReplayRegistry, v1PaymentKey, v2PaymentKey } from '../payments/x402-replay.js';
 import type { X402Challenge } from '../bank/types.js';
@@ -32,8 +37,8 @@ import {
   parseMppCredential,
   paymentSignatureFromCredential,
 } from '../payments/mpp.js';
-import { encodePaymentResponseHeader } from '@x402/core/http';
-import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
+import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
+import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleResponse } from '@x402/core/types';
 
 /**
  * x402 route security configuration.
@@ -48,6 +53,8 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402
 export interface X402RouteConfig {
   requireAuth?: boolean;
   allowClientSandbox?: boolean;
+  /** Require a credential on the facilitator's /verify and /settle endpoints. Default true. */
+  facilitatorRequireAuth?: boolean;
 }
 
 export function createBankRouter(
@@ -69,7 +76,11 @@ export function createBankRouter(
   const x402 = {
     requireAuth: x402Config?.requireAuth ?? true,
     allowClientSandbox: x402Config?.allowClientSandbox ?? false,
+    facilitatorRequireAuth: x402Config?.facilitatorRequireAuth ?? true,
   };
+  // Spec-shaped facilitator surface (GET /supported, POST /verify, POST /settle)
+  // built on the same adapter that verifies and broadcasts for this treasury.
+  const facilitatorServer = new X402FacilitatorServer({ adapter: x402Settlement });
 
   // --- Global Middleware ---
   // WAF protection on all routes
@@ -583,15 +594,23 @@ export function createBankRouter(
   };
   type SettlementAuth = { ok: true; gate: SettlementGate } | { ok: false; response: Response };
 
-  async function authenticateSettlement(c: Context, resourceId: string): Promise<SettlementAuth> {
+  async function authenticateSettlement(
+    c: Context,
+    resourceId: string,
+    scope: { resource?: string; action?: string; identifier?: string; requireAuth?: boolean } = {}
+  ): Promise<SettlementAuth> {
     let authorizedEntity: string | null = null;
     let bearerEntityScope: string | null = null;
     let authenticatedEnterpriseSession: EnterpriseAuthSession | null = null;
     // Sandbox settlement is only permitted for a scoped sandbox_operator token (per vision),
     // or when explicitly enabled by test configuration. Never for API keys or live roles.
     let isSandboxSession = false;
+    const resource = scope.resource ?? `/api/x402/resource/${resourceId}`;
+    const action = scope.action ?? 'x402_settle';
+    const identifierPrefix = scope.identifier ?? 'x402_settle';
+    const requireAuth = scope.requireAuth ?? x402.requireAuth;
 
-    if (x402.requireAuth) {
+    if (requireAuth) {
       const apiKeyHeader = c.req.header('x-api-key');
       const authHeader = c.req.header('authorization');
       const bearerSession = auth.verifyBearerToken(authHeader);
@@ -603,7 +622,7 @@ export function createBankRouter(
             eventType: 'auth_failure', outcome: 'blocked', actorType: 'api_key',
             detail: 'x402 settlement with invalid or revoked API key',
             ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
-            resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+            resource, action,
             riskScore: 80, requiresReview: true,
           });
           return { ok: false, response: c.json({ error: 'Invalid API key' }, 401) };
@@ -640,7 +659,7 @@ export function createBankRouter(
           eventType: 'auth_failure', outcome: 'blocked', actorType: 'system',
           detail: 'Unauthenticated x402 settlement attempt BLOCKED',
           ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
-          resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
+          resource, action,
           riskScore: 90, requiresReview: true,
         });
         return { ok: false, response: c.json({ error: 'Authentication required for x402 settlement' }, 401) };
@@ -648,7 +667,7 @@ export function createBankRouter(
 
       // Rate limit authenticated settlement
       const rateResult = await comp.checkRateLimit({
-        identifier: `x402_settle:${authorizedEntity ?? bearerSession?.sub ?? 'unknown'}`,
+        identifier: `${identifierPrefix}:${authorizedEntity ?? bearerSession?.sub ?? 'unknown'}`,
       });
       if (!rateResult.allowed) {
         c.header('Retry-After', Math.ceil((rateResult.retryAfterMs ?? 0) / 1000).toString());
@@ -666,6 +685,181 @@ export function createBankRouter(
       },
     };
   }
+
+  // --- x402 facilitator surface (x402 V2 §7) ---
+  // GET /supported is public (it advertises capability, moves no funds).
+  // POST /verify and POST /settle require a credential with x402:execute by
+  // default: /settle broadcasts through the facilitator wallet and spends gas.
+  app.get('/api/x402/supported', (c) => c.json(facilitatorServer.supported()));
+
+  app.post('/api/x402/verify', async (c) => {
+    const gate = await authenticateSettlement(c, 'facilitator', {
+      resource: '/api/x402/verify',
+      action: 'x402_facilitate',
+      identifier: 'x402_facilitate',
+      requireAuth: x402.facilitatorRequireAuth,
+    });
+    if (!gate.ok) return gate.response;
+    let body: X402FacilitatorRequest;
+    try {
+      body = (await c.req.json()) as X402FacilitatorRequest;
+    } catch {
+      return c.json(
+        { isValid: false, invalidReason: 'invalid_payload', invalidMessage: 'request body must be JSON' },
+        400
+      );
+    }
+    const result = await facilitatorServer.verify(body);
+    comp.recordEvent({
+      eventType: 'treasury_write',
+      outcome: result.isValid ? 'allowed' : 'blocked',
+      actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
+      entityId: gate.gate.authorizedEntity ?? undefined,
+      ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+      resource: '/api/x402/verify',
+      action: 'x402_facilitate',
+      detail: result.isValid
+        ? `x402 facilitator verified payment (payer ${result.payer ?? 'unknown'})`
+        : `x402 facilitator verify refused: ${result.invalidReason ?? 'unknown'}`,
+      riskScore: result.isValid ? 10 : 50,
+      requiresReview: !result.isValid,
+      metadata: {
+        valid: result.isValid,
+        invalidReason: result.invalidReason,
+        payer: result.payer,
+        network: body.paymentRequirements?.network,
+      },
+    });
+    return c.json(result, 200);
+  });
+
+  app.post('/api/x402/settle', async (c) => {
+    const gate = await authenticateSettlement(c, 'facilitator', {
+      resource: '/api/x402/settle',
+      action: 'x402_facilitate',
+      identifier: 'x402_facilitate',
+      requireAuth: x402.facilitatorRequireAuth,
+    });
+    if (!gate.ok) return gate.response;
+    // A sandbox session is a self-serve token; it must never make the
+    // facilitator wallet broadcast a real transaction and spend gas.
+    if (gate.gate.isSandboxSession) {
+      comp.recordEvent({
+        eventType: 'permission_denied',
+        outcome: 'blocked',
+        actorType: 'user',
+        ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+        resource: '/api/x402/settle',
+        action: 'x402_facilitate',
+        detail: 'Sandbox session cannot broadcast facilitator settlements',
+        riskScore: 80,
+        requiresReview: true,
+        metadata: {},
+      });
+      return c.json(
+        {
+          error: 'Sandbox sessions cannot broadcast facilitator settlements',
+          success: false,
+          errorReason: 'invalid_payment_requirements',
+          errorMessage: 'sandbox sessions cannot broadcast facilitator settlements',
+          transaction: '',
+          network: '',
+        },
+        403
+      );
+    }
+    let body: X402FacilitatorRequest;
+    try {
+      body = (await c.req.json()) as X402FacilitatorRequest;
+    } catch {
+      return c.json(
+        {
+          success: false,
+          errorReason: 'invalid_payload',
+          errorMessage: 'request body must be JSON',
+          transaction: '',
+          network: '',
+        },
+        400
+      );
+    }
+    // The facilitator wallet is the treasury's, not a public relayer: it only
+    // settles on networks it can broadcast on and to payees the treasury knows.
+    const requirements = body.paymentRequirements;
+    if (requirements && typeof requirements === 'object') {
+      const network = String(requirements.network ?? '');
+      const registered = new Set(facilitatorServer.registeredKinds.map((kind) => kind.network));
+      if (!registered.has(network)) {
+        return c.json(
+          {
+            success: false,
+            errorReason: 'invalid_network',
+            errorMessage: `network ${network || '(missing)'} is not supported by this facilitator`,
+            transaction: '',
+            network,
+          },
+          200
+        );
+      }
+      const payTo = String(requirements.payTo ?? '').toLowerCase();
+      const knownPayees = new Set(
+        bank.getSnapshot().listings.map((listing) => listing.sellerAddress.toLowerCase())
+      );
+      if (!payTo || !knownPayees.has(payTo)) {
+        comp.recordEvent({
+          eventType: 'treasury_write',
+          outcome: 'blocked',
+          actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
+          entityId: gate.gate.authorizedEntity ?? undefined,
+          ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+          resource: '/api/x402/settle',
+          action: 'x402_facilitate',
+          detail: `x402 facilitator settle refused: payTo ${String(requirements.payTo)} is not a treasury payee`,
+          riskScore: 70,
+          requiresReview: true,
+          metadata: { network, payTo: requirements.payTo },
+        });
+        return c.json(
+          {
+            success: false,
+            errorReason: 'invalid_payment_requirements',
+            errorMessage: 'payTo is not a treasury payee',
+            transaction: '',
+            network,
+          },
+          200
+        );
+      }
+    }
+    const result = await facilitatorServer.settle(body);
+    // settlement_pending is non-terminal: the transaction was broadcast and may
+    // still confirm, so it is not a blocked outcome (it does need reconciliation).
+    const pending = result.errorReason === 'settlement_pending';
+    comp.recordEvent({
+      eventType: 'treasury_write',
+      outcome: result.success || pending ? 'allowed' : 'blocked',
+      actorType: gate.gate.authorizedEntity ? 'api_key' : 'user',
+      entityId: gate.gate.authorizedEntity ?? undefined,
+      ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
+      resource: '/api/x402/settle',
+      action: 'x402_facilitate',
+      detail: result.success
+        ? `x402 facilitator settled ${result.network} tx ${String(result.transaction).slice(0, 14)}…`
+        : pending
+          ? `x402 facilitator settlement pending ${result.network} tx ${String(result.transaction).slice(0, 14)}…`
+          : `x402 facilitator settle refused: ${result.errorReason ?? 'unknown'}`,
+      riskScore: result.success ? 30 : pending ? 50 : 60,
+      requiresReview: !result.success,
+      metadata: {
+        network: result.network,
+        transaction: result.transaction,
+        errorReason: result.errorReason,
+        payer: result.payer,
+        pending,
+      },
+    });
+    return c.json(result, 200);
+  });
 
   app.get('/api/x402/resource/:id', async (c) => {
     const resourceId = c.req.param('id');
@@ -721,6 +915,9 @@ export function createBankRouter(
         v2Unavailable = (err as Error).message;
       }
 
+      // A 402 challenge is per-request and must not be stored by shared caches
+      // (x402 HTTP transport: `Cache-Control: no-store`).
+      c.header('Cache-Control', 'no-store');
       return c.json(
         {
           error: 'Payment Required',
@@ -753,10 +950,8 @@ export function createBankRouter(
       }
 
       let challenge: X402Challenge;
-      let requirements: PaymentRequirements;
       try {
         challenge = bank.createX402Challenge(resourceId);
-        requirements = await x402Settlement.requirementsFor(challenge);
       } catch (err) {
         return c.json({ error: (err as Error).message }, 404);
       }
@@ -772,23 +967,63 @@ export function createBankRouter(
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
           riskScore: 70, requiresReview: true,
         });
-        return c.json({ error: `Malformed PAYMENT-SIGNATURE: ${(err as Error).message}` }, 400);
+        return c.json(
+          {
+            ...verificationFailureBody({
+              invalidReason: 'invalid_payload',
+              invalidMessage: `Malformed PAYMENT-SIGNATURE: ${(err as Error).message}`,
+            }),
+            x402Version: X402_V2_VERSION,
+          },
+          400
+        );
+      }
+
+      // Verify against the requirement the client actually accepted (scheme +
+      // network), so a multi-chain `accepts` list and the `upto` scheme verify
+      // against the terms the payer signed rather than always the first entry.
+      let requirements: PaymentRequirements;
+      try {
+        const accepts = await x402Settlement.acceptsFor(challenge);
+        const accepted = payload.accepted as { scheme?: string; network?: string } | undefined;
+        requirements =
+          accepts.find(
+            (option) => option.scheme === accepted?.scheme && option.network === accepted?.network
+          ) ??
+          accepts[0] ??
+          (await x402Settlement.requirementsFor(challenge));
+      } catch (err) {
+        return c.json({ error: (err as Error).message }, 404);
       }
 
       const verification = await x402Settlement.verifyPayment(payload, requirements);
       if (!verification.valid || !verification.payer) {
+        const failure = verificationFailureBody({
+          invalidReason: verification.invalidReason,
+          invalidMessage: verification.invalidMessage ?? verification.reason,
+        });
         comp.recordEvent({
           eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
           entityId: gate.authorizedEntity ?? undefined,
-          detail: `x402 V2 authorization rejected: ${verification.reason ?? 'invalid signature'}`,
+          detail: `x402 V2 authorization rejected: ${failure.invalidReason}${failure.invalidMessage ? ` (${failure.invalidMessage})` : ''}`,
           ipAddress: c.req.header('x-forwarded-for') ?? 'unknown',
           resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
           riskScore: 80, requiresReview: true,
         });
-        return c.json(
-          { error: verification.reason ?? 'Invalid x402 V2 payment', x402Version: X402_V2_VERSION },
-          402
-        );
+        // A rejected payment gets a fresh 402 challenge whose `error` names the
+        // canonical code, matching the SDK's HTTP resource server behaviour.
+        try {
+          const refreshed = await x402Settlement.challengeFor(
+            challenge,
+            new URL(c.req.url).toString()
+          );
+          const rejected: PaymentRequired = { ...refreshed.paymentRequired, error: failure.invalidReason };
+          c.header(PAYMENT_REQUIRED_HEADER, encodePaymentRequiredHeader(rejected));
+        } catch {
+          // The chain may be unable to build a fresh challenge; the body still carries the code.
+        }
+        c.header('Cache-Control', 'no-store');
+        return c.json({ ...failure, x402Version: X402_V2_VERSION }, 402);
       }
 
       const payer = verification.payer;
@@ -852,7 +1087,12 @@ export function createBankRouter(
           riskScore: 90, requiresReview: true,
         });
         return c.json(
-          { error: 'x402 V2 authorization already settled', x402Version: X402_V2_VERSION },
+          {
+            error: 'x402 V2 authorization already settled',
+            x402Version: X402_V2_VERSION,
+            // The reference exact-EVM scheme's code for a consumed EIP-3009 nonce.
+            errorReason: 'invalid_exact_evm_nonce_already_used',
+          },
           409
         );
       }
@@ -869,6 +1109,7 @@ export function createBankRouter(
               error:
                 'No facilitator signer configured: set X402_FACILITATOR_PRIVATE_KEY to broadcast V2 settlements',
               x402Version: X402_V2_VERSION,
+              errorReason: 'unexpected_settle_error',
             },
             503
           );
@@ -876,15 +1117,34 @@ export function createBankRouter(
         const settlement = await x402Settlement.settlePayment(payload, requirements);
         if (!settlement.success || !settlement.txHash) {
           await reserved.reservation.release();
+          const failure = settlementFailure({
+            errorReason: settlement.errorReason,
+            errorMessage: settlement.errorMessage ?? settlement.reason,
+            network: requirements.network,
+            payer,
+            transaction: settlement.txHash ?? '',
+            fallback: 'unexpected_settle_error',
+          });
           comp.recordEvent({
             eventType: 'treasury_write', outcome: 'blocked', actorType: 'agent',
             actorId: payerAgent.agentId, entityId: payerAgent.entityId,
-            detail: `x402 V2 broadcast failed: ${settlement.reason ?? 'unknown'}`,
+            detail: `x402 V2 broadcast failed: ${failure.errorReason}${failure.errorMessage ? ` (${failure.errorMessage})` : ''}`,
             resource: `/api/x402/resource/${resourceId}`, action: 'x402_settle',
             riskScore: 60, requiresReview: true,
           });
+          // Settlement failure is a 402 with a PAYMENT-RESPONSE header carrying
+          // the canonical errorReason (and the broadcast hash when pending).
+          c.header(PAYMENT_RESPONSE_HEADER, encodePaymentResponseHeader(failure));
+          c.header('Cache-Control', 'no-store');
           return c.json(
-            { error: settlement.reason ?? 'x402 V2 settlement failed', x402Version: X402_V2_VERSION },
+            {
+              error: failure.errorMessage ?? failure.errorReason,
+              x402Version: X402_V2_VERSION,
+              errorReason: failure.errorReason,
+              errorMessage: failure.errorMessage,
+              settled: false,
+              transaction: failure.transaction,
+            },
             402
           );
         }
@@ -978,8 +1238,10 @@ export function createBankRouter(
           transaction: result.transaction.txHash,
           network: requirements.network,
           payer,
+          amount: String(result.transaction.amountMicro),
         })
       );
+      c.header('Cache-Control', 'private');
       return c.json(
         {
           settled: true,
@@ -1112,7 +1374,8 @@ export function createBankRouter(
           payTo: result.challenge.payeeAddress,
           asset: result.challenge.tokenSymbol,
         },
-        payload.txHash as `0x${string}` | undefined
+        payload.txHash as `0x${string}` | undefined,
+        { x402Version: 1 }
       );
 
       // Compliance: log successful x402 settlement
