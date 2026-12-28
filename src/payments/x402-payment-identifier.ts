@@ -240,7 +240,14 @@ export class InMemoryX402IdempotencyStore implements X402IdempotencyStore {
   }
 
   async complete(scope: string, id: string, record: X402IdempotencyRecord): Promise<void> {
-    this.entries.set(this.key(scope, id), {
+    const key = this.key(scope, id);
+    const existing = this.entries.get(key);
+    // Only the current in-flight claim for these terms may complete: a slow
+    // request whose stale claim was taken over must not clobber the new claim.
+    if (!existing || existing.state !== 'in_flight' || existing.fingerprint !== record.fingerprint) {
+      return;
+    }
+    this.entries.set(key, {
       fingerprint: record.fingerprint,
       state: 'complete',
       claimedAt: Date.now(),
@@ -326,11 +333,20 @@ export class PostgresX402IdempotencyStore implements X402IdempotencyStore {
   }
 
   async complete(scope: string, id: string, record: X402IdempotencyRecord): Promise<void> {
+    // Guarded on the claim still being in flight for the same terms: a slow
+    // request whose stale claim was taken over must not clobber the new claim.
     await this.pool.query(
       `UPDATE x402_payment_identifiers
        SET state = 'complete', response_status = $3, response_body = $4, response_headers = $5, completed_at = NOW()
-       WHERE scope = $1 AND identifier = $2`,
-      [scope, id, record.status, JSON.stringify(record.body), JSON.stringify(record.headers ?? {})]
+       WHERE scope = $1 AND identifier = $2 AND state = 'in_flight' AND fingerprint = $6`,
+      [
+        scope,
+        id,
+        record.status,
+        JSON.stringify(record.body),
+        JSON.stringify(record.headers ?? {}),
+        record.fingerprint,
+      ]
     );
   }
 

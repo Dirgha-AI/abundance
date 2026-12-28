@@ -73,6 +73,35 @@ export interface X402DiscoveryCatalogEntry {
   extensions?: Record<string, unknown>;
 }
 
+/** Default cap on cataloged entries; the oldest entry is evicted first. */
+export const DISCOVERY_CATALOG_MAX_ENTRIES = 500;
+/** Longest resource description kept in the public catalog. */
+export const MAX_DISCOVERY_DESCRIPTION_LEN = 300;
+/** Media types a cataloged resource may advertise. */
+export const ALLOWED_DISCOVERY_MIME_TYPES: ReadonlySet<string> = new Set([
+  'application/json',
+  'text/plain',
+  'text/event-stream',
+  'application/octet-stream',
+]);
+
+/** Clamp and strip control characters from a resource description. */
+export function sanitizeDiscoveryDescription(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MAX_DISCOVERY_DESCRIPTION_LEN
+    ? cleaned.slice(0, MAX_DISCOVERY_DESCRIPTION_LEN)
+    : cleaned;
+}
+
+/** Normalize a media type against the catalog allowlist (drops parameters). */
+export function sanitizeDiscoveryMimeType(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.split(';')[0]!.trim().toLowerCase();
+  return ALLOWED_DISCOVERY_MIME_TYPES.has(normalized) ? normalized : undefined;
+}
+
 function matchesFilters(
   entry: X402DiscoveryCatalogEntry,
   params: Pick<ListDiscoveryResourcesParams, 'type' | 'payTo' | 'scheme' | 'network' | 'extensions'>
@@ -112,12 +141,27 @@ function searchHaystack(entry: X402DiscoveryCatalogEntry): string {
 /**
  * In-memory discovery catalog. Entries come from two places: the treasury's
  * own listings (built live from the bank) and resources cataloged from
- * validated bazaar extensions on incoming payments.
+ * validated bazaar extensions on settled payments. The catalog is bounded
+ * (oldest entry evicted at `maxEntries`), and live treasury listings always
+ * take precedence over cataloged entries for the same resource URL.
  */
 export class X402DiscoveryCatalog {
   private readonly entries = new Map<string, X402DiscoveryCatalogEntry>();
 
+  constructor(private readonly maxEntries: number = DISCOVERY_CATALOG_MAX_ENTRIES) {
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new Error('discovery catalog maxEntries must be a positive integer');
+    }
+  }
+
   upsert(entry: X402DiscoveryCatalogEntry): void {
+    // Re-inserting refreshes recency; the oldest entry is evicted at the cap so
+    // a client cannot grow the catalog without bound.
+    this.entries.delete(entry.resource);
+    if (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
     this.entries.set(entry.resource, entry);
   }
 
@@ -139,8 +183,10 @@ export class X402DiscoveryCatalog {
 
   private merged(live: X402DiscoveryCatalogEntry[] = []): X402DiscoveryCatalogEntry[] {
     const byResource = new Map<string, X402DiscoveryCatalogEntry>();
-    for (const entry of live) byResource.set(entry.resource, entry);
+    // Cataloged entries first, then live treasury listings: a live listing
+    // always wins, so a cataloged entry can never override it.
     for (const entry of this.entries.values()) byResource.set(entry.resource, entry);
+    for (const entry of live) byResource.set(entry.resource, entry);
     return Array.from(byResource.values());
   }
 
@@ -272,14 +318,18 @@ export function catalogEntryFromBazaar(input: {
   extension: Record<string, unknown>;
   lastUpdated?: string;
 }): X402DiscoveryCatalogEntry {
+  // description and mimeType may originate from a client payload: clamp the
+  // text and allowlist the media type before anything reaches the catalog.
+  const description = sanitizeDiscoveryDescription(input.description);
+  const mimeType = sanitizeDiscoveryMimeType(input.mimeType);
   return {
     resource: input.resourceUrl,
     type: 'http',
     x402Version: 2,
     accepts: input.accepts,
     lastUpdated: input.lastUpdated ?? new Date().toISOString(),
-    ...(input.description ? { description: input.description } : {}),
-    ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+    ...(description ? { description } : {}),
+    ...(mimeType ? { mimeType } : {}),
     ...(input.serviceName ? { serviceName: input.serviceName } : {}),
     ...(input.tags?.length ? { tags: input.tags } : {}),
     ...(input.iconUrl ? { iconUrl: input.iconUrl } : {}),

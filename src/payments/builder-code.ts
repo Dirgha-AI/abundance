@@ -205,15 +205,17 @@ export interface BuilderCodeEchoProblem {
 
 /**
  * Resource-server echo validation (builder_code.md §Validation): the client
- * must echo the declared app code exactly, and may not pad `s` beyond the
- * combined client + server budget. Returns the problem to reject with, or null.
+ * must echo the declared app code exactly, may not pad `s` beyond the combined
+ * client + server budget, and any echoed `w`/`m` must follow the Schema 2
+ * rules the encoder enforces (`w` a valid builder code, `m` an object whose
+ * top-level keys start with `x402`). Returns the problem to reject with, or null.
  */
 export function builderCodeEchoProblem(
   declared: Record<string, unknown> | undefined,
   payload: PaymentPayload | null | undefined
 ): BuilderCodeEchoProblem | null {
   const echoed = (payload?.extensions as
-    | Record<string, { info?: { a?: unknown; s?: unknown } } | undefined>
+    | Record<string, { info?: { a?: unknown; s?: unknown; w?: unknown; m?: unknown } } | undefined>
     | undefined)?.[BUILDER_CODE]?.info;
   if (!echoed) return null;
   const declaredApp = (declared?.[BUILDER_CODE] as { info?: { a?: string } } | undefined)?.info?.a;
@@ -223,6 +225,12 @@ export function builderCodeEchoProblem(
       message: `builder-code app code ${String(echoed.a)} does not match the declared app code ${String(declaredApp)}`,
     };
   }
+  if (echoed.w !== undefined && !isValidBuilderCode(echoed.w)) {
+    return {
+      code: 'extension_echo_mismatch',
+      message: `builder-code wallet code ${String(echoed.w)} is not a valid builder code`,
+    };
+  }
   const services =
     echoed.s === undefined ? [] : Array.isArray(echoed.s) ? echoed.s : [echoed.s];
   if (services.length > MAX_CLIENT_SERVICE_CODES + MAX_SERVER_SERVICE_CODES) {
@@ -230,6 +238,22 @@ export function builderCodeEchoProblem(
       code: 'extension_echo_mismatch',
       message: `builder-code service codes exceed the combined budget of ${MAX_CLIENT_SERVICE_CODES + MAX_SERVER_SERVICE_CODES}`,
     };
+  }
+  if (echoed.m !== undefined) {
+    if (!echoed.m || typeof echoed.m !== 'object' || Array.isArray(echoed.m)) {
+      return {
+        code: 'extension_echo_mismatch',
+        message: 'builder-code settlement metadata must be an object with x402-prefixed keys',
+      };
+    }
+    try {
+      assertSettlementMetadata(echoed.m as Record<string, unknown>);
+    } catch (error) {
+      return {
+        code: 'extension_echo_mismatch',
+        message: `builder-code settlement metadata rejected: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   }
   return null;
 }

@@ -211,18 +211,95 @@ export function createBankRouter(
     return entries;
   };
 
-  /** Catalog a validated bazaar extension from a payment payload. */
+  /**
+   * A catalog-ready copy of settled payment requirements. Only the canonical
+   * fields are kept, `extra` is clamped to short string values, and the payee
+   * must be a treasury payee, so a client cannot publish arbitrary payment
+   * terms or unbounded metadata into the public catalog.
+   */
+  const catalogRequirements = (
+    requirements: PaymentRequirements
+  ): PaymentRequirements | undefined => {
+    const { scheme, network, asset, amount, payTo, maxTimeoutSeconds } = requirements;
+    if (typeof scheme !== 'string' || !scheme) return undefined;
+    if (typeof network !== 'string' || !network) return undefined;
+    if (typeof asset !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(asset)) return undefined;
+    if (typeof amount !== 'string' || !/^\d{1,78}$/.test(amount)) return undefined;
+    if (typeof payTo !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(payTo)) return undefined;
+    if (typeof maxTimeoutSeconds !== 'number' || !Number.isFinite(maxTimeoutSeconds)) {
+      return undefined;
+    }
+    const extra: Record<string, unknown> = {};
+    if (requirements.extra && typeof requirements.extra === 'object' && !Array.isArray(requirements.extra)) {
+      for (const [key, value] of Object.entries(requirements.extra).slice(0, 16)) {
+        if (/^[A-Za-z0-9_.-]{1,32}$/.test(key) && typeof value === 'string' && value.length <= 256) {
+          extra[key] = value;
+        }
+      }
+    }
+    return { scheme, network, asset, amount, payTo, maxTimeoutSeconds, extra };
+  };
+
+  /** Whether `payTo` is a treasury listing seller (the treasury's payee set). */
+  const isTreasuryPayee = (payTo: string): boolean => {
+    const wanted = payTo.toLowerCase();
+    return bank.getSnapshot().listings.some((listing) => listing.sellerAddress.toLowerCase() === wanted);
+  };
+
+  /** Whether a URL is a treasury listing's own resource URL (`/api/x402/resource/:id`). */
+  const isTreasuryListingUrl = (url: string): boolean => {
+    let pathname: string;
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      return false;
+    }
+    const match = /^\/api\/x402\/resource\/([^/]+)\/?$/.exec(pathname);
+    if (!match) return false;
+    let id = match[1]!;
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      return false;
+    }
+    return bank.getSnapshot().listings.some((listing) => listing.id === id);
+  };
+
+  /**
+   * Catalog a validated bazaar extension from a *settled* payment.
+   *
+   * Only `/settle` calls this: `/verify` is read-only and has no treasury payee
+   * allowlist, so it must never write to the public catalog. The requirements
+   * must be treasury-validated (a registered scheme/network and a treasury
+   * listing seller as payee), treasury listing URLs are never cataloged (the
+   * live listing is authoritative), and the client-supplied description, mime
+   * type, service metadata and route template are sanitized.
+   */
   const catalogBazaarDiscovery = (
     payload: PaymentPayload,
     requirements: PaymentRequirements,
-    discovery: { info: unknown; routeTemplate?: string },
-    resourceUrl?: string
+    discovery: { info: unknown; routeTemplate?: string }
   ): void => {
     const resourceInfo = payload.resource as
       | { url?: string; description?: string; mimeType?: string; serviceName?: string; tags?: string[]; iconUrl?: string }
       | undefined;
-    const url = resourceUrl ?? resourceInfo?.url;
-    if (!url) return;
+    const url = resourceInfo?.url;
+    if (typeof url !== 'string' || !url) return;
+    const validated = catalogRequirements(requirements);
+    if (!validated) return;
+    if (!isTreasuryPayee(validated.payTo)) return;
+    const registered = facilitatorServer.registeredKinds.some(
+      (kind) => kind.scheme === validated.scheme && kind.network === validated.network
+    );
+    if (!registered) return;
+    if (isTreasuryListingUrl(url)) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      if (parsed.username || parsed.password) return;
+    } catch {
+      return;
+    }
     // Client-echoed metadata is untrusted: soft-drop invalid service metadata
     // and route templates before they reach the public catalog.
     const serviceMetadata = sanitizeResourceServiceMetadata(resourceInfo as never);
@@ -238,7 +315,7 @@ export function createBankRouter(
         serviceName: serviceMetadata.serviceName,
         tags: serviceMetadata.tags,
         iconUrl: serviceMetadata.iconUrl,
-        accepts: [requirements],
+        accepts: [validated],
         extension: {
           info: discovery.info,
           ...(routeTemplate ? { routeTemplate } : {}),
@@ -916,9 +993,9 @@ export function createBankRouter(
     if (bazaar.extensionResponses) {
       c.header(EXTENSION_RESPONSES_HEADER, encodeExtensionResponses(bazaar.extensionResponses));
     }
-    if (result.isValid && bazaar.discovery && body.paymentPayload && body.paymentRequirements) {
-      catalogBazaarDiscovery(body.paymentPayload, body.paymentRequirements, bazaar.discovery);
-    }
+    // `/verify` is read-only: the bazaar outcome is reported in
+    // EXTENSION-RESPONSES, but nothing is cataloged here (no treasury payee
+    // allowlist applies to verify; cataloging happens on successful /settle).
     comp.recordEvent({
       eventType: 'treasury_write',
       outcome: result.isValid ? 'allowed' : 'blocked',

@@ -39,7 +39,9 @@ import {
 } from '../../src/payments/x402-offer-receipt.js';
 import {
   BAZAAR_EXTENSION,
+  DISCOVERY_CATALOG_MAX_ENTRIES,
   EXTENSION_RESPONSES_HEADER,
+  MAX_DISCOVERY_DESCRIPTION_LEN,
   X402DiscoveryCatalog,
   bazaarExtensionForResource,
   catalogEntryFromBazaar,
@@ -183,6 +185,36 @@ describe('payment-identifier extension', () => {
     expect(await store.claim(scope, id, 'fp-1')).toEqual({ kind: 'new' });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'new' });
+  });
+
+  it('ignores a completion from a stale claim that was taken over', async () => {
+    const store = new InMemoryX402IdempotencyStore(0);
+    const scope = 'resource:mkt-charge-bay-12';
+    const id = 'pay_stale_complete_0000000000000000';
+    expect(await store.claim(scope, id, 'fp-1')).toEqual({ kind: 'new' });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // A retry takes over the stale claim with different terms.
+    expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'new' });
+    // The slow original request finishing with the old fingerprint must not
+    // clobber the new claim's row.
+    await store.complete(scope, id, {
+      fingerprint: 'fp-1',
+      status: 200,
+      body: { stale: true },
+      createdAt: new Date().toISOString(),
+    });
+    expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'in_progress' });
+    // The current claim can still complete and replays its own response.
+    await store.complete(scope, id, {
+      fingerprint: 'fp-2',
+      status: 200,
+      body: { fresh: true },
+      createdAt: new Date().toISOString(),
+    });
+    expect(await store.claim(scope, id, 'fp-2')).toMatchObject({
+      kind: 'replay',
+      record: { fingerprint: 'fp-2', body: { fresh: true } },
+    });
   });
 
   it('implements new / replay / conflict / in-progress semantics', async () => {
@@ -445,12 +477,61 @@ describe('bazaar extension', () => {
     expect(truncated.resources).toHaveLength(1);
     expect(truncated.partialResults).toBe(true);
 
-    // Live entries merge with cataloged ones; a cataloged entry overrides the live copy.
-    const live = entry('live-only');
+    // Live entries merge with cataloged ones; a live treasury listing always
+    // wins over a cataloged entry for the same resource.
+    const live = entry('live-only', { description: 'Live treasury listing' });
     expect(catalog.list({}, [live]).pagination.total).toBe(4);
     catalog.upsert(entry('live-only', { description: 'Cataloged override' }));
     const merged = catalog.list({}, [live]).items.find((i) => i.resource.endsWith('/live-only'));
-    expect(merged?.description).toBe('Cataloged override');
+    expect(merged?.description).toBe('Live treasury listing');
+  });
+
+  it('bounds catalog growth with oldest-first eviction', () => {
+    expect(DISCOVERY_CATALOG_MAX_ENTRIES).toBe(500);
+    const catalog = new X402DiscoveryCatalog(3);
+    const entry = (id: string) =>
+      catalogEntryFromBazaar({
+        resourceUrl: `https://treasury.example/api/x402/resource/${id}`,
+        accepts: [requirements],
+        extension: { info: { input: { type: 'http', method: 'GET' }, output: { type: 'json' } } as never },
+      });
+    catalog.upsert(entry('a'));
+    catalog.upsert(entry('b'));
+    catalog.upsert(entry('c'));
+    // Re-inserting refreshes recency, so 'b' becomes the oldest.
+    catalog.upsert(entry('a'));
+    catalog.upsert(entry('d'));
+    expect(catalog.size()).toBe(3);
+    const resources = catalog.all().map((e) => e.resource);
+    expect(resources.sort()).toEqual([
+      'https://treasury.example/api/x402/resource/a',
+      'https://treasury.example/api/x402/resource/c',
+      'https://treasury.example/api/x402/resource/d',
+    ]);
+    expect(() => new X402DiscoveryCatalog(0)).toThrow(/positive integer/);
+  });
+
+  it('clamps and sanitizes client-supplied description and mimeType', () => {
+    const entry = catalogEntryFromBazaar({
+      resourceUrl: 'https://treasury.example/api/x402/resource/weather',
+      description: `Weather\u0000 feed ${'x'.repeat(MAX_DISCOVERY_DESCRIPTION_LEN + 50)}`,
+      mimeType: 'text/html',
+      accepts: [requirements],
+      extension: { info: { input: { type: 'http', method: 'GET' } } as never },
+    });
+    expect(entry.description).toHaveLength(MAX_DISCOVERY_DESCRIPTION_LEN);
+    expect(entry.description).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(entry.mimeType).toBeUndefined();
+
+    const allowed = catalogEntryFromBazaar({
+      resourceUrl: 'https://treasury.example/api/x402/resource/feed',
+      description: '  Feed  ',
+      mimeType: 'Application/JSON; charset=utf-8',
+      accepts: [requirements],
+      extension: { info: { input: { type: 'http', method: 'GET' } } as never },
+    });
+    expect(allowed.description).toBe('Feed');
+    expect(allowed.mimeType).toBe('application/json');
   });
 });
 
@@ -474,6 +555,27 @@ describe('builder-code echo validation', () => {
       )
     ).toMatchObject({ code: 'extension_echo_mismatch' });
     expect(builderCodeEchoProblem(declared, payload({ a: 'my_app' }))).toBeNull();
+  });
+
+  it('rejects echoed settlement metadata and wallet codes the encoder would reject', () => {
+    const declared = builderCodeExtensionFromEnv({ BASE_BUILDER_CODE: 'my_app' } as NodeJS.ProcessEnv);
+    const payload = (info: Record<string, unknown>) =>
+      ({ x402Version: 2, extensions: { 'builder-code': { info } } }) as never;
+
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', m: { x402_trace: 'ok' } }))).toBeNull();
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', m: { not_x402: 'nope' } }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', m: ['x402_trace'] }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', m: { x402_amount: -1 } }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', w: 'BAD CODE' }))).toMatchObject({
+      code: 'extension_echo_mismatch',
+    });
+    expect(builderCodeEchoProblem(declared, payload({ a: 'my_app', w: 'fac_one' }))).toBeNull();
   });
 
   it('rejects more than five server-declared service codes instead of truncating', () => {

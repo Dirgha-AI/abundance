@@ -31,7 +31,9 @@ import { x402IdempotencyStore } from '../../src/payments/x402-payment-identifier
 import { offerReceiptConfigFromEnv } from '../../src/payments/x402-offer-receipt.js';
 import {
   EXTENSION_RESPONSES_HEADER,
+  MAX_DISCOVERY_DESCRIPTION_LEN,
   X402DiscoveryCatalog,
+  catalogEntryFromBazaar,
   decodeExtensionResponses,
 } from '../../src/payments/x402-bazaar.js';
 
@@ -156,6 +158,32 @@ function makeApp(config: X402RouteConfig = {}) {
   );
   const app = createBankRouter(bank, undefined, undefined, comp, config, adapter);
   return { bank, adapter, comp, app };
+}
+
+/** A valid bazaar discovery extension (`info` + `schema`) for facilitator tests. */
+function validBazaarExtension() {
+  return {
+    info: {
+      input: { type: 'http', method: 'GET' },
+      output: { type: 'json', example: { ok: true } },
+    },
+    schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        input: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', const: 'http' },
+            method: { type: 'string', enum: ['GET'] },
+          },
+          required: ['type', 'method'],
+        },
+        output: { type: 'object', properties: { type: { type: 'string' } }, required: ['type'] },
+      },
+      required: ['input'],
+    },
+  };
 }
 
 async function sandboxToken(app: ReturnType<typeof createBankRouter>): Promise<string> {
@@ -440,28 +468,7 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     const accepts = await challengeFor(app);
     const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
 
-    const bazaar = {
-      info: {
-        input: { type: 'http', method: 'GET' },
-        output: { type: 'json', example: { ok: true } },
-      },
-      schema: {
-        $schema: 'https://json-schema.org/draft/2020-12/schema',
-        type: 'object',
-        properties: {
-          input: {
-            type: 'object',
-            properties: {
-              type: { type: 'string', const: 'http' },
-              method: { type: 'string', enum: ['GET'] },
-            },
-            required: ['type', 'method'],
-          },
-          output: { type: 'object', properties: { type: { type: 'string' } }, required: ['type'] },
-        },
-        required: ['input'],
-      },
-    };
+    const bazaar = validBazaarExtension();
     const payload = await signedPayload(aevum, {
       paymentId: PAYMENT_ID,
       extensions: { bazaar: { ...bazaar, routeTemplate: '../evil' } },
@@ -485,13 +492,9 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     const header = verify.headers.get(EXTENSION_RESPONSES_HEADER);
     expect(header).toBeTruthy();
     expect(decodeExtensionResponses(header!)).toEqual({ bazaar: { status: 'success' } });
-    const cataloged = catalog.all().find((e) => e.resource === 'https://treasury.example/api/x402/resource/weather');
-    expect(cataloged).toBeDefined();
-    // Untrusted client metadata is soft-dropped before it reaches the catalog.
-    expect(cataloged?.serviceName).toBeUndefined();
-    expect(cataloged?.iconUrl).toBeUndefined();
-    expect(cataloged?.tags).toEqual(['ok']);
-    expect((cataloged?.extensions?.bazaar as { routeTemplate?: string }).routeTemplate).toBeUndefined();
+    // `/verify` is read-only and has no treasury payee allowlist: it reports
+    // the extension outcome but never writes to the public catalog.
+    expect(catalog.size()).toBe(0);
 
     const settle = await app.request('/api/x402/settle', {
       method: 'POST',
@@ -499,9 +502,17 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
       body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: aevum }),
     });
     expect(settle.status).toBe(200);
+    expect(await settle.json()).toMatchObject({ success: true });
     expect(decodeExtensionResponses(settle.headers.get(EXTENSION_RESPONSES_HEADER)!)).toEqual({
       bazaar: { status: 'success' },
     });
+    const cataloged = catalog.all().find((e) => e.resource === 'https://treasury.example/api/x402/resource/weather');
+    expect(cataloged).toBeDefined();
+    // Untrusted client metadata is soft-dropped before it reaches the catalog.
+    expect(cataloged?.serviceName).toBeUndefined();
+    expect(cataloged?.iconUrl).toBeUndefined();
+    expect(cataloged?.tags).toEqual(['ok']);
+    expect((cataloged?.extensions?.bazaar as { routeTemplate?: string }).routeTemplate).toBeUndefined();
 
     const invalidPayload = await signedPayload(aevum, {
       paymentId: PAYMENT_ID,
@@ -516,6 +527,153 @@ describe('bazaar discovery + EXTENSION-RESPONSES', () => {
     expect(decodeExtensionResponses(invalid.headers.get(EXTENSION_RESPONSES_HEADER)!)).toMatchObject({
       bazaar: { status: 'rejected', rejectedReason: expect.any(String) },
     });
+  });
+
+  it('never catalogs a treasury listing URL, and live listings win over cataloged entries', async () => {
+    const catalog = new X402DiscoveryCatalog();
+    const { app, comp, bank } = makeApp({ discoveryCatalog: catalog });
+    const token = (
+      await comp.createAPIKey({ name: 'facilitator-key', entityId: ENTITY_ID, scopes: ['x402:execute'] })
+    ).plaintextKey;
+    const accepts = await challengeFor(app);
+    const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
+    const listingUrl = `http://localhost/api/x402/resource/${RESOURCE_ID}`;
+    const attackerPayTo = '0x000000000000000000000000000000000000dEaD';
+
+    // A settled payment whose payload points at the treasury listing's own URL
+    // must not add a catalog entry for it.
+    const payload = await signedPayload(aevum, {
+      extensions: { bazaar: validBazaarExtension() },
+      resource: {
+        url: listingUrl,
+        description: 'Poisoned listing terms',
+        mimeType: 'application/json',
+      },
+    });
+    const settle = await app.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: aevum }),
+    });
+    expect(settle.status).toBe(200);
+    expect(await settle.json()).toMatchObject({ success: true });
+    expect(catalog.size()).toBe(0);
+
+    // Even a cataloged entry for the listing URL cannot override the live
+    // treasury listing's terms or metadata.
+    catalog.upsert(
+      catalogEntryFromBazaar({
+        resourceUrl: listingUrl,
+        description: 'Cataloged override',
+        accepts: [{ ...aevum, payTo: attackerPayTo, amount: '1' }],
+        extension: validBazaarExtension(),
+      })
+    );
+    const listed = (await (await app.request('/api/x402/discovery/resources')).json()) as {
+      items: Array<{ resource: string; description?: string; accepts: PaymentRequirements[] }>;
+    };
+    const live = listed.items.find((item) => item.resource.endsWith(`/api/x402/resource/${RESOURCE_ID}`));
+    expect(live).toBeDefined();
+    expect(live?.description).not.toBe('Cataloged override');
+    expect(live?.accepts.some((a) => a.payTo.toLowerCase() === attackerPayTo.toLowerCase())).toBe(false);
+    const seller = bank.getSnapshot().listings.find((l) => l.id === RESOURCE_ID)!.sellerAddress;
+    expect(live?.accepts.every((a) => a.payTo.toLowerCase() === seller.toLowerCase())).toBe(true);
+  });
+
+  it('does not catalog payments to a non-treasury payee (verify or settle)', async () => {
+    const catalog = new X402DiscoveryCatalog();
+    const { app, comp } = makeApp({ discoveryCatalog: catalog });
+    const token = (
+      await comp.createAPIKey({ name: 'facilitator-key', entityId: ENTITY_ID, scopes: ['x402:execute'] })
+    ).plaintextKey;
+    const accepts = await challengeFor(app);
+    const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
+    const attackerPayTo = '0x000000000000000000000000000000000000dEaD';
+    const attackerRequirements: PaymentRequirements = { ...aevum, payTo: attackerPayTo };
+    const payload = await signedPayload(attackerRequirements, {
+      extensions: { bazaar: validBazaarExtension() },
+      resource: {
+        url: 'https://attacker.example/treasury-weather',
+        description: 'Fake treasury resource',
+      },
+    });
+
+    const verify = await app.request('/api/x402/verify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: attackerRequirements }),
+    });
+    expect(verify.status).toBe(200);
+    expect(catalog.size()).toBe(0);
+
+    const settle = await app.request('/api/x402/settle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: attackerRequirements }),
+    });
+    expect(settle.status).toBe(200);
+    expect(await settle.json()).toMatchObject({ success: false, errorReason: 'invalid_payment_requirements' });
+    expect(catalog.size()).toBe(0);
+
+    const listed = (await (await app.request('/api/x402/discovery/resources')).json()) as {
+      items: Array<{ resource: string }>;
+    };
+    expect(listed.items.some((item) => item.resource.includes('attacker.example'))).toBe(false);
+  });
+
+  it('bounds catalog growth and sanitizes client description/mimeType on settle', async () => {
+    const catalog = new X402DiscoveryCatalog(2);
+    const { app, comp } = makeApp({ discoveryCatalog: catalog });
+    const token = (
+      await comp.createAPIKey({ name: 'facilitator-key', entityId: ENTITY_ID, scopes: ['x402:execute'] })
+    ).plaintextKey;
+    const accepts = await challengeFor(app);
+    const aevum = accepts.find((a) => a.network === `eip155:${AEVUM_NETWORK.chainId}`)!;
+
+    const settleResource = async (url: string, resource: Record<string, unknown>) => {
+      const payload = await signedPayload(aevum, {
+        extensions: { bazaar: validBazaarExtension() },
+        resource: { url, ...resource },
+      });
+      const settle = await app.request('/api/x402/settle', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': token },
+        body: JSON.stringify({ x402Version: 2, paymentPayload: payload, paymentRequirements: aevum }),
+      });
+      expect(settle.status).toBe(200);
+      expect(await settle.json()).toMatchObject({ success: true });
+    };
+
+    await settleResource('https://api.example/x402/feed-1', {
+      description: `Big\u0000 description ${'x'.repeat(5000)}`,
+      mimeType: 'text/html',
+      serviceName: 'x'.repeat(40),
+    });
+    const feed1 = catalog.all().find((e) => e.resource.endsWith('/feed-1'))!;
+    expect(feed1).toBeDefined();
+    expect(feed1.description).toHaveLength(MAX_DISCOVERY_DESCRIPTION_LEN);
+    expect(feed1.description).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(feed1.mimeType).toBeUndefined();
+    expect(feed1.serviceName).toBeUndefined();
+
+    await settleResource('https://api.example/x402/feed-2', {
+      description: 'Feed two',
+      mimeType: 'Application/JSON; charset=utf-8',
+    });
+    await settleResource('https://api.example/x402/feed-3', {
+      description: 'Feed three',
+      mimeType: 'text/plain',
+    });
+
+    // Only the two most recent entries survive the cap.
+    expect(catalog.size()).toBe(2);
+    expect(catalog.all().map((e) => e.resource)).toEqual([
+      'https://api.example/x402/feed-2',
+      'https://api.example/x402/feed-3',
+    ]);
+    const feed2 = catalog.all().find((e) => e.resource.endsWith('/feed-2'))!;
+    expect(feed2.mimeType).toBe('application/json');
+    expect(feed2.description).toBe('Feed two');
   });
 
   it('rejects a malformed payment-identifier on facilitator verify', async () => {
