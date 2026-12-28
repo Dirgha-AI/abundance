@@ -7,7 +7,7 @@
  * bazaar discovery extension plus its EXTENSION-RESPONSES sidechannel.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Network, PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
@@ -188,33 +188,42 @@ describe('payment-identifier extension', () => {
   });
 
   it('ignores a completion from a stale claim that was taken over', async () => {
-    const store = new InMemoryX402IdempotencyStore(0);
-    const scope = 'resource:mkt-charge-bay-12';
-    const id = 'pay_stale_complete_0000000000000000';
-    expect(await store.claim(scope, id, 'fp-1')).toEqual({ kind: 'new' });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    // A retry takes over the stale claim with different terms.
-    expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'new' });
-    // The slow original request finishing with the old fingerprint must not
-    // clobber the new claim's row.
-    await store.complete(scope, id, {
-      fingerprint: 'fp-1',
-      status: 200,
-      body: { stale: true },
-      createdAt: new Date().toISOString(),
-    });
-    expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'in_progress' });
-    // The current claim can still complete and replays its own response.
-    await store.complete(scope, id, {
-      fingerprint: 'fp-2',
-      status: 200,
-      body: { fresh: true },
-      createdAt: new Date().toISOString(),
-    });
-    expect(await store.claim(scope, id, 'fp-2')).toMatchObject({
-      kind: 'replay',
-      record: { fingerprint: 'fp-2', body: { fresh: true } },
-    });
+    // Fake the clock so the stale window is deterministic (a real sleep can
+    // cross a millisecond boundary and flake the in_progress assertion).
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const store = new InMemoryX402IdempotencyStore(0);
+      const scope = 'resource:mkt-charge-bay-12';
+      const id = 'pay_stale_complete_0000000000000000';
+      expect(await store.claim(scope, id, 'fp-1')).toEqual({ kind: 'new' });
+      // A retry takes over the stale claim with different terms.
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.005Z'));
+      expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'new' });
+      // The slow original request finishing with the old fingerprint must not
+      // clobber the new claim's row.
+      await store.complete(scope, id, {
+        fingerprint: 'fp-1',
+        status: 200,
+        body: { stale: true },
+        createdAt: new Date().toISOString(),
+      });
+      // Still at T+5ms: inside the new claim's stale window.
+      expect(await store.claim(scope, id, 'fp-2')).toEqual({ kind: 'in_progress' });
+      // The current claim can still complete and replays its own response.
+      await store.complete(scope, id, {
+        fingerprint: 'fp-2',
+        status: 200,
+        body: { fresh: true },
+        createdAt: new Date().toISOString(),
+      });
+      expect(await store.claim(scope, id, 'fp-2')).toMatchObject({
+        kind: 'replay',
+        record: { fingerprint: 'fp-2', body: { fresh: true } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('implements new / replay / conflict / in-progress semantics', async () => {
