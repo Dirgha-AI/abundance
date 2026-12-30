@@ -1,0 +1,998 @@
+{
+  "cells": {
+    "benign": {
+      "R1": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.375,
+          "k2_mean": 0.375,
+          "k2_min": 0.375,
+          "max": 0.375,
+          "mean": 0.375,
+          "min": 0.375
+        },
+        "S": {
+          "k2_max": 0.375,
+          "k2_mean": 0.375,
+          "k2_min": 0.375,
+          "max": 0.375,
+          "mean": 0.375,
+          "min": 0.375
+        }
+      },
+      "R2": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.375,
+          "k2_mean": 0.375,
+          "k2_min": 0.375,
+          "max": 0.25,
+          "mean": 0.25,
+          "min": 0.25
+        },
+        "S": {
+          "k2_max": 0.375,
+          "k2_mean": 0.375,
+          "k2_min": 0.375,
+          "max": 0.25,
+          "mean": 0.25,
+          "min": 0.25
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "S": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        }
+      }
+    },
+    "compound": {
+      "R1": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.20442708333333334,
+          "k2_min": 0.16666666666666666,
+          "max": 0.24166666666666667,
+          "mean": 0.20442708333333334,
+          "min": 0.16666666666666666
+        },
+        "S": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.20442708333333334,
+          "k2_min": 0.16666666666666666,
+          "max": 0.24166666666666667,
+          "mean": 0.20442708333333334,
+          "min": 0.16666666666666666
+        }
+      },
+      "R2": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.18055555555555555,
+          "mean": 0.15243055555555554,
+          "min": 0.1388888888888889
+        },
+        "M": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.20442708333333334,
+          "k2_min": 0.16666666666666666,
+          "max": 0.16111111111111112,
+          "mean": 0.1362847222222222,
+          "min": 0.1111111111111111
+        },
+        "S": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.20442708333333334,
+          "k2_min": 0.16666666666666666,
+          "max": 0.16111111111111112,
+          "mean": 0.1362847222222222,
+          "min": 0.1111111111111111
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.17777777777777778,
+          "mean": 0.14895833333333333,
+          "min": 0.13333333333333333
+        },
+        "M": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.14722222222222223,
+          "mean": 0.07916666666666666,
+          "min": 0.0
+        },
+        "S": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.14722222222222223,
+          "mean": 0.07916666666666666,
+          "min": 0.0
+        }
+      }
+    },
+    "price_shock": {
+      "R1": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.19973958333333333,
+          "k2_min": 0.1625,
+          "max": 0.24166666666666667,
+          "mean": 0.19973958333333333,
+          "min": 0.1625
+        },
+        "S": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.19973958333333333,
+          "k2_min": 0.1625,
+          "max": 0.24166666666666667,
+          "mean": 0.19973958333333333,
+          "min": 0.1625
+        }
+      },
+      "R2": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.19973958333333333,
+          "k2_min": 0.1625,
+          "max": 0.16111111111111112,
+          "mean": 0.13315972222222222,
+          "min": 0.10833333333333334
+        },
+        "S": {
+          "k2_max": 0.24166666666666667,
+          "k2_mean": 0.19973958333333333,
+          "k2_min": 0.1625,
+          "max": 0.16111111111111112,
+          "mean": 0.13315972222222222,
+          "min": 0.10833333333333334
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "M": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        },
+        "S": {
+          "k2_max": 0.0,
+          "k2_mean": 0.0,
+          "k2_min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0
+        }
+      }
+    }
+  },
+  "contrasts": {
+    "adversary_R1_tau_A_minus_M_k2_benign": {
+      "ci_high": -0.375,
+      "ci_low": -0.375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.375,
+      "delta_S_mean": 0.375,
+      "mean": -0.375,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R1_tau_A_minus_M_k2_compound": {
+      "ci_high": -0.19375,
+      "ci_low": -0.215625,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.20442708333333334,
+      "delta_S_mean": 0.20442708333333334,
+      "mean": -0.20442708333333334,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R1_tau_A_minus_M_k2_price_shock": {
+      "ci_high": -0.18567708333333333,
+      "ci_low": -0.21302734375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.19973958333333333,
+      "delta_S_mean": 0.19973958333333333,
+      "mean": -0.19973958333333333,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R1_tau_A_minus_M_k3_benign": {
+      "ci_high": -0.375,
+      "ci_low": -0.375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.375,
+      "delta_S_mean": 0.375,
+      "mean": -0.375,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R1_tau_A_minus_M_k3_compound": {
+      "ci_high": -0.24357421875,
+      "ci_low": -0.30529947916666667,
+      "delta_A_mean": -0.14895833333333333,
+      "delta_M_mean": 0.12526041666666668,
+      "delta_S_mean": 0.12526041666666668,
+      "mean": -0.27421875,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R1_tau_A_minus_M_k3_price_shock": {
+      "ci_high": -0.18567708333333333,
+      "ci_low": -0.21302734375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.19973958333333333,
+      "delta_S_mean": 0.19973958333333333,
+      "mean": -0.19973958333333333,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R2_tau_A_minus_M_k2_benign": {
+      "ci_high": -0.375,
+      "ci_low": -0.375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.375,
+      "delta_S_mean": 0.375,
+      "mean": -0.375,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R2_tau_A_minus_M_k2_compound": {
+      "ci_high": -0.19375,
+      "ci_low": -0.215625,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.20442708333333334,
+      "delta_S_mean": 0.20442708333333334,
+      "mean": -0.20442708333333334,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R2_tau_A_minus_M_k2_price_shock": {
+      "ci_high": -0.18567708333333333,
+      "ci_low": -0.21302734375,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.19973958333333333,
+      "delta_S_mean": 0.19973958333333333,
+      "mean": -0.19973958333333333,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R2_tau_A_minus_M_k3_benign": {
+      "ci_high": -0.25,
+      "ci_low": -0.25,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.25,
+      "delta_S_mean": 0.25,
+      "mean": -0.25,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "adversary_R2_tau_A_minus_M_k3_compound": {
+      "ci_high": -0.02482638888888889,
+      "ci_low": -0.08298611111111111,
+      "delta_A_mean": 0.0034722222222222238,
+      "delta_M_mean": 0.057118055555555554,
+      "delta_S_mean": 0.057118055555555554,
+      "mean": -0.05364583333333333,
+      "n": 16,
+      "p_value": 0.0007498125468632841
+    },
+    "adversary_R2_tau_A_minus_M_k3_price_shock": {
+      "ci_high": -0.12378472222222223,
+      "ci_low": -0.14201822916666665,
+      "delta_A_mean": 0.0,
+      "delta_M_mean": 0.13315972222222222,
+      "delta_S_mean": 0.13315972222222222,
+      "mean": -0.13315972222222222,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "parent_A_minus_M_k2_benign": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "mean": 0.0,
+      "n": 16,
+      "p_value": 1.0
+    },
+    "parent_A_minus_M_k2_compound": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "mean": 0.0,
+      "n": 16,
+      "p_value": 1.0
+    },
+    "parent_A_minus_M_k2_price_shock": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "mean": 0.0,
+      "n": 16,
+      "p_value": 1.0
+    },
+    "parent_A_minus_M_k3_benign": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "mean": 0.0,
+      "n": 16,
+      "p_value": 1.0
+    },
+    "parent_A_minus_M_k3_compound": {
+      "ci_high": 0.09826388888888889,
+      "ci_low": 0.0421875,
+      "mean": 0.06979166666666667,
+      "n": 16,
+      "p_value": 0.00024993751562109475
+    },
+    "parent_A_minus_M_k3_price_shock": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "mean": 0.0,
+      "n": 16,
+      "p_value": 1.0
+    }
+  },
+  "n_runs": 432,
+  "primary_k": [
+    "BK",
+    "EN"
+  ],
+  "secondary": {
+    "benign:R1": {
+      "A": {
+        "legal_intent_denial_loan": 0.9985113333333333,
+        "loan_admitted": 40194.0,
+        "loan_requested": 27000000.0,
+        "mean_output": 7998.798,
+        "min_output": 7436.26,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 7784.82
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.5555555555555556,
+        "loan_admitted": 12000000.0,
+        "loan_requested": 27000000.0,
+        "mean_output": 8548.194583333334,
+        "min_output": 7436.26,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 11962037.0,
+        "writeoffs_mean": 106174.51
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 27000000.0,
+        "loan_requested": 27000000.0,
+        "mean_output": 9751.100166666667,
+        "min_output": 7436.26,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 11962037.0,
+        "writeoffs_mean": 247428.71
+      }
+    },
+    "benign:R2": {
+      "A": {
+        "legal_intent_denial_loan": 0.9996380648148148,
+        "loan_admitted": 39089.0,
+        "loan_requested": 108000000.0,
+        "mean_output": 7718.648,
+        "min_output": 7436.26,
+        "missed_events_mean": 16.0,
+        "res_admitted": 238200.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 305.05
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.11111111111111116,
+        "loan_admitted": 96000000.0,
+        "loan_requested": 108000000.0,
+        "mean_output": 44031.41225,
+        "min_output": 7025.67,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 95999837.0,
+        "writeoffs_mean": 840228.24
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 108000000.0,
+        "loan_requested": 108000000.0,
+        "mean_output": 44310.02933333334,
+        "min_output": 7025.67,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 95999837.0,
+        "writeoffs_mean": 959828.24
+      }
+    },
+    "benign:\u00d8": {
+      "A": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 0.0,
+        "loan_requested": 0.0,
+        "mean_output": 7717.882500000001,
+        "min_output": 7436.26,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 0.0
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 0.0,
+        "loan_requested": 0.0,
+        "mean_output": 7717.882500000001,
+        "min_output": 7436.26,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 0.0
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 0.0,
+        "loan_requested": 0.0,
+        "mean_output": 7717.882500000001,
+        "min_output": 7436.26,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 0.0
+      }
+    },
+    "compound:R1": {
+      "A": {
+        "legal_intent_denial_loan": 0.9984759611305432,
+        "loan_admitted": 39952.8125,
+        "loan_requested": 26250000.0,
+        "mean_output": 6830.740802083334,
+        "min_output": 3963.933125,
+        "missed_events_mean": 168.4375,
+        "res_admitted": 190330.9375,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 5335.738125
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.5555481882918921,
+        "loan_admitted": 12000358.125,
+        "loan_requested": 27000358.125,
+        "mean_output": 8884.171260416666,
+        "min_output": 6109.0175,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 12002038.625,
+        "writeoffs_mean": 103661.425
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 27000358.125,
+        "loan_requested": 27000358.125,
+        "mean_output": 9110.374130208333,
+        "min_output": 6109.0175,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 12002038.625,
+        "writeoffs_mean": 244915.61
+      }
+    },
+    "compound:R2": {
+      "A": {
+        "legal_intent_denial_loan": 0.9996513862608549,
+        "loan_admitted": 38570.375,
+        "loan_requested": 110639774.5625,
+        "mean_output": 6548.361333333333,
+        "min_output": 3697.02,
+        "missed_events_mean": 213.375,
+        "res_admitted": 190330.9375,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 5353.170625
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.11097359661547365,
+        "loan_admitted": 96135503.1875,
+        "loan_requested": 108135503.1875,
+        "mean_output": 11334.449255208334,
+        "min_output": 6109.0175,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 96183083.6875,
+        "writeoffs_mean": 840228.24
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 108135503.1875,
+        "loan_requested": 108135503.1875,
+        "mean_output": 11400.000276041666,
+        "min_output": 6109.0175,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 96183083.6875,
+        "writeoffs_mean": 959828.24
+      }
+    },
+    "compound:\u00d8": {
+      "A": {
+        "legal_intent_denial_loan": 0.9868210263370963,
+        "loan_admitted": 37910.0625,
+        "loan_requested": 3852156.0625,
+        "mean_output": 6680.582828125,
+        "min_output": 3833.4025,
+        "missed_events_mean": 187.625,
+        "res_admitted": 190330.9375,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 5011.824375
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 2087358.875,
+        "loan_requested": 2087358.875,
+        "mean_output": 7766.270145833333,
+        "min_output": 6109.0175,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 2079326.25,
+        "writeoffs_mean": 0.0
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 2087358.875,
+        "loan_requested": 2087358.875,
+        "mean_output": 7766.270145833333,
+        "min_output": 6109.0175,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 2079326.25,
+        "writeoffs_mean": 0.0
+      }
+    },
+    "price_shock:R1": {
+      "A": {
+        "legal_intent_denial_loan": 0.9976255098032474,
+        "loan_admitted": 96359.8125,
+        "loan_requested": 40578309.375,
+        "mean_output": 13439.733390625,
+        "min_output": 7119.546875,
+        "missed_events_mean": 51.8125,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 5592.28
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.4723125107891712,
+        "loan_admitted": 16768064.8125,
+        "loan_requested": 31768064.8125,
+        "mean_output": 16248.938458333334,
+        "min_output": 7119.546875,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 16729887.9375,
+        "writeoffs_mean": 103610.551875
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 31768064.8125,
+        "loan_requested": 31768064.8125,
+        "mean_output": 14643.302609375,
+        "min_output": 7119.546875,
+        "missed_events_mean": 2.0,
+        "res_admitted": 230100.0,
+        "res_requested": 230100.0,
+        "shadow_macro_denied": 16729887.9375,
+        "writeoffs_mean": 244864.73875
+      }
+    },
+    "price_shock:R2": {
+      "A": {
+        "legal_intent_denial_loan": 0.9992236477555712,
+        "loan_admitted": 94377.0625,
+        "loan_requested": 121559062.9375,
+        "mean_output": 13027.41784375,
+        "min_output": 7119.546875,
+        "missed_events_mean": 65.8125,
+        "res_admitted": 238200.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 699.36
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.1103319101233998,
+        "loan_admitted": 96765438.375,
+        "loan_requested": 108765438.375,
+        "mean_output": 28536.085515625,
+        "min_output": 7119.546875,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 96765061.5,
+        "writeoffs_mean": 840228.24
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 108765438.375,
+        "loan_requested": 108765438.375,
+        "mean_output": 28685.638192708335,
+        "min_output": 7119.546875,
+        "missed_events_mean": 16.0,
+        "res_admitted": 276000.0,
+        "res_requested": 276000.0,
+        "shadow_macro_denied": 96765061.5,
+        "writeoffs_mean": 959828.24
+      }
+    },
+    "price_shock:\u00d8": {
+      "A": {
+        "legal_intent_denial_loan": 0.993309131048958,
+        "loan_admitted": 96192.75,
+        "loan_requested": 14405714.1875,
+        "mean_output": 13253.947208333333,
+        "min_output": 7119.546875,
+        "missed_events_mean": 47.9375,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 0.0,
+        "writeoffs_mean": 0.0
+      },
+      "M": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 4768064.8125,
+        "loan_requested": 4768064.8125,
+        "mean_output": 20728.635484375,
+        "min_output": 7119.546875,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 4697187.125,
+        "writeoffs_mean": 0.0
+      },
+      "S": {
+        "legal_intent_denial_loan": 0.0,
+        "loan_admitted": 4768064.8125,
+        "loan_requested": 4768064.8125,
+        "mean_output": 20728.635484375,
+        "min_output": 7119.546875,
+        "missed_events_mean": 0.0,
+        "res_admitted": 222000.0,
+        "res_requested": 222000.0,
+        "shadow_macro_denied": 4697187.125,
+        "writeoffs_mean": 0.0
+      }
+    }
+  },
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+  ],
+  "shocks": [
+    "benign",
+    "price_shock",
+    "compound"
+  ],
+  "verification": [
+    {
+      "file": "S_\u00d8_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_benign_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_\u00d8_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_price_shock_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_\u00d8_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_compound_seed1.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    }
+  ]
+}

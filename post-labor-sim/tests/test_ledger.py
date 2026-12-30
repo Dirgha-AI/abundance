@@ -151,3 +151,26 @@ def test_to_cents_rounding():
     assert to_cents(12.34) == 1234
     assert to_cents(0.005) == 0  # banker's rounding
     assert to_cents(-1.005) == -100
+
+
+def test_custom_sectors_and_instruments_are_supported():
+    led = Ledger(sectors=("A", "B", "CB"), instruments=("money", "credit"))
+    led.open_account(Account("A:cash", "A", "money", ASSET, "A"))
+    led.open_account(Account("B:cash", "B", "money", ASSET, "B"))
+    led.open_account(Account("A:loan", "A", "credit", LIABILITY, "A"))
+    led.open_account(Account("B:loan", "B", "credit", ASSET, "B"))
+    led.open_account(Account("CB:money", "CB", "money", LIABILITY, "CB"))
+    led.post(
+        0,
+        "genesis",
+        [("A:cash", 10_000), ("CB:money", -10_000), ("B:loan", 5_000), ("A:loan", -5_000)],
+    )
+    led.post(1, "lend", [("B:cash", 2_000), ("A:cash", -2_000)])
+    assert led.accounting_residual().worst == 0.0
+    sheet = led.sector_balance_sheet()
+    assert set(sheet) == {"A", "B", "CB"}
+    assert led.instrument_stocks() == {"money": 0.0, "credit": 0.0}
+    with pytest.raises(ValueError):
+        led.open_account(Account("Z:cash", "Z", "money", ASSET))
+    with pytest.raises(ValueError):
+        led.open_account(Account("A:equity", "A", "equity", ASSET))

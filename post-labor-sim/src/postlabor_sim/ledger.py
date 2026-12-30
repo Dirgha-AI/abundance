@@ -81,9 +81,9 @@ class Account:
     owner: str | None = None
 
     def __post_init__(self) -> None:
-        if self.sector not in SECTORS:
+        if not isinstance(self.sector, str) or not self.sector:
             raise ValueError(f"unknown sector {self.sector!r}")
-        if self.instrument not in INSTRUMENTS:
+        if not isinstance(self.instrument, str) or not self.instrument:
             raise ValueError(f"unknown instrument {self.instrument!r}")
         if self.side not in SIDES:
             raise ValueError(f"unknown side {self.side!r}")
@@ -149,8 +149,19 @@ class ResidualReport:
 class Ledger:
     """A closed double-entry ledger with exact integer-cent arithmetic."""
 
-    def __init__(self, tolerance: float = TOLERANCE) -> None:
+    def __init__(
+        self,
+        tolerance: float = TOLERANCE,
+        sectors: Sequence[str] = SECTORS,
+        instruments: Sequence[str] = INSTRUMENTS,
+    ) -> None:
         self.tolerance = float(tolerance)
+        self._sectors = tuple(sectors)
+        self._instruments = tuple(instruments)
+        if len(set(self._sectors)) != len(self._sectors) or not self._sectors:
+            raise ValueError("sectors must be a non-empty sequence of unique names")
+        if len(set(self._instruments)) != len(self._instruments) or not self._instruments:
+            raise ValueError("instruments must be a non-empty sequence of unique names")
         self._accounts: dict[str, Account] = {}
         self._balances: dict[str, int] = {}
         self._posted: dict[str, int] = {}
@@ -164,6 +175,14 @@ class Ledger:
     def open_account(self, account: Account) -> None:
         if account.name in self._accounts:
             raise LedgerError(f"account {account.name!r} already exists")
+        if account.sector not in self._sectors:
+            raise ValueError(
+                f"unknown sector {account.sector!r}; ledger sectors are {self._sectors}"
+            )
+        if account.instrument not in self._instruments:
+            raise ValueError(
+                f"unknown instrument {account.instrument!r}; ledger instruments are {self._instruments}"
+            )
         self._accounts[account.name] = account
         self._balances[account.name] = 0
         self._posted[account.name] = 0
@@ -194,7 +213,7 @@ class Ledger:
     def sector_balance_sheet(self) -> dict[str, dict[str, float]]:
         """Assets, liabilities and net worth per sector, in dollars."""
         out: dict[str, dict[str, float]] = {}
-        for sector in SECTORS:
+        for sector in self._sectors:
             assets = sum(
                 self._balances[n]
                 for n, acc in self._accounts.items()
@@ -215,7 +234,7 @@ class Ledger:
     def instrument_stocks(self) -> dict[str, float]:
         """Net stock of each instrument across all sectors (dollars). Must be 0."""
         out: dict[str, float] = {}
-        for instrument in INSTRUMENTS:
+        for instrument in self._instruments:
             total = sum(
                 self._balances[n]
                 for n, acc in self._accounts.items()
@@ -285,7 +304,7 @@ class Ledger:
             self._posted[p.account] = self._posted[p.account] + p.amount
 
         tick_flows = self._flows.setdefault(tick, {})
-        row = tick_flows.setdefault(kind, {s: 0 for s in SECTORS})
+        row = tick_flows.setdefault(kind, {s: 0 for s in self._sectors})
         for p in normalised:
             sector = self._accounts[p.account].sector
             row[sector] = row[sector] + p.amount
