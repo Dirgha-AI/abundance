@@ -58,12 +58,24 @@ astra-exp verify results/pilot/receipts/*.json
 
 ## What the pilot shows (and what it does not)
 
-See `results/pilot/pilot.md` and the report. In short: A eliminates the bank
-failure that M allows under both R1 and R2; in the benign baseline all three
-arms are non-distressed; on the severe compound shock with no adversary, A is
-slightly *worse* for the goods producer because the frozen issuance cap denies
-it liquidity insurance. The pilot is 16 development seeds on one synthetic
-economy: it is a mechanism check, not a powered confirmatory result.
+See `results/pilot/pilot.md` and the report. In the 16-seed development pilot:
+
+- **Adversarial arms (primary, K = {BK, EN}).** Under M the bank fails in both
+  R1 and R2 in every shock family (τ_adv = −0.375 benign, −0.20 price_shock,
+  −0.077 compound, permutation p ≤ 0.005). Under A it never does: the aggregate
+  issuance cap and the owner-group caps keep the write-off below the bank's
+  equity.
+- **Parent Ø arm.** In benign and price_shock all three arms are identical (no
+  distress, no loans, no clamping). On the compound shock A reduces third-party
+  distress (K2 0.128 → 0.000; K3 0.275 → 0.195) because the issuance cap stops
+  the goods producer from borrowing its way into a default that would fail the
+  bank — but 99.2% of honest loan requests are denied, the directly shocked
+  compute operator defaults, and mean output falls from $6,438 to $5,163.
+- **Threshold sensitivity** (κ ∈ {0.025, 0.05, 0.10}, group share ∈ {0.10,
+  0.20, 0.40}) leaves the direction unchanged.
+
+The pilot is 16 development seeds on one synthetic economy: a mechanism check,
+not a powered confirmatory result.
 
 ## Limits
 
