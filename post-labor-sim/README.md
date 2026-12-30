@@ -39,7 +39,7 @@ It does not import, modify or depend on the Dirgha Pay code.
   manifest to confirm the recorded run reproduces.
 - **CLI report** in Markdown and JSON: the five-regime comparison table and the
   accounting residual.
-- **Tests**: 53 tests including property-based (Hypothesis) and mutation tests
+- **Tests**: 55 tests including property-based (Hypothesis) and mutation tests
   that corrupt a balance or receipt by one cent and check the failure is caught.
 
 ## What it does not show
@@ -73,7 +73,7 @@ cd post-labor-sim
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                                        # 53 tests
+pytest -q                                        # 55 tests
 postlabor-sim run --out results                  # 5 regimes, reports + receipts
 postlabor-sim verify results/receipts/*.json     # chain + reproducibility check
 ```
@@ -116,7 +116,7 @@ post-labor-sim/
 │   ├── verify.py      # offline receipt verifier
 │   ├── report.py      # Markdown/JSON comparison table
 │   └── cli.py         # `postlabor-sim run|verify`
-├── tests/             # 53 unit, property and mutation tests
+├── tests/             # 55 unit, property and mutation tests
 └── results/           # reference run (60 ticks, 12 households, 5 regimes)
 ```
 

@@ -121,16 +121,25 @@ def verify_receipt_data(
                     reproduced = False
                 else:
                     for index, (mine, theirs) in enumerate(zip(result.chain, chain)):
-                        if mine["hash"] != theirs.get("hash"):
+                        if not isinstance(theirs, dict) or mine["hash"] != theirs.get("hash"):
                             problems.append(f"reproduce chain hash mismatch at seq {index}")
                             reproduced = False
                             break
-                if result.final.get("state") != final.get("state"):
-                    problems.append("reproduce final state mismatch")
+                if not isinstance(final, dict):
+                    problems.append("cannot compare reproduction: final block is missing")
                     reproduced = False
-                if result.final.get("residual") != final.get("residual"):
-                    problems.append("reproduce final residual mismatch")
-                    reproduced = False
+                else:
+                    for field in (
+                        "state",
+                        "residual",
+                        "summary",
+                        "balance_sheet",
+                        "instrument_stocks",
+                        "metrics",
+                    ):
+                        if result.final.get(field) != final.get(field):
+                            problems.append(f"reproduce final {field} mismatch")
+                            reproduced = False
 
     return VerifyResult(
         ok=not problems,

@@ -4,6 +4,7 @@ import copy
 import json
 
 from postlabor_sim.engine import RunConfig, run_simulation
+from postlabor_sim.receipts import blake3_hex, canonical_json
 from postlabor_sim.verify import verify_receipt_data
 
 
@@ -73,3 +74,29 @@ def test_manifest_round_trips_through_run_config():
     config = RunConfig(**receipt["manifest"])
     again = run_simulation(config).receipt
     assert again["receipt_hash"] == receipt["receipt_hash"]
+
+
+def _rehash(receipt):
+    receipt["receipt_hash"] = blake3_hex(
+        canonical_json({k: v for k, v in receipt.items() if k != "receipt_hash"})
+    )
+    return receipt
+
+
+def test_missing_final_block_is_reported_not_a_traceback():
+    receipt = copy.deepcopy(make_receipt())
+    del receipt["final"]
+    _rehash(receipt)
+    result = verify_receipt_data(receipt, reproduce=True)
+    assert not result.ok
+    assert any("final" in p for p in result.problems)
+
+
+def test_tampered_summary_fails_reproduction_even_when_rehashed():
+    receipt = copy.deepcopy(make_receipt())
+    receipt["final"]["summary"]["mean_output"] += 1.0
+    _rehash(receipt)
+    result = verify_receipt_data(receipt, reproduce=True)
+    assert not result.ok
+    assert result.reproduced is False
+    assert any("summary" in p for p in result.problems)

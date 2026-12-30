@@ -84,7 +84,7 @@ def test_different_seed_changes_the_receipt():
     assert a.receipt["receipt_hash"] != b.receipt["receipt_hash"]
 
 
-def test_every_tick_has_all_ten_transaction_kinds_when_flows_are_positive():
+def test_core_transaction_kinds_appear():
     result = run_simulation(RunConfig(regime="uhi", seed=11, ticks=24))
     kinds = {kind for kinds_at_tick in result.ledger.tfm().values() for kind in kinds_at_tick}
     assert {"genesis", "gov_purchases", "transfers", "wages", "compute_fee", "dividends",
