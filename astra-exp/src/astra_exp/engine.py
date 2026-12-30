@@ -406,7 +406,9 @@ class AstraEconomy:
             energy_share = int(round(p.household_energy_units * p_e * 0.25))
             self._pay(tick, "compute_bill", f"{hh}:dep", "CO:dep", comp_share, obligation_for=hh, income_payee="CO")
             self._pay(tick, "energy_bill", f"{hh}:dep", "EN:dep", energy_share, obligation_for=hh, income_payee="EN")
-            desired = int(p.mpc * max(0, hh_income[i] - tax - comp_share - energy_share))
+            # Goods supply is limited by the compute GC actually gets: a
+            # rationed goods producer can only sell gc_ratio of desired demand.
+            desired = int(p.mpc * max(0, hh_income[i] - tax - comp_share - energy_share) * gc_ratio)
             self._pay(tick, "consumption", f"{hh}:dep", "GC:dep", desired, obligation_for=hh, income_payee="GC")
 
         # 5. government purchases equal to collected tax ----------------------
