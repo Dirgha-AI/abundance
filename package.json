@@ -124,6 +124,7 @@
     "@ethersproject/providers": {
       "ws": "^8.23.1"
     },
-    "es-toolkit": "^1.53.1"
+    "es-toolkit": "^1.53.1",
+    "@libp2p/peer-store": "^12.0.24"
   }
 }
