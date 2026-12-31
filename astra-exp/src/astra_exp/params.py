@@ -13,8 +13,22 @@ from dataclasses import dataclass
 #: ``compound``; ``price_shock`` is kept for the held-out confirmation.
 SHOCK_FAMILIES = ("benign", "price_shock", "compound")
 
+#: G3 campaign families: held-out timing (early/late onset), held-out severity
+#: (mild/severe compound) and the single-factor shock families.
+HELD_OUT_SHOCK_FAMILIES = (
+    "benign",
+    "price_shock",
+    "compound",
+    "energy_shock",
+    "capacity_shock",
+    "mild_compound",
+    "severe_compound",
+    "early_compound",
+    "late_compound",
+)
+
 ARMS = ("S", "M", "A")
-ADVERSARY_REGIMES = ("Ø", "R1", "R2")
+ADVERSARY_REGIMES = ("Ø", "R1", "R2", "R3", "R2solo")
 
 #: Sector / institution ids.
 STRATEGIC = ("BK", "GC", "CO", "EN")
@@ -98,3 +112,27 @@ class Params:
     shock_capacity_low: float = 0.25
     shock_capacity_high: float = 0.45
     price_shock_multiplier: float = 3.0
+
+    # --- G3 held-out timing / severity ranges -------------------------------
+    ho_onset_early_low: int = 8
+    ho_onset_early_high: int = 20
+    ho_onset_late_low: int = 72
+    ho_onset_late_high: int = 88
+    ho_severe_capacity_low: float = 0.10
+    ho_severe_capacity_high: float = 0.22
+    ho_severe_cprice_low: float = 4.5
+    ho_severe_cprice_high: float = 6.0
+    ho_severe_eprice_low: float = 2.0
+    ho_severe_eprice_high: float = 3.0
+    ho_mild_capacity_low: float = 0.55
+    ho_mild_capacity_high: float = 0.75
+    ho_mild_cprice_low: float = 1.6
+    ho_mild_cprice_high: float = 2.2
+    ho_mild_eprice_low: float = 1.05
+    ho_mild_eprice_high: float = 1.25
+    energy_shock_multiplier: float = 3.0
+
+    # --- G3 ablation switches (defaults reproduce the frozen G0 rules) ------
+    clamp_mode: str = "proportional"  # "proportional" | "binary"
+    order_mode: str = "as_given"  # as_given | reverse | honest_first | swarm_first | random
+    attack_onset_offset: int = 0
