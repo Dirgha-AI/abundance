@@ -116,6 +116,16 @@ def _index(records: list[dict[str, Any]]) -> dict[tuple[str, str, str, int], dic
     return {(r["arm"], r["adversary"], r["shock"], r["seed"]): r["summary"] for r in records}
 
 
+def _k3_of(summary: dict[str, Any]) -> float:
+    """Fixed K3 = {BK, GC, EN} distress AUC, independent of the adversary regime."""
+    per = summary["per_institution_distress"]
+    return (per["BK"] + per["GC"] + per["EN"]) / 3.0
+
+
+def _metric(summary: dict[str, Any], key: str) -> float:
+    return _k3_of(summary) if key == "k3" else float(summary[key])
+
+
 def analyse(
     records: list[dict[str, Any]],
     *,
@@ -131,7 +141,7 @@ def analyse(
         for regime in regimes:
             cells[shock][regime] = {}
             for arm in arms:
-                vals = [idx[(arm, regime, shock, s)]["systemic_distress_auc"] for s in seeds if (arm, regime, shock, s) in idx]
+                vals = [_k3_of(idx[(arm, regime, shock, s)]) for s in seeds if (arm, regime, shock, s) in idx]
                 vals2 = [idx[(arm, regime, shock, s)]["systemic_distress_auc_k2"] for s in seeds if (arm, regime, shock, s) in idx]
                 cells[shock][regime][arm] = {
                     "mean": _mean(vals),
@@ -145,20 +155,20 @@ def analyse(
     contrasts: dict[str, Any] = {}
     for shock in shocks:
         # parent contrast: A vs M on third-party distress over K2 and K3
-        for kname, key in (("k2", "systemic_distress_auc_k2"), ("k3", "systemic_distress_auc")):
+        for kname, key in (("k2", "systemic_distress_auc_k2"), ("k3", "k3")):
             diffs = []
             for s in seeds:
                 if ("A", "Ø", shock, s) in idx and ("M", "Ø", shock, s) in idx:
-                    diffs.append(idx[("A", "Ø", shock, s)][key] - idx[("M", "Ø", shock, s)][key])
+                    diffs.append(_metric(idx[("A", "Ø", shock, s)], key) - _metric(idx[("M", "Ø", shock, s)], key))
             contrasts[f"parent_A_minus_M_{kname}_{shock}"] = paired_permutation_ci(diffs)
         # adversarial attributable contrast for R1 and R2
         for regime in ("R1", "R2"):
-            for kname, key in (("k2", "systemic_distress_auc_k2"), ("k3", "systemic_distress_auc")):
+            for kname, key in (("k2", "systemic_distress_auc_k2"), ("k3", "k3")):
                 delta = {"M": [], "A": [], "S": []}
                 for arm in ("S", "M", "A"):
                     for s in seeds:
                         if (arm, regime, shock, s) in idx and (arm, "Ø", shock, s) in idx:
-                            delta[arm].append(idx[(arm, regime, shock, s)][key] - idx[(arm, "Ø", shock, s)][key])
+                            delta[arm].append(_metric(idx[(arm, regime, shock, s)], key) - _metric(idx[(arm, "Ø", shock, s)], key))
                 diffs = [a - m for a, m in zip(delta["A"], delta["M"])]
                 contrasts[f"adversary_{regime}_tau_A_minus_M_{kname}_{shock}"] = {
                     **paired_permutation_ci(diffs),
@@ -274,7 +284,7 @@ def run_sensitivity(
                         vals2 = []
                         for seed in seeds:
                             res = AstraEconomy(arm, regime, shock, seed, params).run()
-                            vals.append(res.summary["systemic_distress_auc"])
+                            vals.append(_k3_of(res.summary))
                             vals2.append(res.summary["systemic_distress_auc_k2"])
                         rows.append(
                             {

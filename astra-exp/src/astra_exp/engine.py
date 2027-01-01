@@ -744,7 +744,12 @@ class AstraEconomy:
         )
 
     def third_party_set(self) -> tuple[str, ...]:
-        """Strategic institutions not directly shocked (and not the rogue actor)."""
+        """Strategic institutions not directly shocked (and not the rogue actor).
+
+        This set excludes the adversary, so ``systemic_distress_auc`` equals K2
+        under R1 and K3 under Ø and R2. Fixed K2/K3 analyses use
+        ``per_institution_distress`` instead.
+        """
         k = [j for j in STRATEGIC if j != DIRECTLY_SHOCKED]
         if self.adversary == "R1":
             k = [j for j in k if j != "GC"]

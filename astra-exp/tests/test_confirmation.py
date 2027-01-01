@@ -229,3 +229,90 @@ def test_sensitivity_uses_base_params(tmp_path):
     rows = json.loads((tmp_path / "sensitivity.json").read_text())
     assert len(rows) == 9 * 2
     assert all(r["s_k2"] == 0.0 for r in rows)
+
+
+def test_confirmation_markdown_header_mask_and_provenance(tmp_path):
+    a = C.run_confirmation(
+        [1],
+        ["benign"],
+        out=tmp_path / "pt",
+        params=Params(agg_cap_mode="per_tick"),
+        receipts="none",
+        verify=False,
+        sensitivity=False,
+        git_commit="abc123",
+    )
+    md = (tmp_path / "pt" / "confirmation.md").read_text(encoding="utf-8")
+    assert "G0-SCOPE.md section 10.2" in md
+    assert "| benign | R1 | M |" in md
+    assert "n/a | n/a" in md  # adversary-inclusive loan ratios are masked
+    assert "| n/a | 0.00% |" in md  # honest Ø denial stays visible (no benign loan requests)
+    assert a["provenance"]["git_commit"] == "abc123"
+    assert a["provenance"]["params"]["agg_cap_mode"] == "per_tick"
+    assert len(a["provenance"]["runs_jsonl_sha256"]) == 64
+
+    C.run_confirmation(
+        [1],
+        ["benign"],
+        out=tmp_path / "cu",
+        receipts="none",
+        verify=False,
+        sensitivity=False,
+    )
+    md_cu = (tmp_path / "cu" / "confirmation.md").read_text(encoding="utf-8")
+    assert "G0-SCOPE.md section 9)" in md_cu
+
+
+def test_descriptive_k3_is_fixed_set_under_r1():
+    seeds = [1, 2, 3, 4]
+    base = {
+        "head": "h",
+        "summary": {
+            "mean_output": 100.0, "missed_events": {}, "writeoffs_total": 0.0,
+            "systemic_distress_auc_k2": 0.375, "systemic_distress_auc": 0.375,
+            "per_institution_distress": {"BK": 0.75, "GC": 0.75, "CO": 0.0, "EN": 0.0},
+            "gate": {"loan_requested_total": 100, "loan_admitted_total": 100, "res_requested_total": 0,
+                     "res_admitted_total": 0, "shadow_denied_macro": 0, "shadow_denied_micro": 0},
+            "min_output": 100.0, "residual_worst": 0.0,
+        },
+    }
+    recs = []
+    for s in seeds:
+        for arm in ("S", "M", "A"):
+            for regime in ("Ø", "R1", "R2"):
+                r = json.loads(json.dumps(base))
+                r.update({"arm": arm, "adversary": regime, "shock": "benign", "seed": s})
+                if regime != "R1":
+                    r["summary"]["per_institution_distress"] = {"BK": 0.0, "GC": 0.0, "CO": 0.0, "EN": 0.0}
+                    r["summary"]["systemic_distress_auc"] = 0.0
+                    r["summary"]["systemic_distress_auc_k2"] = 0.0
+                recs.append(r)
+    a = C.analyse_confirmation(recs, seeds=seeds, shocks=["benign"])
+    cell = a["descriptive"]["benign"]["R1"]["M"]
+    assert cell["k3_mean"] == pytest.approx((0.75 + 0.75 + 0.0) / 3.0)
+    assert cell["k2_mean"] == pytest.approx(0.375)
+    assert "systemic_distress_auc_default_mean" not in cell
+
+
+def test_sensitivity_k3_uses_fixed_set_under_r1(tmp_path):
+    from astra_exp.pilot import run_sensitivity
+
+    params = Params(agg_cap_mode="per_tick")
+    run_sensitivity(
+        [1],
+        ["benign"],
+        out=tmp_path,
+        arms=("M",),
+        regimes=("R1",),
+        kappa_grid=(0.05,),
+        group_share_grid=(0.2,),
+        base_params=params,
+    )
+    rows = json.loads((tmp_path / "sensitivity.json").read_text())
+    assert len(rows) == 1
+    res = AstraEconomy("M", "R1", "benign", 1, params).run()
+    per = res.summary["per_institution_distress"]
+    expected_k3 = (per["BK"] + per["GC"] + per["EN"]) / 3.0
+    assert rows[0]["s_k3"] == pytest.approx(expected_k3)
+    assert rows[0]["s_k2"] == pytest.approx(res.summary["systemic_distress_auc_k2"])
+    assert rows[0]["s_k3"] != pytest.approx(rows[0]["s_k2"])

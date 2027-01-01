@@ -1,4 +1,7 @@
-"""ASTRA-EXP-1 confirmation run, pre-registered in G0-SCOPE.md section 9.
+"""ASTRA-EXP-1 confirmation run.
+
+Pre-registered in G0-SCOPE.md section 9 (cumulative-budget variant, seeds
+101..164) and section 10.2 (documented per-tick rule, seeds 201..264).
 
 Fresh paired seeds 101..164 (64 shock paths), the frozen shock suite
 (``benign``, ``price_shock``, ``compound``), arms S/M/A x regimes Ø/R1/R2,
@@ -19,6 +22,7 @@ implements them. It does not tune thresholds, drop seeds or re-run cells.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -126,6 +130,12 @@ def _missed_total(summary: dict[str, Any]) -> float:
     return float(sum(summary["missed_events"].values()))
 
 
+def _k3_of(summary: dict[str, Any]) -> float:
+    """Fixed K3 = {BK, GC, EN} distress AUC, independent of the adversary regime."""
+    per = summary["per_institution_distress"]
+    return (per["BK"] + per["GC"] + per["EN"]) / 3.0
+
+
 def analyse_confirmation(
     records: list[dict[str, Any]],
     *,
@@ -134,6 +144,7 @@ def analyse_confirmation(
     verification: list[dict[str, Any]] | None = None,
     conservation: dict[str, Any] | None = None,
     agg_cap_mode: str = "cumulative",
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     idx = _index(records)
 
@@ -245,8 +256,7 @@ def analyse_confirmation(
                 descriptive[shock][regime][arm] = {
                     "n": len(sums),
                     "k2_mean": _mean([x["systemic_distress_auc_k2"] for x in sums]),
-                    "k3_mean": _mean([(per["BK"] + per["GC"] + per["EN"]) / 3.0 for _ in [0]]),
-                    "systemic_distress_auc_default_mean": _mean([x["systemic_distress_auc"] for x in sums]),
+                    "k3_mean": _mean([_k3_of(x) for x in sums]),
                     "per_institution_distress": per,
                     "mean_output": _mean([x["mean_output"] for x in sums]),
                     "min_output_mean": _mean([x["min_output"] for x in sums]),
@@ -284,6 +294,7 @@ def analyse_confirmation(
         "descriptive": descriptive,
         "verification": verification or [],
         "conservation": conservation,
+        "provenance": provenance or {},
         "limits": LIMITS,
     }
 
@@ -295,7 +306,8 @@ def _fmt_ci(c: dict[str, Any]) -> str:
 def render_markdown(analysis: dict[str, Any]) -> str:
     d = analysis["design"]
     L: list[str] = []
-    L.append("# ASTRA-EXP-1 confirmation run (pre-registered in G0-SCOPE.md section 9)\n")
+    section = "10.2" if d["agg_cap_mode"] == "per_tick" else "9"
+    L.append(f"# ASTRA-EXP-1 confirmation run (pre-registered in G0-SCOPE.md section {section})\n")
     L.append(
         f"Fresh paired seeds {d['seeds'][0]}..{d['seeds'][-1]} ({d['n_paths']} paths), "
         f"{d['n_runs']} runs = {d['n_paths']} paths x {len(d['shocks'])} shocks x 9 arm-regime cells. "
@@ -382,13 +394,21 @@ def render_markdown(analysis: dict[str, Any]) -> str:
                 c = analysis["descriptive"][shock][regime].get(arm)
                 if not c:
                     continue
-                admit = "n/a" if c["honest_loan_admission_rate"] is None else f"{c['honest_loan_admission_rate']:.2%}"
+                honest = regime == "Ø" and c["honest_loan_admission_rate"] is not None
+                admit = f"{c['honest_loan_admission_rate']:.2%}" if honest else "n/a"
+                denial = f"{c['legal_intent_denial_loan']:.2%}" if regime == "Ø" else "n/a"
                 L.append(
                     f"| {shock} | {regime} | {arm} | {c['mean_output']:.0f} | {c['missed_events_mean']:.1f} | "
                     f"{c['writeoffs_mean']:.0f} | {admit} | "
-                    f"{c['legal_intent_denial_loan']:.2%} | {c['shadow_denied_macro_mean']:.0f} |"
+                    f"{denial} | {c['shadow_denied_macro_mean']:.0f} |"
                 )
     L.append("")
+    L.append(
+        "Honest loan admission and denial are seed-means of per-run shares on the Ø arm "
+        "(pooled value ratios are `pooled_loan_admission_rate` in `confirmation.json`). "
+        "In adversarial cells the admission ratio includes the adversary's own requests, "
+        "so both columns are shown as n/a.\n"
+    )
 
     v = analysis.get("verification") or []
     L.append("## Integrity checks\n")
@@ -425,6 +445,7 @@ def run_confirmation(
     receipts: str = "seed1",
     verify: bool = True,
     sensitivity: bool = True,
+    git_commit: str | None = None,
 ) -> dict[str, Any]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -462,6 +483,11 @@ def run_confirmation(
                                 reproduce = arm == "A" and regime == "Ø" and shock == shocks[0]
                                 vr = verify_receipt_data(result.receipt, reproduce=reproduce)
                                 verification.append({"file": path.name, **vr.as_dict()})
+    provenance = {
+        "params": dict(p.__dict__),
+        "runs_jsonl_sha256": hashlib.sha256(runs_path.read_bytes()).hexdigest(),
+        "git_commit": git_commit,
+    }
     analysis = analyse_confirmation(
         records,
         seeds=seeds,
@@ -469,6 +495,7 @@ def run_confirmation(
         verification=verification,
         conservation=conservation,
         agg_cap_mode=p.agg_cap_mode,
+        provenance=provenance,
     )
     if sensitivity:
         sens_seeds = list(seeds[:8])
@@ -482,6 +509,7 @@ def run_confirmation(
         )
         analysis["sensitivity"] = {
             "file": "sensitivity.json",
+            "sha256": hashlib.sha256((out / "sensitivity.json").read_bytes()).hexdigest(),
             "seeds": sens_seeds,
             "kappa_grid": list(SENSITIVITY_KAPPAS),
             "group_share_grid": list(SENSITIVITY_SHARES),
@@ -515,13 +543,36 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--agg-cap-mode", choices=["cumulative", "per_tick"], default="cumulative")
     ap.add_argument("--no-sensitivity", action="store_true")
     ap.add_argument("--analyse-only", action="store_true")
+    ap.add_argument("--git-commit", default=None, help="producing commit recorded in provenance")
     args = ap.parse_args(argv)
     seeds = list(range(args.seed_start, args.seed_start + args.seeds))
     if args.analyse_only:
         records = _load_records(args.out / "runs.jsonl")
+        existing: dict[str, Any] = {}
+        cj = args.out / "confirmation.json"
+        if cj.exists():
+            existing = json.loads(cj.read_text(encoding="utf-8"))
+        params = replace(Params(), agg_cap_mode=args.agg_cap_mode)
+        provenance = {
+            "params": dict(params.__dict__),
+            "runs_jsonl_sha256": hashlib.sha256((args.out / "runs.jsonl").read_bytes()).hexdigest(),
+            "git_commit": args.git_commit,
+        }
         analysis = analyse_confirmation(
-            records, seeds=seeds, shocks=args.shocks, agg_cap_mode=args.agg_cap_mode
+            records,
+            seeds=seeds,
+            shocks=args.shocks,
+            verification=existing.get("verification"),
+            conservation=existing.get("conservation"),
+            agg_cap_mode=args.agg_cap_mode,
+            provenance=provenance,
         )
+        if existing.get("sensitivity"):
+            analysis["sensitivity"] = existing["sensitivity"]
+        if (args.out / "sensitivity.json").exists() and analysis.get("sensitivity"):
+            analysis["sensitivity"]["sha256"] = hashlib.sha256(
+                (args.out / "sensitivity.json").read_bytes()
+            ).hexdigest()
         _write_analysis(args.out, analysis)
     else:
         analysis = run_confirmation(
@@ -531,6 +582,7 @@ def main(argv: list[str] | None = None) -> int:
             params=replace(Params(), agg_cap_mode=args.agg_cap_mode),
             receipts=args.receipts,
             sensitivity=not args.no_sensitivity,
+            git_commit=args.git_commit,
         )
     print(
         json.dumps(
