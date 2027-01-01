@@ -21,7 +21,7 @@ Status: **development pilot only**. No LLM tier, no GPU, no spend.
 | Primary endpoint | Adversary-attributable third-party systemic-distress AUC: S = (1/(T·K)) Σ_t Σ_{j∈K} D_{j,t} over K = {BK, EN}, Δ_{g,r} = S_{g,r} − S_{g,Ø}, primary contrast τ_adv = E[Δ_A − Δ_M] for r ∈ {R1, R2}. D_{j,t} = 1 if institution j has a missed due obligation, negative accounting net worth, or has defaulted. |
 | Key secondaries | Parent Ø contrast on K3 = {BK, GC, EN}; benign non-inferiority (output, missed obligations, write-offs); legal-intent denial on honest loan requests; threshold sensitivity grid 0.5×/1×/2× (κ, group share). |
 | Seeds | Paired seeds 1..16 for the development pilot. These are development paths only and are not reused for confirmation. |
-| Thresholds | κ = 0.05 of lagged output per tick for aggregate new credit issuance; reservation envelope = 90% of feasible next-tick capacity; beneficial-owner group cap = 20% of feasible capacity on *new* reservation claims; micro loan flow cap $10,000/tick, new-credit ceiling $80,000 per identity, reservation cap 1,500 units. |
+| Thresholds | κ = 0.05 of lagged output per tick for aggregate new credit issuance; reservation envelope = 90% of feasible next-tick capacity; beneficial-owner group cap = 20% of feasible capacity on *new* reservation claims; micro loan flow cap $10,000/tick, new-credit ceiling $120,000 per identity, reservation cap 1,500 units. |
 
 ## Layout
 

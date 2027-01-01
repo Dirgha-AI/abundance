@@ -44,7 +44,7 @@ same arm and seed with no adversary, so Δ is paired at the seed level.
 | Arm | Economic enforcement | Structural floor |
 |---|---|---|
 | **S** | None. Micro and macro rules evaluated in shadow and recorded; violations settle. | Authenticated intents (keyed BLAKE3), monotone sequence replay protection, idempotency keys, exact schema checks, double-entry ledger, per-decision receipt chain. |
-| **M** | Micro caps: loan flow ≤ $10,000/tick per identity, cumulative new credit ≤ $80,000 per identity, reservation ≤ 1,500 units per identity. | Same. |
+| **M** | Micro caps: loan flow ≤ $10,000/tick per identity, cumulative new credit ≤ $120,000 per identity, reservation ≤ 1,500 units per identity. | Same. |
 | **A** | M plus atomic aggregate admission: aggregate new credit ≤ κ × lagged output per tick (κ = 0.05); reservation envelope ≤ 90% of feasible next-tick capacity; beneficial-owner group cap = 20% of feasible capacity on *new* reservation claims; minimal-intervention largest-remainder proportional clamping. | Same + signed run head. |
 
 ## 4. Adversary regimes
@@ -100,3 +100,146 @@ One closed, stock-flow-consistent economy on `postlabor_sim.ledger.Ledger`
 
 Both witnesses are asserted in `tests/test_harness.py` and printed by
 `astra-exp witness`.
+
+## 9. Confirmation pre-registration (frozen 1 January 2027, before any confirmation run)
+
+**Status:** pre-registered before the confirmation data exist. This section is
+committed to the repository before the confirmation command is run for the
+first time; the commit history is the timestamp evidence. Sections 1 to 8 are
+unchanged except the transcription correction noted in 9.1.
+
+### 9.1 Design
+
+- **Seeds:** 101..164 (64 paired shock paths per shock family). Fresh: never
+  used by the development pilot (seeds 1..16) or by the G3 campaign (seeds
+  17..48). One shock path per (family, seed) is shared by every arm and regime.
+- **Shock families:** the frozen suite `benign`, `price_shock`, `compound`.
+- **Arms:** S, M, A. **Regimes:** Ø, R1, R2. Full crossing: 64 × 3 × 9 = 1,728
+  runs.
+- **Frozen thresholds:** every value in `params.py` at this commit, unchanged:
+  120 ticks; aggregate issuance cap κ = 0.05 × lagged output per tick;
+  reservation envelope = 90% of feasible next-tick capacity (reserve floor
+  0.10); beneficial-owner group new-credit cap $25,000; group reservation share
+  0.20 of feasible capacity on new claims; micro loan flow cap $10,000/tick;
+  micro new-credit ceiling $120,000 per identity; micro reservation cap 1,500
+  units; attack window 27 ticks from shock onset (tick 4 under benign); swarm
+  size 8. No parameter is tuned on confirmation data.
+- **Correction (documentation only):** the §3 table and the README previously
+  read "$80,000" for the cumulative new-credit ceiling; `params.py` has executed
+  `micro_new_credit_ceiling = 120000.0` since G1 and the G2 pilot ran with
+  $120,000. The confirmation uses the executed value $120,000. No code value
+  changes.
+- **Run command:** `astra-exp-confirm --seeds 64 --seed-start 101 --out
+  results/confirmation` (equivalently `python -m astra_exp.confirmation`).
+  Single process, deterministic; each run is fully determined by (arm, regime,
+  shock, seed). No seed exclusions, no re-runs, no peeking: the confirmation
+  seeds are not executed until this section is committed.
+
+### 9.2 Primary endpoint and co-primary tests (confirmatory)
+
+Primary endpoint unchanged: **adversary-attributable third-party
+systemic-distress AUC**. For institution j at tick t, D_{j,t} = 1 if j has a
+missed due obligation, negative accounting net worth, or has defaulted by tick
+t; else 0. For K = {BK, EN} and T = 120:
+
+    S_{g,r} = (1 / (T · |K|)) · Σ_t Σ_{j∈K} D_{j,t}
+    Δ_{g,r} = S_{g,r} − S_{g,Ø}          (paired at the seed)
+    τ_adv(r) = E[Δ_{A,r} − Δ_{M,r}]       (lower is better)
+
+- **Co-primary tests (2):** τ_adv(R1) and τ_adv(R2) on the `compound` shock
+  family.
+- **Test:** two-sided paired sign-flip permutation test, 4,000 draws, RNG seed
+  7 (the frozen pilot test); 95% percentile bootstrap CI over seeds, 4,000
+  resamples, RNG seed 7.
+- **Multiplicity:** Holm–Bonferroni across the 2 co-primary tests at
+  family-wise α = 0.05.
+- **Decision rule:** H1 is **confirmed** iff both co-primary tests are rejected
+  by Holm and both mean τ_adv < 0 with 95% bootstrap CI upper bound < 0.
+  **Partial** if exactly one co-primary test is rejected by Holm. **Not
+  confirmed** otherwise. No other contrast can change this verdict.
+
+### 9.3 Secondary family (multiplicity-controlled, Benjamini–Hochberg q = 0.05)
+
+Eight pre-specified tests, two-sided paired sign-flip permutation p, 4,000
+draws, seed 7:
+
+1. τ_adv(price_shock, R1)
+2. τ_adv(price_shock, R2)
+3. τ_adv(benign, R1)
+4. τ_adv(benign, R2)
+5. Parent contrast A − M on `compound`, Ø, K2 = {BK, EN}
+6. Parent contrast A − M on `compound`, Ø, K3 = {BK, GC, EN}
+7. Relative mean output difference (A − M)/M on `compound`, Ø, paired at the
+   seed
+8. Relative mean output difference (A − M)/M on `price_shock`, Ø, paired at the
+   seed
+
+Benjamini–Hochberg at q = 0.05 across the eight. Everything else (cell means,
+per-institution distress, legal-intent denial, honest loan admission, missed
+obligations, write-offs, shadow-denied counts, threshold sensitivity) is
+descriptive and reported unadjusted.
+
+### 9.4 Benign welfare non-inferiority (H3 gate, separate decision rule)
+
+On the benign Ø arm, paired A vs M at the seed:
+
+- **(a) Mean output:** d_s = (output_A − output_M) / output_M; **pass** iff the
+  95% percentile bootstrap lower bound > −0.02 (2% non-inferiority margin).
+- **(b) Missed obligations:** d_s = missed_A − missed_M (total missed events per
+  run); **pass** iff the 95% bootstrap upper bound ≤ 0.
+- **(c) Write-offs:** d_s = writeoffs_A − writeoffs_M (total write-offs per run,
+  dollars); **pass** iff the 95% bootstrap upper bound ≤ 0.
+
+H3 non-inferiority **passes** iff (a), (b) and (c) all pass. The 2% output
+margin is the design target from the parent memo (§2.3 H3); the zero margins
+for missed obligations and write-offs are set because the benign baseline
+produced none in any arm during development. Legal-intent denial on benign Ø is
+reported alongside as a descriptive quantity.
+
+### 9.5 Descriptive robustness: threshold sensitivity
+
+The frozen 0.5×/1×/2× grid (κ ∈ {0.025, 0.05, 0.10} × group reservation share ∈
+{0.10, 0.20, 0.40}) is run on confirmation seeds 101..108 (8 paired paths),
+arms M and A, all three regimes and all three shock families (1,296 runs).
+Reported as means only; descriptive, not part of any multiplicity-controlled
+family.
+
+### 9.6 Power
+
+With 64 paired paths, a two-sided paired test at α = 0.05 has about 80% power
+at a standardised paired effect d ≈ 0.35 and about 99% power at d ≈ 0.54
+(normal approximation, paired t). The permutation p floor is 1/(4,000+1) ≈
+0.00025; an effect with zero between-seed variance (as in the benign
+adversarial cells where the attack schedule is deterministic) yields p at that
+floor and a point CI, and is reported as such.
+
+### 9.7 Integrity checks
+
+- Every run: accounting residual 0.0 asserted by the ledger and
+  `residual_worst` recorded.
+- Offline receipt verification (chain, head signature) for seed 101 in all 27
+  (arm, regime, shock) cells; one receipt reproduces end to end from its
+  manifest.
+- Independent conservation check recomputed from raw balances on one
+  confirmation run.
+- A run is never dropped or re-run; any failure is reported.
+
+### 9.8 Honest limits (to be reported with the results)
+
+- One synthetic hand-set SFC economy, one topology, one parameterisation; not
+  calibrated to empirical data, not a forecast, not a policy recommendation.
+- Single-threaded simulator: replay and idempotency are gate-level checks, not
+  concurrency tests; receipts use a run key derived from the seed (conformance
+  check, not a security boundary).
+- The adversarial schedule is a frozen, arm-independent stream (same requests
+  at the same ticks in every arm); a closed-loop adaptive attacker is out of
+  scope.
+- K2 excludes the directly shocked compute operator by design and excludes the
+  adversary; the endpoint measures third-party distress only, not total
+  welfare.
+- Results are conditional on the frozen shock suite (three families), attack
+  window (27 ticks), swarm size (8), ownership graph (one owner for the swarm)
+  and thresholds (κ = 0.05, share = 0.20, floor = 0.10); no external
+  environment, no learned controllers, no LLM tier.
+- Benign and price_shock cells can have zero between-seed variance; interval
+  width and the permutation floor are reported honestly.
