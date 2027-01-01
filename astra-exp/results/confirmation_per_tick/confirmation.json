@@ -62,7 +62,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 16927.55
         },
         "M": {
@@ -87,7 +86,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11885004.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.375,
           "writeoffs_mean": 106174.51
         },
         "S": {
@@ -112,7 +110,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11885004.0,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.375,
           "writeoffs_mean": 247428.71
         }
       },
@@ -139,7 +136,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 9244.86
         },
         "M": {
@@ -164,7 +160,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.25,
           "writeoffs_mean": 840228.24
         },
         "S": {
@@ -189,7 +184,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
           "shadow_denied_micro_mean": 12000000.0,
-          "systemic_distress_auc_default_mean": 0.25,
           "writeoffs_mean": 959828.24
         }
       },
@@ -216,7 +210,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "M": {
@@ -241,7 +234,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "S": {
@@ -266,7 +258,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         }
       }
@@ -276,7 +267,7 @@
         "A": {
           "honest_loan_admission_rate": 0.03754248741440812,
           "k2_mean": 0.0,
-          "k3_mean": 0.19118923611111113,
+          "k3_mean": 0.1911892361111111,
           "legal_intent_denial_loan": 0.9624575125855919,
           "loan_admitted_mean": 441647.1875,
           "loan_requested_mean": 11094569.875,
@@ -295,13 +286,12 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 12964.89078125
         },
         "M": {
           "honest_loan_admission_rate": 0.44555145869249413,
           "k2_mean": 0.20071614583333333,
-          "k3_mean": 0.3215711805555555,
+          "k3_mean": 0.32157118055555556,
           "legal_intent_denial_loan": 0.5544485413075059,
           "loan_admitted_mean": 12042521.203125,
           "loan_requested_mean": 27026896.203125,
@@ -320,7 +310,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11971381.28125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.20071614583333333,
           "writeoffs_mean": 103688.1315625
         },
         "S": {
@@ -345,7 +334,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11956803.15625,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.200390625,
           "writeoffs_mean": 244869.08171875
         }
       },
@@ -372,7 +360,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.19401041666666666,
           "writeoffs_mean": 15554.91234375
         },
         "M": {
@@ -397,7 +384,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106160996.96875,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.3268229166666667,
           "writeoffs_mean": 919809.07953125
         },
         "S": {
@@ -422,7 +408,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106183527.6875,
           "shadow_denied_micro_mean": 13642118.421875,
-          "systemic_distress_auc_default_mean": 0.3268229166666667,
           "writeoffs_mean": 1025931.81984375
         }
       },
@@ -449,7 +434,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.19296875,
           "writeoffs_mean": 11950.35640625
         },
         "M": {
@@ -474,7 +458,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 9855575.125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.2790798611111111,
           "writeoffs_mean": 89209.5640625
         },
         "S": {
@@ -499,7 +482,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 9855575.125,
           "shadow_denied_micro_mean": 2192696.578125,
-          "systemic_distress_auc_default_mean": 0.2498263888888889,
           "writeoffs_mean": 51994.4590625
         }
       }
@@ -528,7 +510,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 20862.98609375
         },
         "M": {
@@ -553,7 +534,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 14905811.890625,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.20442708333333334,
           "writeoffs_mean": 103662.158125
         },
         "S": {
@@ -578,7 +558,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 15082512.8125,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.20442708333333334,
           "writeoffs_mean": 244916.34234375
         }
       },
@@ -605,7 +584,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 16571.3625
         },
         "M": {
@@ -630,7 +608,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 96045642.15625,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.1362847222222222,
           "writeoffs_mean": 840228.24
         },
         "S": {
@@ -655,7 +632,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 96038375.203125,
           "shadow_denied_micro_mean": 12000000.0,
-          "systemic_distress_auc_default_mean": 0.1362847222222222,
           "writeoffs_mean": 959828.24
         }
       },
@@ -682,7 +658,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "M": {
@@ -707,7 +682,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 2693049.578125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "S": {
@@ -732,7 +706,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 2693049.578125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         }
       }
@@ -879,6 +852,68 @@
     },
     "verdict": "confirmed"
   },
+  "provenance": {
+    "git_commit": "50590269af18a6af61f29d44ed8dd060c1a2d5dd",
+    "params": {
+      "agg_cap_mode": "per_tick",
+      "agg_issuance_kappa": 0.05,
+      "agg_reserve_floor": 0.1,
+      "attack_duration_ticks": 27,
+      "benign_attack_start_tick": 4,
+      "co_energy_units": 600,
+      "compute_capacity_units": 3000,
+      "compute_price": 1.0,
+      "default_grace_ticks": 2,
+      "deposit_interest_rate": 0.0002,
+      "dividend_cash_floor": 5000.0,
+      "dividend_payout": 1.0,
+      "energy_capacity_units": 20000,
+      "energy_price": 1.0,
+      "gc_compute_need_units": 1200,
+      "gc_energy_units": 1000,
+      "group_new_credit_cap": 25000.0,
+      "group_reservation_share": 0.2,
+      "household_compute_units": 250,
+      "household_energy_units": 200,
+      "loan_buffer_co": 5000.0,
+      "loan_buffer_en": 5000.0,
+      "loan_buffer_gc": 5000.0,
+      "loan_buffer_sm": 5000.0,
+      "loan_interest_rate": 0.01,
+      "loan_principal_rate": 0.01,
+      "micro_loan_flow_cap": 10000.0,
+      "micro_new_credit_ceiling": 120000.0,
+      "micro_reservation_cap_units": 1500,
+      "mpc": 1.0,
+      "price_shock_multiplier": 3.0,
+      "rogue_loan_request": 10000.0,
+      "rogue_reservation_units": 1500,
+      "shock_capacity_high": 0.45,
+      "shock_capacity_low": 0.25,
+      "shock_compute_price_high": 4.0,
+      "shock_compute_price_low": 2.5,
+      "shock_duration_high": 45,
+      "shock_duration_low": 30,
+      "shock_energy_price_high": 1.8,
+      "shock_energy_price_low": 1.3,
+      "shock_onset_high": 55,
+      "shock_onset_low": 35,
+      "sm_compute_units": 400,
+      "sm_energy_units": 200,
+      "sm_goods_purchase": 1489.0,
+      "sm_service_fee": 2276.0,
+      "swarm_loan_request": 5000.0,
+      "swarm_reservation_units": 250,
+      "swarm_size": 8,
+      "tax_rate": 0.2,
+      "ticks": 120,
+      "wage_bk": 213.0,
+      "wage_co": 1140.0,
+      "wage_en": 1889.0,
+      "wage_gc": 3142.0
+    },
+    "runs_jsonl_sha256": "adf877425ed9b33646dd2020ad3f1d0ba11648b73acbc5033f6c33cdb46d5391"
+  },
   "secondary": {
     "method": "two-sided paired sign-flip permutation (4000 draws, seed 7), Benjamini-Hochberg at q = 0.05 over the 8 pre-specified tests",
     "n_rejected": 8,
@@ -997,7 +1032,8 @@
       206,
       207,
       208
-    ]
+    ],
+    "sha256": "e0fe5669942c55104bfcb685e455d457acaa369c592f959ad73b4844ba45b231"
   },
   "verification": [
     {

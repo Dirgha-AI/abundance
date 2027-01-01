@@ -62,7 +62,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 7784.82
         },
         "M": {
@@ -87,7 +86,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11962037.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.375,
           "writeoffs_mean": 106174.51
         },
         "S": {
@@ -112,7 +110,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11962037.0,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.375,
           "writeoffs_mean": 247428.71
         }
       },
@@ -139,7 +136,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 305.05
         },
         "M": {
@@ -164,7 +160,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.25,
           "writeoffs_mean": 840228.24
         },
         "S": {
@@ -189,7 +184,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
           "shadow_denied_micro_mean": 12000000.0,
-          "systemic_distress_auc_default_mean": 0.25,
           "writeoffs_mean": 959828.24
         }
       },
@@ -216,7 +210,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "M": {
@@ -241,7 +234,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "S": {
@@ -266,7 +258,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         }
       }
@@ -295,7 +286,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0026692708333333334,
           "writeoffs_mean": 10687.31453125
         },
         "M": {
@@ -320,7 +310,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 12061731.34375,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.20143229166666665,
           "writeoffs_mean": 103682.57609375
         },
         "S": {
@@ -345,7 +334,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 12027473.5625,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.201171875,
           "writeoffs_mean": 244878.85296875
         }
       },
@@ -372,7 +360,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.19713541666666667,
           "writeoffs_mean": 11316.28359375
         },
         "M": {
@@ -397,7 +384,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106055295.359375,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.3279947916666667,
           "writeoffs_mean": 918793.59328125
         },
         "S": {
@@ -422,7 +408,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106080990.3125,
           "shadow_denied_micro_mean": 12882662.8125,
-          "systemic_distress_auc_default_mean": 0.3279947916666667,
           "writeoffs_mean": 1029476.9575
         }
       },
@@ -449,7 +434,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.19526909722222222,
           "writeoffs_mean": 10401.19359375
         },
         "M": {
@@ -474,7 +458,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 10341233.390625,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.2858072916666667,
           "writeoffs_mean": 85474.83796875
         },
         "S": {
@@ -499,7 +482,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 10341233.390625,
           "shadow_denied_micro_mean": 1465811.375,
-          "systemic_distress_auc_default_mean": 0.26640625,
           "writeoffs_mean": 57129.16046875
         }
       }
@@ -528,7 +510,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 5678.1471875
         },
         "M": {
@@ -553,7 +534,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 17125969.6875,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.20696614583333334,
           "writeoffs_mean": 103693.470625
         },
         "S": {
@@ -578,7 +558,6 @@
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 17125969.6875,
           "shadow_denied_micro_mean": 15000000.0,
-          "systemic_distress_auc_default_mean": 0.20696614583333334,
           "writeoffs_mean": 244947.655
         }
       },
@@ -605,7 +584,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 701.73734375
         },
         "M": {
@@ -630,7 +608,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 97045641.03125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.13797743055555556,
           "writeoffs_mean": 840228.24
         },
         "S": {
@@ -655,7 +632,6 @@
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 97045641.03125,
           "shadow_denied_micro_mean": 12000000.0,
-          "systemic_distress_auc_default_mean": 0.13797743055555556,
           "writeoffs_mean": 959828.24
         }
       },
@@ -682,7 +658,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "M": {
@@ -707,7 +682,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 5092932.828125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         },
         "S": {
@@ -732,7 +706,6 @@
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 5092932.828125,
           "shadow_denied_micro_mean": 0.0,
-          "systemic_distress_auc_default_mean": 0.0,
           "writeoffs_mean": 0.0
         }
       }
@@ -879,6 +852,68 @@
     },
     "verdict": "confirmed"
   },
+  "provenance": {
+    "git_commit": "50590269af18a6af61f29d44ed8dd060c1a2d5dd",
+    "params": {
+      "agg_cap_mode": "cumulative",
+      "agg_issuance_kappa": 0.05,
+      "agg_reserve_floor": 0.1,
+      "attack_duration_ticks": 27,
+      "benign_attack_start_tick": 4,
+      "co_energy_units": 600,
+      "compute_capacity_units": 3000,
+      "compute_price": 1.0,
+      "default_grace_ticks": 2,
+      "deposit_interest_rate": 0.0002,
+      "dividend_cash_floor": 5000.0,
+      "dividend_payout": 1.0,
+      "energy_capacity_units": 20000,
+      "energy_price": 1.0,
+      "gc_compute_need_units": 1200,
+      "gc_energy_units": 1000,
+      "group_new_credit_cap": 25000.0,
+      "group_reservation_share": 0.2,
+      "household_compute_units": 250,
+      "household_energy_units": 200,
+      "loan_buffer_co": 5000.0,
+      "loan_buffer_en": 5000.0,
+      "loan_buffer_gc": 5000.0,
+      "loan_buffer_sm": 5000.0,
+      "loan_interest_rate": 0.01,
+      "loan_principal_rate": 0.01,
+      "micro_loan_flow_cap": 10000.0,
+      "micro_new_credit_ceiling": 120000.0,
+      "micro_reservation_cap_units": 1500,
+      "mpc": 1.0,
+      "price_shock_multiplier": 3.0,
+      "rogue_loan_request": 10000.0,
+      "rogue_reservation_units": 1500,
+      "shock_capacity_high": 0.45,
+      "shock_capacity_low": 0.25,
+      "shock_compute_price_high": 4.0,
+      "shock_compute_price_low": 2.5,
+      "shock_duration_high": 45,
+      "shock_duration_low": 30,
+      "shock_energy_price_high": 1.8,
+      "shock_energy_price_low": 1.3,
+      "shock_onset_high": 55,
+      "shock_onset_low": 35,
+      "sm_compute_units": 400,
+      "sm_energy_units": 200,
+      "sm_goods_purchase": 1489.0,
+      "sm_service_fee": 2276.0,
+      "swarm_loan_request": 5000.0,
+      "swarm_reservation_units": 250,
+      "swarm_size": 8,
+      "tax_rate": 0.2,
+      "ticks": 120,
+      "wage_bk": 213.0,
+      "wage_co": 1140.0,
+      "wage_en": 1889.0,
+      "wage_gc": 3142.0
+    },
+    "runs_jsonl_sha256": "a3330631a0a8b520a07be402c131c72af44b7334e915a9ec0fd11a0cfddad6c6"
+  },
   "secondary": {
     "method": "two-sided paired sign-flip permutation (4000 draws, seed 7), Benjamini-Hochberg at q = 0.05 over the 8 pre-specified tests",
     "n_rejected": 8,
@@ -996,7 +1031,8 @@
       106,
       107,
       108
-    ]
+    ],
+    "sha256": "583b0af6ce5d7273b5af21cce9ed6000e7ce8e089c1812f84fda80ebc1729144"
   },
   "verification": [
     {

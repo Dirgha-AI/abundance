@@ -306,3 +306,52 @@ manifest records the mode. The documented per-tick rule is available as
   documented per-tick rule; the seeds 101-164 run is reported alongside as the
   cumulative-budget variant. Both are reported in full, whatever the outcome.
   Honest limits as in section 9.8.
+
+
+### 10.3 Artifact-only corrections after the confirmations (1 January 2027)
+
+An independent review of the paper draft (Helium, agy CLI) flagged reporting
+and provenance defects in the result artifacts. None of the corrections below
+changes the simulator dynamics, the frozen parameters, the seeds, the run
+records, the receipts or any primary or secondary test result.
+
+- **Per-rule header.** `results/confirmation_per_tick/confirmation.md` cited
+  section 9 in its title; the header now cites section 10.2 for the per-tick
+  rule and section 9 for the cumulative-budget variant.
+- **Fixed K3 = {BK, GC, EN} under R1.** The engine summary field
+  `systemic_distress_auc` excludes the adversary (GC under R1), so it equals
+  K2 under R1 and K3 under Ø and R2. Both `sensitivity.json` files reported
+  that field as `s_k3` (wrong on the 54 R1 rows per file), and
+  `confirmation.json` carried it as `systemic_distress_auc_default_mean`.
+  `s_k3` is now computed from `per_institution_distress` as
+  (BK + GC + EN) / 3, and the misleading `systemic_distress_auc_default_mean`
+  field was removed; `k3_mean` is computed the same way. The sensitivity grids
+  were re-run deterministically from the same seeds and parameters: every
+  `s_k2` value is unchanged, and only the R1 `s_k3` values changed (plus a
+  last-digit floating-point difference in one R2 compound cell).
+- **Masked adversarial loan ratios.** `confirmation*.md` now shows honest
+  loan admission and legal-intent denial as `n/a` on R1 and R2 rows, because
+  those ratios include the adversary's own requests; the JSON fields are
+  unchanged and `pooled_loan_admission_rate` is reported alongside the
+  seed-mean `honest_loan_admission_rate`.
+- **Provenance.** Each `confirmation.json` now records `provenance`:
+  the frozen parameter dictionary, the SHA-256 of its `runs.jsonl`, and the
+  analysis commit (`50590269af18a6af61f29d44ed8dd060c1a2d5dd`). The sensitivity
+  block records the SHA-256 of its `sensitivity.json`. The `runs.jsonl` files
+  are unchanged: cumulative `a3330631a0a8b520a07be402c131c72af44b7334e915a9ec0fd11a0cfddad6c6`
+  (produced at commit `bd08c3a`), per-tick
+  `adf877425ed9b33646dd2020ad3f1d0ba11648b73acbc5033f6c33cdb46d5391`
+  (produced at commit `fe3b216`).
+- **Receipts in the artifact.** The 27 verified receipts of the first seed of
+  each confirmation (seed 101 and seed 201; one per arm-regime-shock cell) are
+  now committed under `results/confirmation/receipts/` and
+  `results/confirmation_per_tick/receipts/`, alongside `sample_receipt.json`.
+- **Development pilot.** The same K3 reporting fix was applied in `pilot.py`
+  and the development pilot outputs (`results/pilot/`) were regenerated; the
+  pilot is development-only and is not cited in the paper.
+- **Scope table note.** The section 3 arm table omits the $25,000
+  beneficial-owner group new-credit cap that is stated in section 9.1 and
+  section 10.2; section 3 is left unchanged as the frozen record.
+- **Tests.** Three tests were added (fixed K3 under R1 in the analysis and the
+  sensitivity grid, per-rule header, masked adversarial ratios, provenance);
+  44 tests pass.

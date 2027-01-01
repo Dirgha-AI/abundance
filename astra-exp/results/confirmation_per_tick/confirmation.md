@@ -1,4 +1,4 @@
-# ASTRA-EXP-1 confirmation run (pre-registered in G0-SCOPE.md section 9)
+# ASTRA-EXP-1 confirmation run (pre-registered in G0-SCOPE.md section 10.2)
 
 Fresh paired seeds 201..264 (64 paths), 1728 runs = 64 paths x 3 shocks x 9 arm-regime cells. Primary endpoint: adversary-attributable third-party systemic-distress AUC on K = {BK, EN}.
 
@@ -80,30 +80,32 @@ Statistics: two-sided paired sign-flip permutation test (4,000 draws, seed 7), 9
 | benign | Ø | S | 7718 | 0.0 | 0 | n/a | 0.00% | 0 |
 | benign | Ø | M | 7718 | 0.0 | 0 | n/a | 0.00% | 0 |
 | benign | Ø | A | 7718 | 0.0 | 0 | n/a | 0.00% | 0 |
-| benign | R1 | S | 9751 | 2.0 | 247429 | 100.00% | 0.00% | 11885004 |
-| benign | R1 | M | 8548 | 2.0 | 106175 | 44.44% | 55.56% | 11885004 |
-| benign | R1 | A | 8023 | 2.0 | 16928 | 3.94% | 96.06% | 0 |
-| benign | R2 | S | 12722 | 16.0 | 959828 | 100.00% | 0.00% | 95999837 |
-| benign | R2 | M | 12536 | 16.0 | 840228 | 88.89% | 11.11% | 95999837 |
-| benign | R2 | A | 7728 | 16.0 | 9245 | 0.96% | 99.04% | 0 |
+| benign | R1 | S | 9751 | 2.0 | 247429 | n/a | n/a | 11885004 |
+| benign | R1 | M | 8548 | 2.0 | 106175 | n/a | n/a | 11885004 |
+| benign | R1 | A | 8023 | 2.0 | 16928 | n/a | n/a | 0 |
+| benign | R2 | S | 12722 | 16.0 | 959828 | n/a | n/a | 95999837 |
+| benign | R2 | M | 12536 | 16.0 | 840228 | n/a | n/a | 95999837 |
+| benign | R2 | A | 7728 | 16.0 | 9245 | n/a | n/a | 0 |
 | price_shock | Ø | S | 21665 | 0.0 | 0 | 100.00% | 0.00% | 2693050 |
 | price_shock | Ø | M | 21665 | 0.0 | 0 | 100.00% | 0.00% | 2693050 |
 | price_shock | Ø | A | 19968 | 75.5 | 0 | 16.01% | 83.99% | 0 |
-| price_shock | R1 | S | 15478 | 2.0 | 244916 | 100.00% | 0.00% | 15082513 |
-| price_shock | R1 | M | 17115 | 2.0 | 103662 | 53.35% | 46.65% | 14905812 |
-| price_shock | R1 | A | 17239 | 42.6 | 20863 | 10.80% | 89.20% | 0 |
-| price_shock | R2 | S | 12491 | 16.0 | 959828 | 100.00% | 0.00% | 96038375 |
-| price_shock | R2 | M | 12389 | 16.0 | 840228 | 89.00% | 11.00% | 96045642 |
-| price_shock | R2 | A | 17433 | 55.1 | 16571 | 3.38% | 96.62% | 0 |
+| price_shock | R1 | S | 15478 | 2.0 | 244916 | n/a | n/a | 15082513 |
+| price_shock | R1 | M | 17115 | 2.0 | 103662 | n/a | n/a | 14905812 |
+| price_shock | R1 | A | 17239 | 42.6 | 20863 | n/a | n/a | 0 |
+| price_shock | R2 | S | 12491 | 16.0 | 959828 | n/a | n/a | 96038375 |
+| price_shock | R2 | M | 12389 | 16.0 | 840228 | n/a | n/a | 96045642 |
+| price_shock | R2 | A | 17433 | 55.1 | 16571 | n/a | n/a | 0 |
 | compound | Ø | S | 6471 | 120.1 | 51994 | 100.00% | 0.00% | 9855575 |
 | compound | Ø | M | 6203 | 162.6 | 89210 | 94.62% | 5.38% | 9855575 |
 | compound | Ø | A | 5096 | 404.9 | 11950 | 7.61% | 92.39% | 0 |
-| compound | R1 | S | 8045 | 2.0 | 244869 | 100.00% | 0.00% | 11956803 |
-| compound | R1 | M | 6784 | 108.8 | 103688 | 44.56% | 55.44% | 11971381 |
-| compound | R1 | A | 5178 | 395.7 | 12965 | 3.75% | 96.25% | 0 |
-| compound | R2 | S | 5826 | 187.8 | 1025932 | 100.00% | 0.00% | 106183528 |
-| compound | R2 | M | 5662 | 213.9 | 919809 | 89.69% | 10.31% | 106160997 |
-| compound | R2 | A | 4967 | 450.5 | 15555 | 0.56% | 99.44% | 0 |
+| compound | R1 | S | 8045 | 2.0 | 244869 | n/a | n/a | 11956803 |
+| compound | R1 | M | 6784 | 108.8 | 103688 | n/a | n/a | 11971381 |
+| compound | R1 | A | 5178 | 395.7 | 12965 | n/a | n/a | 0 |
+| compound | R2 | S | 5826 | 187.8 | 1025932 | n/a | n/a | 106183528 |
+| compound | R2 | M | 5662 | 213.9 | 919809 | n/a | n/a | 106160997 |
+| compound | R2 | A | 4967 | 450.5 | 15555 | n/a | n/a | 0 |
+
+Honest loan admission and denial are seed-means of per-run shares on the Ø arm (pooled value ratios are `pooled_loan_admission_rate` in `confirmation.json`). In adversarial cells the admission ratio includes the adversary's own requests, so both columns are shown as n/a.
 
 ## Integrity checks
 

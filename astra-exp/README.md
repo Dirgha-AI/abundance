@@ -36,8 +36,9 @@ astra-exp/
 │   ├── witness.py    # micro-legal accumulation falsification witnesses
 │   ├── pilot.py      # paired pilot runner, statistics, sensitivity grid
 │   └── cli.py        # `astra-exp run|pilot|verify|witness|checks`
-├── tests/            # pytest suite
-├── results/          # development pilot outputs (runs.jsonl, pilot.json/md, receipts)
+├── tests/            # pytest suite (44 tests)
+├── results/          # pilot outputs, both confirmations, receipts, sensitivity grids
+├── figures/          # paper figures (PNG/SVG) and make_figures.py, generated from the confirmation JSON
 └── G0-SCOPE.md       # the frozen scope statement
 ```
 
