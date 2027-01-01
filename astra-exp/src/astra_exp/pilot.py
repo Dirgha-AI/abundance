@@ -256,12 +256,13 @@ def run_sensitivity(
     group_share_grid: tuple[float, ...] = (0.10, 0.20, 0.40),
     arms: tuple[str, ...] = ("M", "A"),
     regimes: tuple[str, ...] = ADVERSARY_REGIMES,
+    base_params: Params | None = None,
 ) -> dict[str, Any]:
     """Frozen 0.5x/1x/2x sensitivity grid over the two macro thresholds."""
     from dataclasses import replace
 
     out.mkdir(parents=True, exist_ok=True)
-    base = Params()
+    base = base_params or Params()
     rows: list[dict[str, Any]] = []
     for kappa in kappa_grid:
         for share in group_share_grid:

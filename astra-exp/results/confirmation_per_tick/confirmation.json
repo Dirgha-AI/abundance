@@ -975,6 +975,7 @@
     }
   },
   "sensitivity": {
+    "agg_cap_mode": "per_tick",
     "file": "sensitivity.json",
     "group_share_grid": [
       0.1,
@@ -988,14 +989,14 @@
     ],
     "note": "descriptive only, not part of any multiplicity-controlled family",
     "seeds": [
-      101,
-      102,
-      103,
-      104,
-      105,
-      106,
-      107,
-      108
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207,
+      208
     ]
   },
   "verification": [

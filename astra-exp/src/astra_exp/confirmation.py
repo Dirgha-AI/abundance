@@ -471,18 +471,21 @@ def run_confirmation(
         agg_cap_mode=p.agg_cap_mode,
     )
     if sensitivity:
+        sens_seeds = list(seeds[:8])
         run_sensitivity(
-            list(SENSITIVITY_SEEDS),
+            sens_seeds,
             list(shocks),
             out=out,
             kappa_grid=SENSITIVITY_KAPPAS,
             group_share_grid=SENSITIVITY_SHARES,
+            base_params=p,
         )
         analysis["sensitivity"] = {
             "file": "sensitivity.json",
-            "seeds": list(SENSITIVITY_SEEDS),
+            "seeds": sens_seeds,
             "kappa_grid": list(SENSITIVITY_KAPPAS),
             "group_share_grid": list(SENSITIVITY_SHARES),
+            "agg_cap_mode": p.agg_cap_mode,
             "note": "descriptive only, not part of any multiplicity-controlled family",
         }
     _write_analysis(out, analysis)

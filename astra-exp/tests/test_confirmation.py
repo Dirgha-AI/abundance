@@ -211,3 +211,21 @@ def test_confirmation_pipeline_records_agg_cap_mode(tmp_path):
     )
     assert analysis["design"]["agg_cap_mode"] == "per_tick"
     assert analysis["n_runs"] == 9
+
+
+def test_sensitivity_uses_base_params(tmp_path):
+    from astra_exp.pilot import run_sensitivity
+
+    run_sensitivity(
+        [1],
+        ["benign"],
+        out=tmp_path,
+        arms=("M", "A"),
+        regimes=("Ø",),
+        base_params=Params(agg_cap_mode="per_tick"),
+    )
+    import json
+
+    rows = json.loads((tmp_path / "sensitivity.json").read_text())
+    assert len(rows) == 9 * 2
+    assert all(r["s_k2"] == 0.0 for r in rows)
