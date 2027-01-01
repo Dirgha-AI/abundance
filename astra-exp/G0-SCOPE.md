@@ -352,6 +352,6 @@ records, the receipts or any primary or secondary test result.
 - **Scope table note.** The section 3 arm table omits the $25,000
   beneficial-owner group new-credit cap that is stated in section 9.1 and
   section 10.2; section 3 is left unchanged as the frozen record.
-- **Tests.** Three tests were added (fixed K3 under R1 in the analysis and the
-  sensitivity grid, per-rule header, masked adversarial ratios, provenance);
-  44 tests pass.
+- **Tests.** Three tests were added (fixed K3 under R1 in the analysis, fixed K3
+  in the sensitivity grid, and the per-rule markdown header with masked
+  adversarial ratios and provenance recording); 44 tests pass.

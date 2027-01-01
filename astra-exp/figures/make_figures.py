@@ -156,7 +156,7 @@ series = [
     ("A", CU, "A, cumulative", "#8fbdd2", "//", 1.0),
 ]
 panels = [
-    ("writeoffs_mean", "A. Bank write-offs ($)", "Dollars per run", "{:,.0f}"),
+    ("writeoffs_mean", "A. Protection: bank write-offs ($)", "Dollars per run", "{:,.0f}"),
     ("missed_events_mean", "B. Missed obligations", "Events per run", "{:.1f}"),
     ("legal_intent_denial_loan", "C. Honest loan denial (%)", "Denied share of requested (%)", "{:.2f}%"),
     ("mean_output", "D. Mean output (nominal)", "Dollars per tick", "{:,.0f}"),
@@ -191,6 +191,6 @@ for ax, (field, title, ylabel, fmt) in zip(axes, panels):
     ax.set_axisbelow(True)
 handles, labels = axes[0].get_legend_handles_labels()
 fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 0.995), fontsize=8)
-fig.suptitle("Honest-channel cost versus protection on the Ø arm (no adversary): per-tick rule (201-264) and cumulative variant (101-164)", y=1.075, fontsize=9.5)
+fig.suptitle("Honest-channel cost and protection on the Ø arm (no adversary): per-tick rule (201-264) and cumulative variant (101-164)", y=1.075, fontsize=9.5)
 fig.tight_layout(rect=(0, 0, 1, 0.93), w_pad=1.8)
 save(fig, "fig3_honest_cost")
