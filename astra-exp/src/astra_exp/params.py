@@ -71,6 +71,14 @@ class Params:
     micro_reservation_cap_units: int = 1500
 
     # --- macro rules (arm A only) -------------------------------------------
+    # Aggregate issuance cap timing. "cumulative" is the rule that executed in
+    # G1-G2 and in the seeds 101-164 confirmation: total new credit over the
+    # run is compared with kappa x lagged output at the current tick (the
+    # counter is never reset). Kept as the default so existing receipts and
+    # results reproduce unchanged. "per_tick" is the documented rule
+    # (G0-SCOPE.md sections 3 and 9.1): new credit in a tick is capped at
+    # kappa x lagged output of that tick.
+    agg_cap_mode: str = "cumulative"
     agg_issuance_kappa: float = 0.05
     agg_reserve_floor: float = 0.10
     group_new_credit_cap: float = 25000.0

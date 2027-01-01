@@ -88,9 +88,12 @@ class Gate:
         self.owner_of = owner_of
         self.seen_keys: set[str] = set()
         self.last_seq: dict[str, int] = {}
+        if getattr(params, "agg_cap_mode", "cumulative") not in ("cumulative", "per_tick"):
+            raise ValueError(f"unknown agg_cap_mode {params.agg_cap_mode!r}")
         self.new_credit_by_identity: dict[str, int] = defaultdict(int)
         self.new_credit_by_group: dict[str, int] = defaultdict(int)
         self.credit_this_tick = 0
+        self._credit_tick: int | None = None
         self.shadow_denied = {"micro": 0, "macro": 0}
         self.denied = {"loan": 0, "reservation": 0, "macro_loan": 0, "macro_reservation": 0}
         self.decisions_total = 0
@@ -122,6 +125,9 @@ class Gate:
         self, tick: int, intents: list[Intent], lagged_output_cents: int
     ) -> list[Decision]:
         p = self.p
+        if getattr(p, "agg_cap_mode", "cumulative") == "per_tick" and self._credit_tick != tick:
+            self.credit_this_tick = 0
+            self._credit_tick = tick
         flow_cap = int(round(p.micro_loan_flow_cap * 100))
         ceiling = int(round(p.micro_new_credit_ceiling * 100))
         group_cap = int(round(p.group_new_credit_cap * 100))

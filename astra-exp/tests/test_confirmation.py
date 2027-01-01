@@ -160,3 +160,54 @@ def test_confirmation_pipeline_smoke_on_development_seed(tmp_path):
     records = C._load_records(tmp_path / "runs.jsonl")
     again = C.analyse_confirmation(records, seeds=[1], shocks=["benign", "compound"])
     assert again["primary"]["verdict"] == analysis["primary"]["verdict"]
+
+
+def test_agg_cap_mode_default_is_cumulative_and_roundtrips():
+    p = Params()
+    assert p.agg_cap_mode == "cumulative"
+    assert Params(**p.__dict__) == p
+    old_manifest = {k: v for k, v in p.__dict__.items() if k != "agg_cap_mode"}
+    assert Params(**old_manifest) == p  # receipts from before the mode field reproduce
+
+
+def test_agg_cap_modes_cumulative_vs_per_tick():
+    """Cumulative admits once against kappa x lagged output; per_tick admits each tick."""
+    from astra_exp.gate import Gate, make_intent
+
+    swarm = [f"SW{i}" for i in range(8)]
+    owner = {sw: "swarm" for sw in swarm}
+    for mode, params, expected in (
+        ("cumulative", Params(), [40_000, 0, 0]),
+        ("per_tick", Params(agg_cap_mode="per_tick"), [40_000, 40_000, 40_000]),
+    ):
+        gate = Gate("A", params, owner)
+        admitted = []
+        for tick in (1, 2, 3):
+            intents = [
+                make_intent(sw, tick, tick, "loan_request", 500_000, f"k-{tick}-{sw}") for sw in swarm
+            ]
+            dec = gate.admit_loans(tick, intents, lagged_output_cents=800_000)
+            admitted.append(sum(d.admitted for d in dec))
+        assert admitted == expected, (mode, admitted)
+
+
+def test_per_tick_receipt_reproduces_on_development_seed():
+    from astra_exp.verify import verify_receipt_data
+
+    res = AstraEconomy("A", "R2", "benign", 1, Params(agg_cap_mode="per_tick")).run()
+    vr = verify_receipt_data(res.receipt, reproduce=True)
+    assert vr.ok and vr.reproduced is True
+
+
+def test_confirmation_pipeline_records_agg_cap_mode(tmp_path):
+    analysis = C.run_confirmation(
+        [1],
+        ["benign"],
+        out=tmp_path,
+        params=Params(agg_cap_mode="per_tick"),
+        receipts="none",
+        verify=False,
+        sensitivity=False,
+    )
+    assert analysis["design"]["agg_cap_mode"] == "per_tick"
+    assert analysis["n_runs"] == 9

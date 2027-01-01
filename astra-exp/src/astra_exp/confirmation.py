@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +133,7 @@ def analyse_confirmation(
     shocks: list[str],
     verification: list[dict[str, Any]] | None = None,
     conservation: dict[str, Any] | None = None,
+    agg_cap_mode: str = "cumulative",
 ) -> dict[str, Any]:
     idx = _index(records)
 
@@ -234,6 +236,12 @@ def analyse_confirmation(
                 loan_adm = _mean([x["gate"]["loan_admitted_total"] for x in sums])
                 res_req = _mean([x["gate"]["res_requested_total"] for x in sums])
                 res_adm = _mean([x["gate"]["res_admitted_total"] for x in sums])
+                per_run_admit = [
+                    x["gate"]["loan_admitted_total"] / x["gate"]["loan_requested_total"]
+                    for x in sums
+                    if x["gate"]["loan_requested_total"] > 0
+                ]
+                seed_mean_admit = _mean(per_run_admit) if per_run_admit else None
                 descriptive[shock][regime][arm] = {
                     "n": len(sums),
                     "k2_mean": _mean([x["systemic_distress_auc_k2"] for x in sums]),
@@ -248,15 +256,9 @@ def analyse_confirmation(
                     "loan_admitted_mean": loan_adm,
                     "res_requested_mean": res_req,
                     "res_admitted_mean": res_adm,
-                    "legal_intent_denial_loan": _mean(
-                        [
-                            1.0 - (x["gate"]["loan_admitted_total"] / x["gate"]["loan_requested_total"])
-                            if x["gate"]["loan_requested_total"] > 0
-                            else 0.0
-                            for x in sums
-                        ]
-                    ),
-                    "honest_loan_admission_rate": loan_adm / loan_req if loan_req > 0 else None,
+                    "legal_intent_denial_loan": (1.0 - seed_mean_admit) if seed_mean_admit is not None else 0.0,
+                    "honest_loan_admission_rate": seed_mean_admit,
+                    "pooled_loan_admission_rate": loan_adm / loan_req if loan_req > 0 else None,
                     "shadow_denied_macro_mean": _mean([x["gate"]["shadow_denied_macro"] for x in sums]),
                     "shadow_denied_micro_mean": _mean([x["gate"]["shadow_denied_micro"] for x in sums]),
                 }
@@ -271,6 +273,7 @@ def analyse_confirmation(
             "n_runs": len(records),
             "primary_endpoint": "adversary-attributable third-party systemic-distress AUC on K = {BK, EN}",
             "primary_contrast": "tau_adv(r) = E[Delta_A,r - Delta_M,r], Delta_g,r = S_g,r - S_g,Ø",
+            "agg_cap_mode": agg_cap_mode,
             "stats": {"n_boot": N_BOOT, "seed": STATS_SEED, "alpha": ALPHA, "bh_q": BH_Q},
         },
         "n_runs": len(records),
@@ -311,8 +314,8 @@ def render_markdown(analysis: dict[str, Any]) -> str:
     L.append("|---|---|---|---|---|---|---|---|")
     for name, c in p["tests"].items():
         L.append(
-            f"| {name} | {c['n']} | {c['mean']:+.4f} | {_fmt_ci(c)} | {c['p_value']:.4f} | "
-            f"{c['p_adj']:.4f} | {c['rejected_holm']} | {c['pass']} |"
+            f"| {name} | {c['n']} | {c['mean']:+.4f} | {_fmt_ci(c)} | {c['p_value']:.5f} | "
+            f"{c['p_adj']:.5f} | {c['rejected_holm']} | {c['pass']} |"
         )
     L.append("")
     L.append(f"**H1 verdict: {p['verdict']}** ({p['n_pass']}/2 co-primary tests pass). Rule: {p['decision_rule']}.\n")
@@ -330,8 +333,8 @@ def render_markdown(analysis: dict[str, Any]) -> str:
     L.append("|---|---|---|---|---|---|---|")
     for name, c in s["tests"].items():
         L.append(
-            f"| {name} | {c['n']} | {c['mean']:+.4f} | {_fmt_ci(c)} | {c['p_value']:.4f} | "
-            f"{c['p_adj']:.4f} | {c['rejected_bh']} |"
+            f"| {name} | {c['n']} | {c['mean']:+.4f} | {_fmt_ci(c)} | {c['p_value']:.5f} | "
+            f"{c['p_adj']:.5f} | {c['rejected_bh']} |"
         )
     L.append("")
 
@@ -460,7 +463,12 @@ def run_confirmation(
                                 vr = verify_receipt_data(result.receipt, reproduce=reproduce)
                                 verification.append({"file": path.name, **vr.as_dict()})
     analysis = analyse_confirmation(
-        records, seeds=seeds, shocks=shocks, verification=verification, conservation=conservation
+        records,
+        seeds=seeds,
+        shocks=shocks,
+        verification=verification,
+        conservation=conservation,
+        agg_cap_mode=p.agg_cap_mode,
     )
     if sensitivity:
         run_sensitivity(
@@ -501,19 +509,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shocks", nargs="+", default=list(CONFIRMATION_SHOCKS))
     ap.add_argument("--out", type=Path, default=Path("results/confirmation"))
     ap.add_argument("--receipts", choices=["seed1", "all", "none"], default="seed1")
+    ap.add_argument("--agg-cap-mode", choices=["cumulative", "per_tick"], default="cumulative")
     ap.add_argument("--no-sensitivity", action="store_true")
     ap.add_argument("--analyse-only", action="store_true")
     args = ap.parse_args(argv)
     seeds = list(range(args.seed_start, args.seed_start + args.seeds))
     if args.analyse_only:
         records = _load_records(args.out / "runs.jsonl")
-        analysis = analyse_confirmation(records, seeds=seeds, shocks=args.shocks)
+        analysis = analyse_confirmation(
+            records, seeds=seeds, shocks=args.shocks, agg_cap_mode=args.agg_cap_mode
+        )
         _write_analysis(args.out, analysis)
     else:
         analysis = run_confirmation(
             seeds,
             args.shocks,
             out=args.out,
+            params=replace(Params(), agg_cap_mode=args.agg_cap_mode),
             receipts=args.receipts,
             sensitivity=not args.no_sensitivity,
         )
