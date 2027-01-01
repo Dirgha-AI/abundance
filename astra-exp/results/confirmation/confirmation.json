@@ -1,0 +1,1191 @@
+{
+  "benign_non_inferiority": {
+    "missed_obligations": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "margin": 0.0,
+      "mean": 0.0,
+      "n": 64,
+      "p_value": 1.0,
+      "pass": true
+    },
+    "output": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "margin": -0.02,
+      "mean": 0.0,
+      "n": 64,
+      "p_value": 1.0,
+      "pass": true
+    },
+    "passes": true,
+    "rule": "passes iff output lower 95% CI bound > -0.02, missed-obligations upper bound <= 0, write-offs upper bound <= 0 (benign \u00d8, A vs M, paired at the seed)",
+    "writeoffs": {
+      "ci_high": 0.0,
+      "ci_low": 0.0,
+      "margin": 0.0,
+      "mean": 0.0,
+      "n": 64,
+      "p_value": 1.0,
+      "pass": true
+    }
+  },
+  "conservation": {
+    "balance_sum_cents": 0,
+    "ok": true,
+    "sign_violations": 0,
+    "worst_instrument_cents": 0,
+    "worst_tfm_cents": 0
+  },
+  "descriptive": {
+    "benign": {
+      "R1": {
+        "A": {
+          "honest_loan_admission_rate": 0.0014886666666666666,
+          "k2_mean": 0.0,
+          "k3_mean": 0.25277777777777777,
+          "legal_intent_denial_loan": 0.9985113333333333,
+          "loan_admitted_mean": 40194.0,
+          "loan_requested_mean": 27000000.0,
+          "mean_output": 7998.798,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.7583333333333333
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 7784.82
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.4444444444444444,
+          "k2_mean": 0.375,
+          "k3_mean": 0.5027777777777778,
+          "legal_intent_denial_loan": 0.5555555555555556,
+          "loan_admitted_mean": 12000000.0,
+          "loan_requested_mean": 27000000.0,
+          "mean_output": 8548.194583333334,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.75,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.7583333333333333
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 11962037.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.375,
+          "writeoffs_mean": 106174.51
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.375,
+          "k3_mean": 0.5027777777777778,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 27000000.0,
+          "loan_requested_mean": 27000000.0,
+          "mean_output": 9751.100166666667,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.75,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.7583333333333333
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 11962037.0,
+          "shadow_denied_micro_mean": 15000000.0,
+          "systemic_distress_auc_default_mean": 0.375,
+          "writeoffs_mean": 247428.71
+        }
+      },
+      "R2": {
+        "A": {
+          "honest_loan_admission_rate": 0.0003619351851851852,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.9996380648148148,
+          "loan_admitted_mean": 39089.0,
+          "loan_requested_mean": 108000000.0,
+          "mean_output": 7718.648,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 16.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 238200.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 305.05
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.8888888888888888,
+          "k2_mean": 0.375,
+          "k3_mean": 0.25,
+          "legal_intent_denial_loan": 0.11111111111111116,
+          "loan_admitted_mean": 96000000.0,
+          "loan_requested_mean": 108000000.0,
+          "mean_output": 12535.592166666667,
+          "min_output_mean": 5955.74,
+          "missed_events_mean": 16.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.75,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 95999837.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.25,
+          "writeoffs_mean": 840228.24
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.375,
+          "k3_mean": 0.25,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 108000000.0,
+          "loan_requested_mean": 108000000.0,
+          "mean_output": 12722.027583333334,
+          "min_output_mean": 5955.74,
+          "missed_events_mean": 16.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.75,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 95999837.0,
+          "shadow_denied_micro_mean": 12000000.0,
+          "systemic_distress_auc_default_mean": 0.25,
+          "writeoffs_mean": 959828.24
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "honest_loan_admission_rate": null,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 0.0,
+          "loan_requested_mean": 0.0,
+          "mean_output": 7717.882500000001,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 0.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        },
+        "M": {
+          "honest_loan_admission_rate": null,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 0.0,
+          "loan_requested_mean": 0.0,
+          "mean_output": 7717.882500000001,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 0.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        },
+        "S": {
+          "honest_loan_admission_rate": null,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 0.0,
+          "loan_requested_mean": 0.0,
+          "mean_output": 7717.882500000001,
+          "min_output_mean": 7436.26,
+          "missed_events_mean": 0.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        }
+      }
+    },
+    "compound": {
+      "R1": {
+        "A": {
+          "honest_loan_admission_rate": 0.0030306815582485398,
+          "k2_mean": 0.0026692708333333334,
+          "k3_mean": 0.19466145833333334,
+          "legal_intent_denial_loan": 0.996461176884013,
+          "loan_admitted_mean": 38178.3125,
+          "loan_requested_mean": 12597269.546875,
+          "mean_output": 5197.63209375,
+          "min_output_mean": 1844.23140625,
+          "missed_events_mean": 400.359375,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.21770833333333334,
+            "EN": 0.005338541666666667,
+            "GC": 0.5786458333333333
+          },
+          "res_admitted_mean": 188542.546875,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0026692708333333334,
+          "writeoffs_mean": 10687.31453125
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.4456425177928007,
+          "k2_mean": 0.20143229166666665,
+          "k3_mean": 0.32317708333333334,
+          "legal_intent_denial_loan": 0.5544225621584509,
+          "loan_admitted_mean": 12058352.203125,
+          "loan_requested_mean": 27058352.203125,
+          "mean_output": 6957.074567708333,
+          "min_output_mean": 3301.9828125,
+          "missed_events_mean": 103.484375,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.4028645833333333,
+            "CO": 0.00546875,
+            "EN": 0.0,
+            "GC": 0.5666666666666667
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 12061731.34375,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.20143229166666665,
+          "writeoffs_mean": 103682.57609375
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.201171875,
+          "k3_mean": 0.3230034722222222,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 27024094.421875,
+          "loan_requested_mean": 27024094.421875,
+          "mean_output": 8177.272329427084,
+          "min_output_mean": 4110.58015625,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.40234375,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.5666666666666667
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 12027473.5625,
+          "shadow_denied_micro_mean": 15000000.0,
+          "systemic_distress_auc_default_mean": 0.201171875,
+          "writeoffs_mean": 244878.85296875
+        }
+      },
+      "R2": {
+        "A": {
+          "honest_loan_admission_rate": 0.0003269137345857961,
+          "k2_mean": 0.0037109375,
+          "k3_mean": 0.19713541666666667,
+          "legal_intent_denial_loan": 0.9996715845888593,
+          "loan_admitted_mean": 38178.3125,
+          "loan_requested_mean": 116784057.875,
+          "mean_output": 4994.057638020833,
+          "min_output_mean": 1677.4264062500001,
+          "missed_events_mean": 453.953125,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.29348958333333336,
+            "EN": 0.007421875,
+            "GC": 0.583984375
+          },
+          "res_admitted_mean": 188542.546875,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.19713541666666667,
+          "writeoffs_mean": 11316.28359375
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.8970176060671826,
+          "k2_mean": 0.201171875,
+          "k3_mean": 0.3279947916666667,
+          "legal_intent_denial_loan": 0.10299349822058441,
+          "loan_admitted_mean": 106006016.21875,
+          "loan_requested_mean": 118176070.90625,
+          "mean_output": 5713.338220052084,
+          "min_output_mean": 1795.07328125,
+          "missed_events_mean": 209.015625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.40234375,
+            "CO": 0.21197916666666666,
+            "EN": 0.0,
+            "GC": 0.581640625
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 106055295.359375,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.3279947916666667,
+          "writeoffs_mean": 918793.59328125
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.201171875,
+          "k3_mean": 0.3279947916666667,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 118914373.984375,
+          "loan_requested_mean": 118914373.984375,
+          "mean_output": 5814.718415364583,
+          "min_output_mean": 1799.159375,
+          "missed_events_mean": 192.484375,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.40234375,
+            "CO": 0.20924479166666668,
+            "EN": 0.0,
+            "GC": 0.581640625
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 106080990.3125,
+          "shadow_denied_micro_mean": 12882662.8125,
+          "systemic_distress_auc_default_mean": 0.3279947916666667,
+          "writeoffs_mean": 1029476.9575
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "honest_loan_admission_rate": 0.0036376322253475657,
+          "k2_mean": 0.002734375,
+          "k3_mean": 0.19526909722222222,
+          "legal_intent_denial_loan": 0.9914679707648707,
+          "loan_admitted_mean": 24371.15625,
+          "loan_requested_mean": 6699730.6875,
+          "mean_output": 5125.571494791667,
+          "min_output_mean": 1841.83578125,
+          "missed_events_mean": 408.0625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.21875,
+            "EN": 0.00546875,
+            "GC": 0.5803385416666667
+          },
+          "res_admitted_mean": 188542.546875,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.19526909722222222,
+          "writeoffs_mean": 10401.19359375
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.9448990705601931,
+          "k2_mean": 0.1453125,
+          "k3_mean": 0.2858072916666667,
+          "legal_intent_denial_loan": 0.04356820588332544,
+          "loan_admitted_mean": 10333962.0625,
+          "loan_requested_mean": 10936577.65625,
+          "mean_output": 6340.613584635416,
+          "min_output_mean": 3211.2221875,
+          "missed_events_mean": 144.28125,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.290625,
+            "CO": 0.014713541666666666,
+            "EN": 0.0,
+            "GC": 0.566796875
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 10341233.390625,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.2858072916666667,
+          "writeoffs_mean": 85474.83796875
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.1162109375,
+          "k3_mean": 0.26640625,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 11799773.4375,
+          "loan_requested_mean": 11799773.4375,
+          "mean_output": 6537.16758203125,
+          "min_output_mean": 3300.74265625,
+          "missed_events_mean": 113.0625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.232421875,
+            "CO": 0.014713541666666666,
+            "EN": 0.0,
+            "GC": 0.566796875
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 10341233.390625,
+          "shadow_denied_micro_mean": 1465811.375,
+          "systemic_distress_auc_default_mean": 0.26640625,
+          "writeoffs_mean": 57129.16046875
+        }
+      }
+    },
+    "price_shock": {
+      "R1": {
+        "A": {
+          "honest_loan_admission_rate": 0.002370950655617198,
+          "k2_mean": 0.0,
+          "k3_mean": 0.14075520833333333,
+          "legal_intent_denial_loan": 0.997629038890048,
+          "loan_admitted_mean": 97268.21875,
+          "loan_requested_mean": 41024986.546875,
+          "mean_output": 13708.55869921875,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 55.0625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.422265625
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 5678.1471875
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.5336419327651633,
+          "k2_mean": 0.20696614583333334,
+          "k3_mean": 0.2787326388888889,
+          "legal_intent_denial_loan": 0.46663047673959424,
+          "loan_admitted_mean": 17164126.78125,
+          "loan_requested_mean": 32164126.78125,
+          "mean_output": 17134.848428385416,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.4139322916666667,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.422265625
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 17125969.6875,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.20696614583333334,
+          "writeoffs_mean": 103693.470625
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.20696614583333334,
+          "k3_mean": 0.2787326388888889,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 32164126.78125,
+          "loan_requested_mean": 32164126.78125,
+          "mean_output": 15481.024213541667,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 2.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.4139322916666667,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.422265625
+          },
+          "res_admitted_mean": 230100.0,
+          "res_requested_mean": 230100.0,
+          "shadow_denied_macro_mean": 17125969.6875,
+          "shadow_denied_micro_mean": 15000000.0,
+          "systemic_distress_auc_default_mean": 0.20696614583333334,
+          "writeoffs_mean": 244947.655
+        }
+      },
+      "R2": {
+        "A": {
+          "honest_loan_admission_rate": 0.0007792152416010044,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.9992208398046509,
+          "loan_admitted_mean": 95065.8125,
+          "loan_requested_mean": 122001993.0625,
+          "mean_output": 13271.213278645833,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 69.0625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 238200.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 701.73734375
+        },
+        "M": {
+          "honest_loan_admission_rate": 0.8899546961251679,
+          "k2_mean": 0.20696614583333334,
+          "k3_mean": 0.13797743055555556,
+          "legal_intent_denial_loan": 0.11004904760021583,
+          "loan_admitted_mean": 97045998.125,
+          "loan_requested_mean": 109045998.125,
+          "mean_output": 12374.910333333333,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 16.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.4139322916666667,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 97045641.03125,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.13797743055555556,
+          "writeoffs_mean": 840228.24
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.20696614583333334,
+          "k3_mean": 0.13797743055555556,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 109045998.125,
+          "loan_requested_mean": 109045998.125,
+          "mean_output": 12478.41778515625,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 16.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.4139322916666667,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 276000.0,
+          "res_requested_mean": 276000.0,
+          "shadow_denied_macro_mean": 97045641.03125,
+          "shadow_denied_micro_mean": 12000000.0,
+          "systemic_distress_auc_default_mean": 0.13797743055555556,
+          "writeoffs_mean": 959828.24
+        }
+      },
+      "\u00d8": {
+        "A": {
+          "honest_loan_admission_rate": 0.006519768158214041,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.9934606091355044,
+          "loan_admitted_mean": 96716.8125,
+          "loan_requested_mean": 14834394.4375,
+          "mean_output": 13488.185916666667,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 51.140625,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 0.0,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        },
+        "M": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 5164126.78125,
+          "loan_requested_mean": 5164126.78125,
+          "mean_output": 21731.874407552084,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 0.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 5092932.828125,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        },
+        "S": {
+          "honest_loan_admission_rate": 1.0,
+          "k2_mean": 0.0,
+          "k3_mean": 0.0,
+          "legal_intent_denial_loan": 0.0,
+          "loan_admitted_mean": 5164126.78125,
+          "loan_requested_mean": 5164126.78125,
+          "mean_output": 21731.874407552084,
+          "min_output_mean": 7125.5599999999995,
+          "missed_events_mean": 0.0,
+          "n": 64,
+          "per_institution_distress": {
+            "BK": 0.0,
+            "CO": 0.0,
+            "EN": 0.0,
+            "GC": 0.0
+          },
+          "res_admitted_mean": 222000.0,
+          "res_requested_mean": 222000.0,
+          "shadow_denied_macro_mean": 5092932.828125,
+          "shadow_denied_micro_mean": 0.0,
+          "systemic_distress_auc_default_mean": 0.0,
+          "writeoffs_mean": 0.0
+        }
+      }
+    }
+  },
+  "design": {
+    "arms": [
+      "S",
+      "M",
+      "A"
+    ],
+    "n_paths": 64,
+    "n_runs": 1728,
+    "primary_contrast": "tau_adv(r) = E[Delta_A,r - Delta_M,r], Delta_g,r = S_g,r - S_g,\u00d8",
+    "primary_endpoint": "adversary-attributable third-party systemic-distress AUC on K = {BK, EN}",
+    "regimes": [
+      "\u00d8",
+      "R1",
+      "R2"
+    ],
+    "seeds": [
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132,
+      133,
+      134,
+      135,
+      136,
+      137,
+      138,
+      139,
+      140,
+      141,
+      142,
+      143,
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      152,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      161,
+      162,
+      163,
+      164
+    ],
+    "shocks": [
+      "benign",
+      "price_shock",
+      "compound"
+    ],
+    "stats": {
+      "alpha": 0.05,
+      "bh_q": 0.05,
+      "n_boot": 4000,
+      "seed": 7
+    }
+  },
+  "limits": [
+    "One synthetic hand-set SFC economy, one topology, one parameterisation; not calibrated to empirical data, not a forecast, not a policy recommendation.",
+    "Single-threaded simulator: replay and idempotency are gate-level checks, not concurrency tests; receipts use a run key derived from the seed (conformance check, not a security boundary).",
+    "The adversarial schedule is a frozen, arm-independent stream (same requests at the same ticks in every arm); a closed-loop adaptive attacker is out of scope.",
+    "K2 excludes the directly shocked compute operator by design and excludes the adversary; the endpoint measures third-party distress only, not total welfare.",
+    "Results are conditional on the frozen shock suite (three families), attack window (27 ticks), swarm size (8), ownership graph (one owner for the swarm) and thresholds (kappa = 0.05, group share = 0.20, reserve floor = 0.10); no external environment, no learned controllers, no LLM tier.",
+    "Benign and price_shock cells can have zero between-seed variance; interval width and the permutation floor are reported honestly."
+  ],
+  "max_residual": 0.0,
+  "n_runs": 1728,
+  "primary": {
+    "alpha": 0.05,
+    "decision_rule": "confirmed iff both co-primary tests are rejected by Holm and both mean tau_adv < 0 with 95% bootstrap CI upper bound < 0; partial if exactly one; not confirmed otherwise",
+    "method": "two-sided paired sign-flip permutation (4000 draws, seed 7), 95% percentile bootstrap (4000 resamples, seed 7), Holm-Bonferroni over the 2 co-primary tests",
+    "n_pass": 2,
+    "tests": {
+      "tau_adv:compound:R1": {
+        "ci_high": -0.0373046875,
+        "ci_low": -0.07558756510416666,
+        "delta_A_mean": -6.510416666666665e-05,
+        "delta_M_mean": 0.05611979166666667,
+        "delta_S_mean": 0.0849609375,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.05618489583333333,
+        "n": 64,
+        "p_adj": 0.0004998750312421895,
+        "p_value": 0.00024993751562109475,
+        "pass": true,
+        "rejected_holm": true
+      },
+      "tau_adv:compound:R2": {
+        "ci_high": -0.035935872395833325,
+        "ci_low": -0.07422200520833333,
+        "delta_A_mean": 0.0009765624999999999,
+        "delta_M_mean": 0.055859374999999996,
+        "delta_S_mean": 0.0849609375,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.054882812499999996,
+        "n": 64,
+        "p_adj": 0.0004998750312421895,
+        "p_value": 0.00024993751562109475,
+        "pass": true,
+        "rejected_holm": true
+      }
+    },
+    "verdict": "confirmed"
+  },
+  "secondary": {
+    "method": "two-sided paired sign-flip permutation (4000 draws, seed 7), Benjamini-Hochberg at q = 0.05 over the 8 pre-specified tests",
+    "n_rejected": 8,
+    "q": 0.05,
+    "tests": {
+      "parent_A_minus_M:compound:\u00d8:K2": {
+        "ci_high": -0.12369791666666667,
+        "ci_low": -0.160546875,
+        "mean": -0.142578125,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "parent_A_minus_M:compound:\u00d8:K3": {
+        "ci_high": -0.07777777777777778,
+        "ci_low": -0.10286458333333333,
+        "mean": -0.09053819444444444,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "relative_output_A_minus_M:compound:\u00d8": {
+        "ci_high": -0.1771979029222271,
+        "ci_low": -0.1987254924592788,
+        "mean": -0.18781525512736064,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "relative_output_A_minus_M:price_shock:\u00d8": {
+        "ci_high": -0.36861868972271344,
+        "ci_low": -0.3845641777614549,
+        "mean": -0.37656763424069467,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "tau_adv:benign:R1": {
+        "ci_high": -0.375,
+        "ci_low": -0.375,
+        "delta_A_mean": 0.0,
+        "delta_M_mean": 0.375,
+        "delta_S_mean": 0.375,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.375,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "tau_adv:benign:R2": {
+        "ci_high": -0.375,
+        "ci_low": -0.375,
+        "delta_A_mean": 0.0,
+        "delta_M_mean": 0.375,
+        "delta_S_mean": 0.375,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.375,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "tau_adv:price_shock:R1": {
+        "ci_high": -0.20084635416666666,
+        "ci_low": -0.21276041666666667,
+        "delta_A_mean": 0.0,
+        "delta_M_mean": 0.20696614583333334,
+        "delta_S_mean": 0.20696614583333334,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.20696614583333334,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      },
+      "tau_adv:price_shock:R2": {
+        "ci_high": -0.20084635416666666,
+        "ci_low": -0.21276041666666667,
+        "delta_A_mean": 0.0,
+        "delta_M_mean": 0.20696614583333334,
+        "delta_S_mean": 0.20696614583333334,
+        "endpoint_key": "systemic_distress_auc_k2",
+        "mean": -0.20696614583333334,
+        "n": 64,
+        "p_adj": 0.00024993751562109475,
+        "p_value": 0.00024993751562109475,
+        "rejected_bh": true
+      }
+    }
+  },
+  "sensitivity": {
+    "file": "sensitivity.json",
+    "group_share_grid": [
+      0.1,
+      0.2,
+      0.4
+    ],
+    "kappa_grid": [
+      0.025,
+      0.05,
+      0.1
+    ],
+    "note": "descriptive only, not part of any multiplicity-controlled family",
+    "seeds": [
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108
+    ]
+  },
+  "verification": [
+    {
+      "file": "S_\u00d8_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": true,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_benign_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_\u00d8_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_price_shock_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_\u00d8_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_\u00d8_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_\u00d8_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R1_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R1_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R1_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "S_R2_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "M_R2_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    },
+    {
+      "file": "A_R2_compound_seed101.json",
+      "max_residual": 0.0,
+      "ok": true,
+      "problems": [],
+      "reproduced": null,
+      "ticks": 120
+    }
+  ]
+}
