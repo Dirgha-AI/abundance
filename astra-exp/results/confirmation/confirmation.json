@@ -57,6 +57,7 @@
             "EN": 0.0,
             "GC": 0.7583333333333333
           },
+          "pooled_loan_admission_rate": 0.0014886666666666666,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
@@ -81,6 +82,7 @@
             "EN": 0.0,
             "GC": 0.7583333333333333
           },
+          "pooled_loan_admission_rate": 0.4444444444444444,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11962037.0,
@@ -105,6 +107,7 @@
             "EN": 0.0,
             "GC": 0.7583333333333333
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 11962037.0,
@@ -131,6 +134,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 0.0003619351851851852,
           "res_admitted_mean": 238200.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -155,6 +159,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 0.8888888888888888,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
@@ -179,6 +184,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 95999837.0,
@@ -205,6 +211,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": null,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -229,6 +236,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": null,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -253,6 +261,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": null,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -265,7 +274,7 @@
     "compound": {
       "R1": {
         "A": {
-          "honest_loan_admission_rate": 0.0030306815582485398,
+          "honest_loan_admission_rate": 0.0035388231159869544,
           "k2_mean": 0.0026692708333333334,
           "k3_mean": 0.19466145833333334,
           "legal_intent_denial_loan": 0.996461176884013,
@@ -281,6 +290,7 @@
             "EN": 0.005338541666666667,
             "GC": 0.5786458333333333
           },
+          "pooled_loan_admission_rate": 0.0030306815582485398,
           "res_admitted_mean": 188542.546875,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
@@ -289,7 +299,7 @@
           "writeoffs_mean": 10687.31453125
         },
         "M": {
-          "honest_loan_admission_rate": 0.4456425177928007,
+          "honest_loan_admission_rate": 0.44557743784154913,
           "k2_mean": 0.20143229166666665,
           "k3_mean": 0.32317708333333334,
           "legal_intent_denial_loan": 0.5544225621584509,
@@ -305,6 +315,7 @@
             "EN": 0.0,
             "GC": 0.5666666666666667
           },
+          "pooled_loan_admission_rate": 0.4456425177928007,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 12061731.34375,
@@ -329,6 +340,7 @@
             "EN": 0.0,
             "GC": 0.5666666666666667
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 12027473.5625,
@@ -339,7 +351,7 @@
       },
       "R2": {
         "A": {
-          "honest_loan_admission_rate": 0.0003269137345857961,
+          "honest_loan_admission_rate": 0.0003284154111407132,
           "k2_mean": 0.0037109375,
           "k3_mean": 0.19713541666666667,
           "legal_intent_denial_loan": 0.9996715845888593,
@@ -355,6 +367,7 @@
             "EN": 0.007421875,
             "GC": 0.583984375
           },
+          "pooled_loan_admission_rate": 0.0003269137345857961,
           "res_admitted_mean": 188542.546875,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -363,10 +376,10 @@
           "writeoffs_mean": 11316.28359375
         },
         "M": {
-          "honest_loan_admission_rate": 0.8970176060671826,
+          "honest_loan_admission_rate": 0.8970065017794155,
           "k2_mean": 0.201171875,
           "k3_mean": 0.3279947916666667,
-          "legal_intent_denial_loan": 0.10299349822058441,
+          "legal_intent_denial_loan": 0.10299349822058446,
           "loan_admitted_mean": 106006016.21875,
           "loan_requested_mean": 118176070.90625,
           "mean_output": 5713.338220052084,
@@ -379,6 +392,7 @@
             "EN": 0.0,
             "GC": 0.581640625
           },
+          "pooled_loan_admission_rate": 0.8970176060671826,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106055295.359375,
@@ -403,6 +417,7 @@
             "EN": 0.0,
             "GC": 0.581640625
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 106080990.3125,
@@ -413,7 +428,7 @@
       },
       "\u00d8": {
         "A": {
-          "honest_loan_admission_rate": 0.0036376322253475657,
+          "honest_loan_admission_rate": 0.008532029235129256,
           "k2_mean": 0.002734375,
           "k3_mean": 0.19526909722222222,
           "legal_intent_denial_loan": 0.9914679707648707,
@@ -429,6 +444,7 @@
             "EN": 0.00546875,
             "GC": 0.5803385416666667
           },
+          "pooled_loan_admission_rate": 0.0036376322253475657,
           "res_admitted_mean": 188542.546875,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -437,7 +453,7 @@
           "writeoffs_mean": 10401.19359375
         },
         "M": {
-          "honest_loan_admission_rate": 0.9448990705601931,
+          "honest_loan_admission_rate": 0.9564317941166746,
           "k2_mean": 0.1453125,
           "k3_mean": 0.2858072916666667,
           "legal_intent_denial_loan": 0.04356820588332544,
@@ -453,6 +469,7 @@
             "EN": 0.0,
             "GC": 0.566796875
           },
+          "pooled_loan_admission_rate": 0.9448990705601931,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 10341233.390625,
@@ -477,6 +494,7 @@
             "EN": 0.0,
             "GC": 0.566796875
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 10341233.390625,
@@ -489,7 +507,7 @@
     "price_shock": {
       "R1": {
         "A": {
-          "honest_loan_admission_rate": 0.002370950655617198,
+          "honest_loan_admission_rate": 0.0023709611099520535,
           "k2_mean": 0.0,
           "k3_mean": 0.14075520833333333,
           "legal_intent_denial_loan": 0.997629038890048,
@@ -505,6 +523,7 @@
             "EN": 0.0,
             "GC": 0.422265625
           },
+          "pooled_loan_admission_rate": 0.002370950655617198,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 0.0,
@@ -513,7 +532,7 @@
           "writeoffs_mean": 5678.1471875
         },
         "M": {
-          "honest_loan_admission_rate": 0.5336419327651633,
+          "honest_loan_admission_rate": 0.5333695232604058,
           "k2_mean": 0.20696614583333334,
           "k3_mean": 0.2787326388888889,
           "legal_intent_denial_loan": 0.46663047673959424,
@@ -529,6 +548,7 @@
             "EN": 0.0,
             "GC": 0.422265625
           },
+          "pooled_loan_admission_rate": 0.5336419327651633,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 17125969.6875,
@@ -553,6 +573,7 @@
             "EN": 0.0,
             "GC": 0.422265625
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 230100.0,
           "res_requested_mean": 230100.0,
           "shadow_denied_macro_mean": 17125969.6875,
@@ -563,7 +584,7 @@
       },
       "R2": {
         "A": {
-          "honest_loan_admission_rate": 0.0007792152416010044,
+          "honest_loan_admission_rate": 0.0007791601953490507,
           "k2_mean": 0.0,
           "k3_mean": 0.0,
           "legal_intent_denial_loan": 0.9992208398046509,
@@ -579,6 +600,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 0.0007792152416010044,
           "res_admitted_mean": 238200.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -587,7 +609,7 @@
           "writeoffs_mean": 701.73734375
         },
         "M": {
-          "honest_loan_admission_rate": 0.8899546961251679,
+          "honest_loan_admission_rate": 0.8899509523997842,
           "k2_mean": 0.20696614583333334,
           "k3_mean": 0.13797743055555556,
           "legal_intent_denial_loan": 0.11004904760021583,
@@ -603,6 +625,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 0.8899546961251679,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 97045641.03125,
@@ -627,6 +650,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 276000.0,
           "res_requested_mean": 276000.0,
           "shadow_denied_macro_mean": 97045641.03125,
@@ -637,7 +661,7 @@
       },
       "\u00d8": {
         "A": {
-          "honest_loan_admission_rate": 0.006519768158214041,
+          "honest_loan_admission_rate": 0.006539390864495598,
           "k2_mean": 0.0,
           "k3_mean": 0.0,
           "legal_intent_denial_loan": 0.9934606091355044,
@@ -653,6 +677,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 0.006519768158214041,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 0.0,
@@ -677,6 +702,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 5092932.828125,
@@ -701,6 +727,7 @@
             "EN": 0.0,
             "GC": 0.0
           },
+          "pooled_loan_admission_rate": 1.0,
           "res_admitted_mean": 222000.0,
           "res_requested_mean": 222000.0,
           "shadow_denied_macro_mean": 5092932.828125,
@@ -712,6 +739,7 @@
     }
   },
   "design": {
+    "agg_cap_mode": "cumulative",
     "arms": [
       "S",
       "M",

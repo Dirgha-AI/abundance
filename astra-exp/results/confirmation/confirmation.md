@@ -8,8 +8,8 @@ Statistics: two-sided paired sign-flip permutation test (4,000 draws, seed 7), 9
 
 | test | n | mean tau_adv | 95% CI | permutation p | Holm p_adj | rejected | pass |
 |---|---|---|---|---|---|---|---|
-| tau_adv:compound:R1 | 64 | -0.0562 | [-0.0756, -0.0373] | 0.0002 | 0.0005 | True | True |
-| tau_adv:compound:R2 | 64 | -0.0549 | [-0.0742, -0.0359] | 0.0002 | 0.0005 | True | True |
+| tau_adv:compound:R1 | 64 | -0.0562 | [-0.0756, -0.0373] | 0.00025 | 0.00050 | True | True |
+| tau_adv:compound:R2 | 64 | -0.0549 | [-0.0742, -0.0359] | 0.00025 | 0.00050 | True | True |
 
 **H1 verdict: confirmed** (2/2 co-primary tests pass). Rule: confirmed iff both co-primary tests are rejected by Holm and both mean tau_adv < 0 with 95% bootstrap CI upper bound < 0; partial if exactly one; not confirmed otherwise.
 
@@ -22,14 +22,14 @@ Statistics: two-sided paired sign-flip permutation test (4,000 draws, seed 7), 9
 
 | test | n | mean | 95% CI | p | BH p_adj | rejected |
 |---|---|---|---|---|---|---|
-| tau_adv:price_shock:R1 | 64 | -0.2070 | [-0.2128, -0.2008] | 0.0002 | 0.0002 | True |
-| tau_adv:price_shock:R2 | 64 | -0.2070 | [-0.2128, -0.2008] | 0.0002 | 0.0002 | True |
-| tau_adv:benign:R1 | 64 | -0.3750 | [-0.3750, -0.3750] | 0.0002 | 0.0002 | True |
-| tau_adv:benign:R2 | 64 | -0.3750 | [-0.3750, -0.3750] | 0.0002 | 0.0002 | True |
-| parent_A_minus_M:compound:Ø:K2 | 64 | -0.1426 | [-0.1605, -0.1237] | 0.0002 | 0.0002 | True |
-| parent_A_minus_M:compound:Ø:K3 | 64 | -0.0905 | [-0.1029, -0.0778] | 0.0002 | 0.0002 | True |
-| relative_output_A_minus_M:compound:Ø | 64 | -0.1878 | [-0.1987, -0.1772] | 0.0002 | 0.0002 | True |
-| relative_output_A_minus_M:price_shock:Ø | 64 | -0.3766 | [-0.3846, -0.3686] | 0.0002 | 0.0002 | True |
+| tau_adv:price_shock:R1 | 64 | -0.2070 | [-0.2128, -0.2008] | 0.00025 | 0.00025 | True |
+| tau_adv:price_shock:R2 | 64 | -0.2070 | [-0.2128, -0.2008] | 0.00025 | 0.00025 | True |
+| tau_adv:benign:R1 | 64 | -0.3750 | [-0.3750, -0.3750] | 0.00025 | 0.00025 | True |
+| tau_adv:benign:R2 | 64 | -0.3750 | [-0.3750, -0.3750] | 0.00025 | 0.00025 | True |
+| parent_A_minus_M:compound:Ø:K2 | 64 | -0.1426 | [-0.1605, -0.1237] | 0.00025 | 0.00025 | True |
+| parent_A_minus_M:compound:Ø:K3 | 64 | -0.0905 | [-0.1029, -0.0778] | 0.00025 | 0.00025 | True |
+| relative_output_A_minus_M:compound:Ø | 64 | -0.1878 | [-0.1987, -0.1772] | 0.00025 | 0.00025 | True |
+| relative_output_A_minus_M:price_shock:Ø | 64 | -0.3766 | [-0.3846, -0.3686] | 0.00025 | 0.00025 | True |
 
 ## Benign welfare non-inferiority (H3 gate, benign Ø, A vs M)
 
@@ -90,17 +90,17 @@ Statistics: two-sided paired sign-flip permutation test (4,000 draws, seed 7), 9
 | price_shock | Ø | M | 21732 | 0.0 | 0 | 100.00% | 0.00% | 5092933 |
 | price_shock | Ø | A | 13488 | 51.1 | 0 | 0.65% | 99.35% | 0 |
 | price_shock | R1 | S | 15481 | 2.0 | 244948 | 100.00% | 0.00% | 17125970 |
-| price_shock | R1 | M | 17135 | 2.0 | 103693 | 53.36% | 46.66% | 17125970 |
+| price_shock | R1 | M | 17135 | 2.0 | 103693 | 53.34% | 46.66% | 17125970 |
 | price_shock | R1 | A | 13709 | 55.1 | 5678 | 0.24% | 99.76% | 0 |
 | price_shock | R2 | S | 12478 | 16.0 | 959828 | 100.00% | 0.00% | 97045641 |
 | price_shock | R2 | M | 12375 | 16.0 | 840228 | 89.00% | 11.00% | 97045641 |
 | price_shock | R2 | A | 13271 | 69.1 | 702 | 0.08% | 99.92% | 0 |
 | compound | Ø | S | 6537 | 113.1 | 57129 | 100.00% | 0.00% | 10341233 |
-| compound | Ø | M | 6341 | 144.3 | 85475 | 94.49% | 4.36% | 10341233 |
-| compound | Ø | A | 5126 | 408.1 | 10401 | 0.36% | 99.15% | 0 |
+| compound | Ø | M | 6341 | 144.3 | 85475 | 95.64% | 4.36% | 10341233 |
+| compound | Ø | A | 5126 | 408.1 | 10401 | 0.85% | 99.15% | 0 |
 | compound | R1 | S | 8177 | 2.0 | 244879 | 100.00% | 0.00% | 12027474 |
 | compound | R1 | M | 6957 | 103.5 | 103683 | 44.56% | 55.44% | 12061731 |
-| compound | R1 | A | 5198 | 400.4 | 10687 | 0.30% | 99.65% | 0 |
+| compound | R1 | A | 5198 | 400.4 | 10687 | 0.35% | 99.65% | 0 |
 | compound | R2 | S | 5815 | 192.5 | 1029477 | 100.00% | 0.00% | 106080990 |
 | compound | R2 | M | 5713 | 209.0 | 918794 | 89.70% | 10.30% | 106055295 |
 | compound | R2 | A | 4994 | 454.0 | 11316 | 0.03% | 99.97% | 0 |
