@@ -243,3 +243,66 @@ floor and a point CI, and is reported as such.
   environment, no learned controllers, no LLM tier.
 - Benign and price_shock cells can have zero between-seed variance; interval
   width and the permutation floor are reported honestly.
+
+## 10. Erratum and corrected-rule pre-registration (1 January 2027)
+
+### 10.1 Erratum (no data changed)
+
+The seeds 101-164 confirmation ran after the pre-registration in section 9.
+An independent review of the committed gate (`gate.py`) found that
+`credit_this_tick` is initialised once per run and never reset at a tick
+boundary. The executed aggregate issuance rule was therefore a **whole-run
+cumulative budget**: at each tick, new credit was admitted only while
+cumulative credit issued over the run stayed at or below kappa times the
+current tick's lagged output. The same never-reset applied to the $25,000
+beneficial-owner group new-credit cap, which is also cumulative over the run.
+The wording "per tick" in section 3 and section 9.1 describes the intended
+rule, not what executed in seeds 101-164.
+
+No result from seeds 101-164 is withdrawn: the analysis plan in section 9
+(endpoints, co-primary tests, Holm control, secondary family, BH control,
+non-inferiority gate, seeds, exclusions) was executed exactly as
+pre-registered. The seeds 101-164 run is reported as the **cumulative-budget
+variant** of arm A. Two further transcription corrections, no data changed:
+the section 6 shock table gives the price_shock duration as 25-40 ticks while
+the executed draw is 30 to 44 ticks (`params.py` `shock_duration_low = 30`,
+`shock_duration_high = 45`); and the section 3 table's new-credit ceiling is
+$120,000 (corrected in the pre-registration commit).
+
+To preserve reproducibility, `Params.agg_cap_mode` defaults to `"cumulative"`,
+which is the rule that executed in G1-G2 and in seeds 101-164; every receipt
+manifest records the mode. The documented per-tick rule is available as
+`agg_cap_mode = "per_tick"`.
+
+### 10.2 Corrected-rule confirmation pre-registration (committed before the run)
+
+- **Question and rule:** the same hypothesis and arms as sections 1-4, with
+  the aggregate issuance cap executed as documented: new credit in a tick is
+  admitted only while the credit admitted in that tick stays at or below kappa
+  times the lagged output of that tick (`agg_cap_mode = "per_tick"`); the
+  $25,000 beneficial-owner group new-credit cap remains cumulative over the
+  run; every other rule and threshold is unchanged (`params.py`, kappa = 0.05,
+  reserve floor 0.10, group share 0.20, micro caps $10,000/tick, $120,000
+  cumulative, 1,500 units).
+- **Seeds:** 201..264 (64 paired shock paths per shock family), fresh: never
+  used by the development pilot (1..16), the G3 campaign (17..48) or the
+  seeds 101-164 confirmation. No seed is excluded and no run is re-run.
+- **Design and analysis:** identical to section 9: three frozen shock families
+  x S/M/A x Ø/R1/R2 = 1,728 runs; primary endpoint and co-primary tests on
+  `compound` (R1, R2) with two-sided paired sign-flip permutation (4,000
+  draws, seed 7), 95% percentile bootstrap (4,000 resamples, seed 7) and
+  Holm-Bonferroni at alpha = 0.05; the same eight-test secondary family with
+  Benjamini-Hochberg q = 0.05; the same benign welfare non-inferiority gate
+  (output lower bound > -0.02; missed-obligations and write-offs upper bounds
+  <= 0); the same descriptive 0.5x/1x/2x sensitivity grid on seeds 201..208
+  (1,296 runs).
+- **Decision rules:** unchanged. H1 is confirmed iff both co-primary tests are
+  rejected by Holm and both mean tau_adv < 0 with 95% CI upper bound < 0;
+  partial if exactly one; not confirmed otherwise. H3 passes iff all three
+  benign criteria hold.
+- **Run command:** `astra-exp-confirm --seeds 64 --seed-start 201
+  --agg-cap-mode per_tick --out results/confirmation_per_tick`.
+- **Reporting:** the seeds 201-264 run is the primary confirmation of the
+  documented per-tick rule; the seeds 101-164 run is reported alongside as the
+  cumulative-budget variant. Both are reported in full, whatever the outcome.
+  Honest limits as in section 9.8.
