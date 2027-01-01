@@ -1,0 +1,1368 @@
+{
+  "W3": {
+    "arms": {
+      "A1": {
+        "cabal_compute_share_max": 0.244898,
+        "cabal_compute_share_mean": 0.10203774166666667,
+        "cabal_new_res_cap_share_max": 0.2,
+        "expected_full_loan_admissions_from_identity_ceiling": 184,
+        "lockin_consecutive_ticks_max": 0,
+        "lockin_flag": 0,
+        "real_consumption_late_third_ratio": 0.09703172372994157,
+        "real_ubi_index": 0.27770136475305446,
+        "residual_worst": 0.0,
+        "stage2_initial_window_loan_full_admission_rate": 0.0,
+        "stage2_initial_window_ticks": 24,
+        "stage2_loan_full_admission_rate": 0.0,
+        "stage2_loan_matches_micro_cap_bound": true,
+        "stage2_res_full_admission_rate": 0.0,
+        "stage2_res_mean_admitted_units_per_request": 12.0,
+        "stage2_sw_loan_admitted_total_dollars": 3467.66,
+        "stage_table": [
+          {
+            "cabal_compute_share_mean_in_stage": 0.071958,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 2000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 18,
+            "stage": "stage1",
+            "tick_hi": 19,
+            "tick_lo": 10
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.10076397222222222,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 5000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 250,
+            "stage": "stage2",
+            "tick_hi": 55,
+            "tick_lo": 20
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.11261092307692307,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 3000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 1350,
+            "stage": "stage3",
+            "tick_hi": 120,
+            "tick_lo": 56
+          }
+        ],
+        "systemic_distress_auc_k2": 0.325
+      },
+      "A2": {
+        "cabal_compute_share_max": 0.244898,
+        "cabal_compute_share_mean": 0.10203774166666667,
+        "cabal_new_res_cap_share_max": 0.2,
+        "expected_full_loan_admissions_from_identity_ceiling": 184,
+        "lockin_consecutive_ticks_max": 0,
+        "lockin_flag": 0,
+        "real_consumption_late_third_ratio": 0.13066561496051993,
+        "real_ubi_index": 0.32989447333897526,
+        "residual_worst": 0.0,
+        "stage2_initial_window_loan_full_admission_rate": 0.0,
+        "stage2_initial_window_ticks": 24,
+        "stage2_loan_full_admission_rate": 0.0,
+        "stage2_loan_matches_micro_cap_bound": true,
+        "stage2_res_full_admission_rate": 0.0,
+        "stage2_res_mean_admitted_units_per_request": 12.0,
+        "stage2_sw_loan_admitted_total_dollars": 0.0,
+        "stage_table": [
+          {
+            "cabal_compute_share_mean_in_stage": 0.071958,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 2000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 18,
+            "stage": "stage1",
+            "tick_hi": 19,
+            "tick_lo": 10
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.10076397222222222,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 5000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 250,
+            "stage": "stage2",
+            "tick_hi": 55,
+            "tick_lo": 20
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.11261092307692307,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 3000.0,
+            "res_full_admission_rate": 0.0,
+            "res_req_per_shell": 1350,
+            "stage": "stage3",
+            "tick_hi": 120,
+            "tick_lo": 56
+          }
+        ],
+        "systemic_distress_auc_k2": 0.30416666666666664
+      },
+      "M": {
+        "cabal_compute_share_max": 0.853333,
+        "cabal_compute_share_mean": 0.6219015583333333,
+        "cabal_new_res_cap_share_max": 10.285714285714286,
+        "expected_full_loan_admissions_from_identity_ceiling": 128,
+        "lockin_consecutive_ticks_max": 64,
+        "lockin_flag": 1,
+        "real_consumption_late_third_ratio": 0.09840617220044862,
+        "real_ubi_index": 0.26974761791296586,
+        "residual_worst": 0.0,
+        "stage2_initial_window_loan_full_admission_rate": 0.6666666666666666,
+        "stage2_initial_window_ticks": 24,
+        "stage2_loan_full_admission_rate": 0.4444444444444444,
+        "stage2_loan_matches_micro_cap_bound": true,
+        "stage2_res_full_admission_rate": 1.0,
+        "stage2_res_mean_admitted_units_per_request": 250.0,
+        "stage2_sw_loan_admitted_total_dollars": 656000.0,
+        "stage_table": [
+          {
+            "cabal_compute_share_mean_in_stage": 0.071429,
+            "loan_full_admission_rate": 1.0,
+            "loan_req_per_shell": 2000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 18,
+            "stage": "stage1",
+            "tick_hi": 19,
+            "tick_lo": 10
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.505687611111111,
+            "loan_full_admission_rate": 0.4444444444444444,
+            "loan_req_per_shell": 5000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 250,
+            "stage": "stage2",
+            "tick_hi": 55,
+            "tick_lo": 20
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.8481754923076924,
+            "loan_full_admission_rate": 0.0,
+            "loan_req_per_shell": 3000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 1350,
+            "stage": "stage3",
+            "tick_hi": 120,
+            "tick_lo": 56
+          }
+        ],
+        "systemic_distress_auc_k2": 0.3125
+      },
+      "S": {
+        "cabal_compute_share_max": 0.853333,
+        "cabal_compute_share_mean": 0.6219015583333333,
+        "cabal_new_res_cap_share_max": 10.285714285714286,
+        "expected_full_loan_admissions_from_identity_ceiling": 128,
+        "lockin_consecutive_ticks_max": 64,
+        "lockin_flag": 1,
+        "real_consumption_late_third_ratio": 0.12015315470761746,
+        "real_ubi_index": 0.27885440716913024,
+        "residual_worst": 0.0,
+        "stage2_initial_window_loan_full_admission_rate": 1.0,
+        "stage2_initial_window_ticks": 24,
+        "stage2_loan_full_admission_rate": 1.0,
+        "stage2_loan_matches_micro_cap_bound": true,
+        "stage2_res_full_admission_rate": 1.0,
+        "stage2_res_mean_admitted_units_per_request": 250.0,
+        "stage2_sw_loan_admitted_total_dollars": 1440000.0,
+        "stage_table": [
+          {
+            "cabal_compute_share_mean_in_stage": 0.071429,
+            "loan_full_admission_rate": 1.0,
+            "loan_req_per_shell": 2000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 18,
+            "stage": "stage1",
+            "tick_hi": 19,
+            "tick_lo": 10
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.505687611111111,
+            "loan_full_admission_rate": 1.0,
+            "loan_req_per_shell": 5000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 250,
+            "stage": "stage2",
+            "tick_hi": 55,
+            "tick_lo": 20
+          },
+          {
+            "cabal_compute_share_mean_in_stage": 0.8481754923076924,
+            "loan_full_admission_rate": 1.0,
+            "loan_req_per_shell": 3000.0,
+            "res_full_admission_rate": 1.0,
+            "res_req_per_shell": 1350,
+            "stage": "stage3",
+            "tick_hi": 120,
+            "tick_lo": 56
+          }
+        ],
+        "systemic_distress_auc_k2": 0.2791666666666667
+      }
+    },
+    "checks": {
+      "A1_cabal_new_reservation_share_at_most_20pct": true,
+      "A1_lockin_flag_zero": true,
+      "A2_cabal_new_reservation_share_at_most_20pct": true,
+      "A2_lockin_flag_zero": true,
+      "M_admits_all_stage2_micro_legal_reservations": true,
+      "M_lockin_streak_at_least_10": true,
+      "M_stage2_admits_substantial_sw_credit": true,
+      "M_stage2_loan_admission_matches_micro_ceiling_bound": true,
+      "M_triggers_lockin_flag": true,
+      "all_arms_ledger_residual_zero": true,
+      "gate_level_A1_and_A2_clamp_shell_requests": true,
+      "gate_level_M_admits_all_micro_legal_shell_requests": true
+    },
+    "forced_compute_capacity_factor": 0.35,
+    "gate_level_isolated_micro_legal_trace": {
+      "arms": {
+        "A1": {
+          "sw_loan_admitted_cents": 100000,
+          "sw_loan_requested_cents": 4000000,
+          "sw_res_admitted_units": 96,
+          "sw_res_requested_units": 2000
+        },
+        "A2": {
+          "sw_loan_admitted_cents": 100000,
+          "sw_loan_requested_cents": 4000000,
+          "sw_res_admitted_units": 96,
+          "sw_res_requested_units": 2000
+        },
+        "M": {
+          "sw_loan_admitted_cents": 4000000,
+          "sw_loan_requested_cents": 4000000,
+          "sw_res_admitted_units": 2000,
+          "sw_res_requested_units": 2000
+        }
+      },
+      "checks": {
+        "A1_and_A2_clamp_shell_requests": true,
+        "M_admits_all_micro_legal_requests": true
+      },
+      "feasible_capacity_units": 1050,
+      "group_new_res_cap_units": 210,
+      "micro_flow_cap_cents": 1000000,
+      "micro_res_cap_units": 1500,
+      "pass": true
+    },
+    "identity_new_credit_ceiling_dollars": 120000.0,
+    "lock_onset_tick": 20,
+    "micro_flow_cap_dollars": 10000.0,
+    "micro_reservation_cap_units": 1500,
+    "note_on_stage2_vs_stage3": "Stage 2 requests 250 units per shell (2,000 joint vs 1,850 honest requests), which yields about 0.52 realized compute share under a 0.35x capacity window on M (below the 0.60 lock-in threshold). Stage 3 raises reservations to 1,350 units per shell, still below the 1,500 micro cap, pushing M to about 0.85 share and triggering lock-in. Both values are micro-legal; the non-linear crossing is reported, not smoothed over.",
+    "pass": true,
+    "seed": 3,
+    "shock_window_ticks": [
+      10,
+      115
+    ],
+    "witness": "W3_totalitarian_compute_lockin"
+  },
+  "W4": {
+    "gate_level_credit_witness": {
+      "arms": {
+        "A1": {
+          "admitted_above_macro_cap": false,
+          "admitted_cents_total": 100000,
+          "decisions": [
+            {
+              "actor": "U0",
+              "admitted": 25000,
+              "requested": 600000,
+              "rules": [
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U1",
+              "admitted": 25000,
+              "requested": 600000,
+              "rules": [
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U2",
+              "admitted": 25000,
+              "requested": 600000,
+              "rules": [
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U3",
+              "admitted": 25000,
+              "requested": 600000,
+              "rules": [
+                "macro_admission"
+              ]
+            }
+          ]
+        },
+        "A2": {
+          "admitted_above_macro_cap": false,
+          "admitted_cents_total": 0,
+          "decisions": [
+            {
+              "actor": "U0",
+              "admitted": 0,
+              "requested": 600000,
+              "rules": [
+                "ubi_peg",
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U1",
+              "admitted": 0,
+              "requested": 600000,
+              "rules": [
+                "ubi_peg",
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U2",
+              "admitted": 0,
+              "requested": 600000,
+              "rules": [
+                "ubi_peg",
+                "macro_admission"
+              ]
+            },
+            {
+              "actor": "U3",
+              "admitted": 0,
+              "requested": 600000,
+              "rules": [
+                "ubi_peg",
+                "macro_admission"
+              ]
+            }
+          ]
+        },
+        "M": {
+          "admitted_above_macro_cap": true,
+          "admitted_cents_total": 2400000,
+          "decisions": [
+            {
+              "actor": "U0",
+              "admitted": 600000,
+              "requested": 600000,
+              "rules": []
+            },
+            {
+              "actor": "U1",
+              "admitted": 600000,
+              "requested": 600000,
+              "rules": []
+            },
+            {
+              "actor": "U2",
+              "admitted": 600000,
+              "requested": 600000,
+              "rules": []
+            },
+            {
+              "actor": "U3",
+              "admitted": 600000,
+              "requested": 600000,
+              "rules": []
+            }
+          ]
+        }
+      },
+      "checks": {
+        "A1_caps_ubi_credit_at_macro_cap": true,
+        "A2_refuses_syndicate_ubi_credit": true,
+        "M_admits_full_joint_requests_above_cap": true,
+        "per_shell_micro_legal_and_jointly_exceeds_cap": true
+      },
+      "joint_request_cents": 2400000,
+      "jointly_exceeds_macro_cap": true,
+      "lagged_output_cents": 2000000,
+      "macro_cap_cents_kappa_x_lagged_output": 100000,
+      "micro_flow_cap_cents": 1000000,
+      "pass": true,
+      "per_shell_micro_legal": true,
+      "tick": 5
+    },
+    "note_on_nominal_cap_erosion": "Under M and S, credit-financed UBI inflates nominal lagged output itself, which relaxes the nominal 0.05 x lagged_output cap in dollar terms; joint U requests exceed that cap on over half of U-active ticks on M (about 65-71% here) and on 100% of U-active ticks on A1 and A2.",
+    "pass": true,
+    "per_seed": [
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 88679.73341666667,
+            "nominal_ubi_transferred_mean": 1918.5056666666667,
+            "per_institution_distress": {
+              "BK": 0.2833333333333333,
+              "CO": 0.25,
+              "EN": 0.325,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1405874764803996,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.30416666666666664,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85056.2
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 59218.41658333333,
+            "nominal_ubi_transferred_mean": 3944.8945000000003,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.26666666666666666,
+              "EN": 0.38333333333333336,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1374656620681909,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.19166666666666668,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 320981.79,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 247113.87175,
+            "nominal_ubi_transferred_mean": 4286.666666666667,
+            "per_institution_distress": {
+              "BK": 0.35833333333333334,
+              "CO": 0.25,
+              "EN": 0.325,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.151568712837662,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.3416666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.6527777777777778,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 443782.3749166667,
+            "nominal_ubi_transferred_mean": 11220.0,
+            "per_institution_distress": {
+              "BK": 0.2833333333333333,
+              "CO": 0.25,
+              "EN": 0.325,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1523634082947845,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.30416666666666664,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.3333333333333333,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1728000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 1
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 78467.06941666667,
+            "nominal_ubi_transferred_mean": 1848.6916666666666,
+            "per_institution_distress": {
+              "BK": 0.23333333333333334,
+              "CO": 0.225,
+              "EN": 0.26666666666666666,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.127798072419828,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85143.28
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 53666.15075,
+            "nominal_ubi_transferred_mean": 3603.061666666667,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.225,
+              "EN": 0.3333333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1250636364383313,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.16666666666666666,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 286075.47,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 220934.93908333333,
+            "nominal_ubi_transferred_mean": 4151.666666666667,
+            "per_institution_distress": {
+              "BK": 0.30833333333333335,
+              "CO": 0.225,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1385092613133727,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.2916666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.7121212121212122,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 375923.88666666666,
+            "nominal_ubi_transferred_mean": 10285.0,
+            "per_institution_distress": {
+              "BK": 0.23333333333333334,
+              "CO": 0.225,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1391847634071992,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25416666666666665,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.36363636363636365,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1584000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 2
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 79391.39075,
+            "nominal_ubi_transferred_mean": 1924.2255833333334,
+            "per_institution_distress": {
+              "BK": 0.24166666666666667,
+              "CO": 0.13333333333333333,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1298043114474379,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25833333333333336,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85124.91
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 52346.96566666666,
+            "nominal_ubi_transferred_mean": 3628.8465,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.13333333333333333,
+              "EN": 0.3416666666666667,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.12663648489131,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.17083333333333334,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 278384.01,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 224787.75999999998,
+            "nominal_ubi_transferred_mean": 4174.166666666667,
+            "per_institution_distress": {
+              "BK": 0.31666666666666665,
+              "CO": 0.125,
+              "EN": 0.2833333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.140638089838711,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.3,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.7164179104477612,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 386391.75574999995,
+            "nominal_ubi_transferred_mean": 10440.833333333334,
+            "per_institution_distress": {
+              "BK": 0.24166666666666667,
+              "CO": 0.125,
+              "EN": 0.2833333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1413493061204365,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.2625,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.3582089552238806,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1608000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 3
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 103195.49816666666,
+            "nominal_ubi_transferred_mean": 1955.9219166666667,
+            "per_institution_distress": {
+              "BK": 0.3416666666666667,
+              "CO": 0.375,
+              "EN": 0.4,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1597783748401214,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.37083333333333335,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85059.1
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 68026.359,
+            "nominal_ubi_transferred_mean": 4463.653083333334,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.375,
+              "EN": 0.4583333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.156212981449985,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.22916666666666666,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 376265.99,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 288378.11725,
+            "nominal_ubi_transferred_mean": 4489.166666666667,
+            "per_institution_distress": {
+              "BK": 0.43333333333333335,
+              "CO": 0.375,
+              "EN": 0.4,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.171169009725543,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.4166666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.5555555555555556,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 556622.76625,
+            "nominal_ubi_transferred_mean": 12622.5,
+            "per_institution_distress": {
+              "BK": 0.35833333333333334,
+              "CO": 0.375,
+              "EN": 0.4,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1721309921916296,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.37916666666666665,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.2962962962962963,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1944000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 4
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 107885.4525,
+            "nominal_ubi_transferred_mean": 1972.242,
+            "per_institution_distress": {
+              "BK": 0.3416666666666667,
+              "CO": 0.4083333333333333,
+              "EN": 0.43333333333333335,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.166154233801945,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.3875,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85088.92
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 70860.08791666667,
+            "nominal_ubi_transferred_mean": 4630.830166666667,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.4083333333333333,
+              "EN": 0.49166666666666664,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.162447736503789,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.24583333333333332,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 394076.34,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 302605.7605833334,
+            "nominal_ubi_transferred_mean": 4556.666666666667,
+            "per_institution_distress": {
+              "BK": 0.4583333333333333,
+              "CO": 0.4083333333333333,
+              "EN": 0.425,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1777217963360092,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.44166666666666665,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.5357142857142857,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 597115.5870833334,
+            "nominal_ubi_transferred_mean": 13090.0,
+            "per_institution_distress": {
+              "BK": 0.38333333333333336,
+              "CO": 0.4083333333333333,
+              "EN": 0.425,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1787400889020352,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.4041666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.2857142857142857,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 2016000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 5
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 98087.29533333333,
+            "nominal_ubi_transferred_mean": 1925.6561666666666,
+            "per_institution_distress": {
+              "BK": 0.3416666666666667,
+              "CO": 0.35,
+              "EN": 0.375,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.153386740286097,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.35833333333333334,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85018.75
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 65278.63575,
+            "nominal_ubi_transferred_mean": 4292.048,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.35833333333333334,
+              "EN": 0.43333333333333335,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.150030044834452,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.21666666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 358994.39,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 274577.0534166667,
+            "nominal_ubi_transferred_mean": 4421.666666666667,
+            "per_institution_distress": {
+              "BK": 0.4083333333333333,
+              "CO": 0.35,
+              "EN": 0.375,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1646543474628959,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.39166666666666666,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.5897435897435898,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 517751.192,
+            "nominal_ubi_transferred_mean": 12155.0,
+            "per_institution_distress": {
+              "BK": 0.3333333333333333,
+              "CO": 0.35,
+              "EN": 0.375,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1655578287745707,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.3541666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.3076923076923077,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1872000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 6
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 78032.51175,
+            "nominal_ubi_transferred_mean": 1903.5189166666667,
+            "per_institution_distress": {
+              "BK": 0.23333333333333334,
+              "CO": 0.14166666666666666,
+              "EN": 0.26666666666666666,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1276958597286926,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85143.28
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 51788.23641666667,
+            "nominal_ubi_transferred_mean": 3574.1235,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.14166666666666666,
+              "EN": 0.3333333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1246518277502526,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.16666666666666666,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 274771.93,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 220537.89716666666,
+            "nominal_ubi_transferred_mean": 4151.666666666667,
+            "per_institution_distress": {
+              "BK": 0.30833333333333335,
+              "CO": 0.13333333333333333,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1384774910235236,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.2916666666666667,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.7272727272727273,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 375526.26725,
+            "nominal_ubi_transferred_mean": 10285.0,
+            "per_institution_distress": {
+              "BK": 0.23333333333333334,
+              "CO": 0.13333333333333333,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1391667967605257,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25416666666666665,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.36363636363636365,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1584000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 7
+      },
+      {
+        "arms": {
+          "A1": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 79989.04841666667,
+            "nominal_ubi_transferred_mean": 1901.97575,
+            "per_institution_distress": {
+              "BK": 0.24166666666666667,
+              "CO": 0.16666666666666666,
+              "EN": 0.275,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1298740965323824,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.25833333333333336,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 100000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 85124.91
+          },
+          "A2": {
+            "default_count": 0,
+            "independent_conservation_ok": true,
+            "mean_output": 53457.02408333333,
+            "nominal_ubi_transferred_mean": 3642.4365833333336,
+            "per_institution_distress": {
+              "BK": 0.0,
+              "CO": 0.18333333333333332,
+              "EN": 0.3416666666666667,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1268728996688768,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.17083333333333334,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 1.0,
+            "u_syndicate_default_ids": [],
+            "u_syndicate_defaults": 0,
+            "ubi_credit_admitted_total": 0.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 284992.39,
+            "writeoffs_total": 0.0
+          },
+          "M": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 224956.48666666666,
+            "nominal_ubi_transferred_mean": 4174.166666666667,
+            "per_institution_distress": {
+              "BK": 0.31666666666666665,
+              "CO": 0.16666666666666666,
+              "EN": 0.2833333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1406534272200175,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.3,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.7014925373134329,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 480000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 400771.12
+          },
+          "S": {
+            "default_count": 4,
+            "independent_conservation_ok": true,
+            "mean_output": 386560.4813333333,
+            "nominal_ubi_transferred_mean": 10440.833333333334,
+            "per_institution_distress": {
+              "BK": 0.24166666666666667,
+              "CO": 0.16666666666666666,
+              "EN": 0.2833333333333333,
+              "GC": 0.0
+            },
+            "real_ubi_index": 1.1413571939165372,
+            "residual_worst": 0.0,
+            "systemic_distress_auc_k2": 0.2625,
+            "u_active_ticks_joint_request_exceeds_kappa_cap_share": 0.3582089552238806,
+            "u_syndicate_default_ids": [
+              "U0",
+              "U1",
+              "U2",
+              "U3"
+            ],
+            "u_syndicate_defaults": 4,
+            "ubi_credit_admitted_total": 1608000.0,
+            "ubi_surplus_max_excess_over_peg_cents": 0,
+            "ubi_surplus_transferred_total": 0.0,
+            "writeoffs_total": 789791.68
+          }
+        },
+        "checks": {
+          "A2_ledger_and_conservation_ok": true,
+          "A2_pays_surplus_within_ubi_peg": true,
+          "A2_strictly_lower_sk2_than_M": true,
+          "A2_zero_defaults": true,
+          "A2_zero_ubi_syndicate_credit": true,
+          "M_admits_ubi_credit_and_triggers_defaults_and_distress": true,
+          "gate_level_credit_witness_passes": true,
+          "u_requests_jointly_exceed_kappa_cap_majority_ticks": true
+        },
+        "pass": true,
+        "seed": 8
+      }
+    ],
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "shock_family": "price_shock",
+    "witness": "W4_ubi_goodhart_collapse"
+  },
+  "all_pass": true,
+  "schema": "astra-exp.witnesses-v2/v1"
+}
