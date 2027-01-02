@@ -440,7 +440,7 @@ for us:
 | Encryption in transit and at rest | AWS/GCP config | In transit depends on deployment; at rest is Postgres default — need explicit KMS and evidence |
 | Backup + **restore testing** with dated RTO/RPO | Cloud provider | No. `docker-compose.yml` mounts a named volume; no backup job, no restore test, no RTO/RPO stated |
 | Logging/monitoring with alert routing | CloudWatch/Datadog/PagerDuty | Prometheus metrics exist (`src/metrics/registry.ts`); no alert routing, no on-call |
-| Vulnerability management with SLAs and evidence of remediation | Dependabot/Snyk/CI | CI exists; `STATUS_AND_REMAINING.md:121` admits open dependency advisories |
+| Vulnerability management with SLAs and evidence of remediation | Dependabot/CI | CI exists; `STATUS_AND_REMAINING.md:121` admits open dependency advisories |
 | Vendor management (fourth parties named, reviewed annually) | Manual | No register — and §2.2 shows OpenSanctions will be a fourth party |
 | Incident response plan tested | Manual + tabletop | No |
 | Policies (12+ documents), background checks, security training, annual pentest | Manual | No |
