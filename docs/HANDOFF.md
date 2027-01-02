@@ -133,10 +133,7 @@ docker exec -i auditpg psql -U postgres < test/fixtures/audit_chain_check.sql
 | Document | What it answers |
 |---|---|
 | `docs/research/VERDICTS.md` | Every decision, verified or wrong, with a fix order |
-| `docs/research/SETTLEMENT.md` | Chains, finality, x402 V2, escrow |
-| `docs/research/CUSTODY.md` | Lit, CDP, Turnkey, Safe, 4337 vs 7702, cap models |
 | `docs/research/POLICY_COMPLIANCE.md` | Policy engines, sanctions, KYB, audit log, SOC 2 |
-| `docs/research/MARKET_POSITION.md` | Competitors, standards, and what to stop building |
 | `docs/research/OSS_INTEGRATION.md` | Gap-to-repository map with licences checked |
 | `docs/SITE.md` | Website sitemap, page copy, competitive comparisons, claims register |
 | `docs/SANCTIONS.md` | yente deployment, sizing, licensing, failure semantics |

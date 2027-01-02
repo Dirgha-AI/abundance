@@ -52,7 +52,7 @@ The last one is not optional. An audit that ends in advice is a failure of this 
 | 3 | `ROADMAP.md` | The plan you are auditing and will amend |
 | 4 | `docs/HANDOFF.md` | Current state, where everything lives, known quirks |
 | 5 | `docs/SITE.md` | Every public claim in publish-ready form, plus the claims register |
-| 6 | `docs/research/SETTLEMENT.md`, `CUSTODY.md`, `POLICY_COMPLIANCE.md`, `MARKET_POSITION.md`, `OSS_INTEGRATION.md`, `SIGNER_DECISION.md`, `SAFE_DECISION.md`, `CUSTODY_DECISION.md` | The evidence base behind the audit and the roadmap |
+| 6 | `docs/research/POLICY_COMPLIANCE.md`, `OSS_INTEGRATION.md`, `SAFE_DECISION.md`, `CUSTODY_DECISION.md`, `VERDICTS.md` | The evidence base behind the audit and the roadmap |
 | 7 | `src/bank/engine.ts`, `src/bank/auth.ts`, `src/routes/*.ts` | Where the money and the identity decisions happen |
 | 8 | `contracts/*.sol`, `test/*.t.sol` | The on-chain half |
 | 9 | `src/payments/*`, `src/db/*`, `src/compliance/*`, `src/identity/*`, `src/wallet/*` | The rest of the critical path |
@@ -217,8 +217,7 @@ Our previous research is dated 2026-11-27 and will drift. Refresh it with source
 
 - **Standards**: x402 (version, governance, what changed since our audit), AP2, Agentic Commerce
   Protocol, Visa TAP, ERC-8004 and ERC-8183 status, MCP spec version.
-- **Competitors**: Coinbase (CDP, AgentKit, Agent Controls), Catena, Skyfire, Circle Gateway, Stripe/
-  Tempo/Mpp, Turnkey, Safe. For each: what shipped since our audit, what they now do that we do not,
+- **External standards & ecosystem**: For each relevant payment/custody standard, what shipped since our audit and what gaps remain,
   and any pricing change.
 - **Chains**: where agent settlement volume actually is this month, and whether Base is still the right
   default.

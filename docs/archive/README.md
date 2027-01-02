@@ -7,5 +7,4 @@ This directory preserves earlier working drafts, red-team analyses, and pre-hard
 - `ENTERPRISE_ROADMAP.md` — earlier enterprise roadmap draft
 - `FIRST_HAND_CODE_REVIEW.md` — earlier code review log
 - `STATUS_AND_REMAINING.md` — 2026-11-27 pre-M1/M2 status snapshot (predates on-chain EIP-712 dual-signature escrow, Base default, CREATE2, Safe+Zodiac, and the 73-test Foundry suite)
-- `SWOT_ANALYSIS.md` — internal strategic SWOT draft
 - `TASKS.md` — earlier task tracker

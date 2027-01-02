@@ -1,7 +1,7 @@
 # Custody decision — the recommendation
 
 2026-11-27. This is the decision memo. The evidence behind it is in
-[`SIGNER_DECISION.md`](SIGNER_DECISION.md) (signing backends, 54 sources) and
+signing-backend evaluation (archived privately) and
 [`SAFE_DECISION.md`](SAFE_DECISION.md) (on-chain dual control). Read those for the citations; this
 file is the call, the reasoning in one pass, and the order of work.
 

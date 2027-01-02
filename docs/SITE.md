@@ -44,7 +44,6 @@ reads as if the software were deployable today is a defect in this pack.
 | Product | `/product` | always |
 | For robotics | `/for-robotics` | always |
 | For agents | `/for-agents` | always |
-| Compare | `/compare` | always |
 | Security | `/security` | always |
 | Docs | `/docs` | always |
 | Pricing | `/pricing` | always |
@@ -57,7 +56,7 @@ button **Read the source** → `https://github.com/salikshah/abundance-2.0`.
 
 **Navigation rules**
 
-- `/compare` and `/security` sit in the primary nav, not a dropdown. They are the two pages a
+- `/security` sits in the primary nav, not a dropdown. It is the page a
   procurement reviewer looks for and should not have to hunt for.
 - The CTA is the repository, not a demo booking, until a demo environment exists for a third party to
   run without the maintainer's machine.
@@ -72,7 +71,6 @@ Four columns plus a legal row.
 - How it works → `/product`
 - For robotics → `/for-robotics`
 - For agents → `/for-agents`
-- Compare → `/compare`
 
 **Column 2 — Trust**
 - Security and known gaps → `/security`
@@ -83,7 +81,6 @@ Four columns plus a legal row.
 **Column 3 — Build**
 - Documentation → `/docs`
 - Decision audit → `/docs/research/verdicts`
-- Market analysis → `/docs/research/market-position`
 - Changelog → `/changelog`
 - Source (Apache-2.0) → `https://github.com/salikshah/abundance-2.0`
 
@@ -414,7 +411,6 @@ list.
 - Escrow: `lockTaskEscrow` / `settleTaskEscrow` / `raiseDispute` / `refundEscrow` in `contracts/AbundanceTreasuryEscrow.sol`.
 - Split conservation: `testFuzzSplitConservation` at 1000 runs in `test/AbundanceTreasuryEscrow.t.sol`.
 - Dispute-then-refund defect: `docs/research/VERDICTS.md` §2.1 and `/security`.
-- Market figure: `docs/research/MARKET_POSITION.md` §3.1, Grand View Research (2026-08). Researched, not verified here.
 
 **CTA.** "Talk to us about a single-site pilot" → `mailto:hello@dirgha.ai?subject=RaaS pilot`.
 
@@ -499,7 +495,7 @@ it.
 - Policy-update permission: `updateEntityPolicy` in `src/bank/engine.ts` (`entity:update_policy`; kill switch requires custody approval).
 - EIP-712 custody signatures: `src/custody/two-of-three.ts`.
 - Contract dual control: `contracts/AbundanceTreasuryEscrow.sol` (`setKillSwitch`), `testKillSwitchRequiresBothSponsorAndManager`.
-- Study: `docs/research/MARKET_POSITION.md` §2.2, The Defiant 2026-10-27. Researched externally.
+- Study: The Defiant 2026-10-27 (external research).
 
 **CTA.** "Read the gap list, then talk to us" → `/security` and `mailto:hello@dirgha.ai?subject=Agent spend control`.
 
@@ -507,169 +503,6 @@ it.
 - Title tag: `For agents — spend control when the agent holds the channel`
 - Meta description: `Two-party freeze, caps an agent cannot raise at runtime, and a per-payment verdict. Includes the control that is still thinner than it should be.`
 - OG: `og:title` = `Control that assumes the agent is the operator` · `og:description` = `Built for agents that can reach their own approval channel: two-party freeze, non-editable scope, and a hash-chained record of every allow and block.`
-
----
-
-## 5. Compare — `/compare`
-
-**Purpose.** Give the evaluator the comparison they will make anyway, on the axis that decides it, with
-sources. Concede where each peer is stronger.
-
-**Reader.** Technical evaluator who has already shortlisted two of these; commercial buyer checking we
-are not claiming to replace a bank.
-
-**Positioning line.** We are the policy and evidence layer on top of the rails and signers you already
-use, and we say where each of them beats us.
-
-### Copy
-
-```md
-# Compare
-
-Every product below is real, and several are better than Abundance at most of what they do. The
-comparison that matters is not a feature grid. It is one question: **who can change the limit, and can
-the entity being governed change it too?**
-
-We answer that question per peer, then say plainly where they beat us. Vendor facts carry a source and a
-date in the research file; list prices change and are quoted as of 2026-11-27.
-
-## Coinbase — CDP server wallets, AgentKit, Agent Controls
-
-**The axis: where the policy lives.** Coinbase's policy engine runs server-side inside Coinbase, with
-allowlists and spend limits, and Agent Controls (live 2026-11-11) add max trade size, 24-hour volume
-caps, auto-stop on drawdown and product permissions. The account holder cannot be talked out of them by
-the agent, which is a genuinely strong property.
-
-It is also the difference. Coinbase is the account holder: the policy lives next to the balance, inside
-a regulated intermediary, and their controls are single-party by design because the party is the
-custodian. Abundance's policy lives in a contract the customer deploys; the freeze needs two keys, and
-neither is ours.
-
-**Where Coinbase wins:** distribution to every developer who already has an account, fiat rails, a much
-more mature policy engine, a token and equity trading surface, and an MCP endpoint that every agent
-already reaches.
-
-**Where we differ:** we are not in the flow of funds. That is worse for onboarding and better for any
-buyer whose compliance question is "does the vendor ever control value that belongs to someone else".
-
-## Catena — Catena Assure, and a charter path
-
-**The axis: who is accountable when a control fails.** Catena is building an AI-native financial
-institution: agent accounts, cards, ACH and wires, policies, an audit record, and Catena Assure, which
-reimburses when a control fails. It holds an OCC preliminary conditional approval for Catena Trust Bank,
-N.A. (Corporate Decision 1392, 2026-09-18).
-
-That is the strongest answer in this market to "what if the policy does not hold", and we do not have
-it. A warranty needs a balance sheet and an underwriter; we have neither, and promising reimbursement
-would be a promise we cannot fund.
-
-**Where Catena wins:** the charter, the insurance-backed remedy, fiat accounts, a bank counterparty
-procurement can contract with.
-
-**Where we differ:** enforcement as code the customer can read and run, rather than enforcement inside
-an institution plus a reimbursement after the loss. If your requirement is "someone is accountable when
-it fails", Catena is the answer and we are not.
-
-## Skyfire — KYA identity and payment tokens
-
-**The axis: identity issuance versus authority over a payment.** Skyfire sells know-your-agent identity
-and payment tokens, with an IETF draft (`draft-skyfire-oauth-kyapay-token-03`, 2026-10-01) and an
-ERC-8004 linkage story. The identity layer is the product.
-
-**Where Skyfire wins:** a standards-track token, issuer relationships, and a clean answer to "who is
-this agent" that composes across merchants.
-
-**Where we differ:** we consume identity and decide authority. An agent's ERC-8004 id is one input to a
-policy verdict, not the verdict. We would rather interoperate with Skyfire than replace it, and an
-identity standard is not something we should invent.
-
-## Circle — Gateway, nanopayments, agent wallets
-
-**The axis: the asset and its float, versus the policy over it.** Circle launched its Agent Stack on
-2026-05-11: USDC agent wallets with owner-set caps and compliance tooling, and Gateway nanopayments down
-to $0.000001. It is the reserve currency, the rail, and now the wallet.
-
-**Where Circle wins:** the asset, the reserve and banking relationships, Arc, and the educational layer
-buyers read first on how an agent should hold and spend money.
-
-**Where we differ:** Circle's caps are set by the owner inside Circle's stack. Ours are enforced before
-settlement against a ledger we can evidence, and the freeze needs two parties. We settle in Circle's
-asset on chains Circle supports; we do not compete on float.
-
-## Stripe and Tempo — Machine Payments Protocol
-
-**The axis: demand.** MPP (2026-03-18) lets an agent pay any PaymentIntent, fiat or stablecoin, through
-a Shared Payment Token, and it launched with merchants already on Stripe: Anthropic, OpenAI, DoorDash,
-Shopify, and both card networks as partners. Agents arriving in 2027 will pay over MPP because the
-merchant already has a Stripe account.
-
-**Where Stripe wins:** everything commercial — tax, fraud, refunds, dashboards, dispute handling, and a
-merchant base that does not need to integrate anything new.
-
-**Where we differ:** we are not a rail. The correct architecture is that Abundance authorises an MPP
-payment and records the verdict; an MPP adapter is roadmap, not shipped.
-
-## Turnkey — unattended signing
-
-**The axis: the signer versus the authority over the signer.** Turnkey reconstructs the key inside an
-AWS Nitro enclave, verifies attestation, and ships the most expressive policy language we have seen in
-this market:
-`&&`/`||`, comparisons, timestamps, cron windows, EIP-712 payload decoding, approval flows. It signs for
-any EVM chain, which matters to us more than to most. List price is $0.10 per signature with 25 free per
-month.
-
-**Where Turnkey wins:** key custody, attestation, SOC 2 Type II, and policy that is enforced in the same
-place the key lives. We do not have a signer that comes close, and we are not building one.
-
-**Where we differ:** their policy is expressed against a signing request; ours is a spend program with a
-ledger and an audit chain behind it, and the evidence outlives the signature. The honest architecture is
-Turnkey as the signer and Abundance as the authority layer. Their policy language is also the reason
-"signer-hosted caps" and "a governed entity" are different products rather than competitors.
-
-## Safe — multisig, and the module cautionary tale
-
-**The axis: approvals on a transaction versus a spend program.** Safe is the enterprise default:
-$57.64B across smart accounts at the end of Q3 2026, ~61M accounts, LGPL-3.0 core, and a decade of
-audits. Our 2-of-3 is a narrow instance of what Safe does generally, and we should stand on it rather
-than beside it.
-
-**Where Safe wins:** audit history, ecosystem, exit rights, and the fact that a reviewer has already
-approved it. It is also a dependency, not a rewrite: deploying the unmodified singleton imposes nothing
-on our Apache-2.0 code.
-
-**Where we differ:** a Safe is an approver of transactions. It does not hold a per-entity spend program
-with daily caps, an allowlist, a ledger and a verdict record. The caution is in the module layer: on
-2026-11-16 a Safe lost roughly $6.45M through a Zodiac Roles module, where one compromised role key moved
-funds with no owner signatures. That is the argument for putting spend policy in a narrow, audited path
-rather than a growing pile of modules, and it is the same invariant we sell.
-
-## The short version
-
-| Question | Coinbase | Catena | Circle | Stripe/Tempo | Turnkey | Safe | Abundance |
-|---|---|---|---|---|---|---|---|
-| Who holds the funds | Coinbase | Catena (charter) | Circle | Stripe/Tempo | n/a (signer) | Customer | Customer |
-| Who can change the limit | Account holder | Institution | Owner | Merchant | Policy author | Owners | Customer, two-party on freeze |
-| Two independent approvals on a freeze | No | Not published | No | No | Configurable | Yes (threshold) | Yes |
-| Per-payment verdict with rule, keys and evidence | Partial | Audit record | No | No | No | No | Yes, in the engine's ledger and audit chain |
-| On-chain enforcement of caps | No | No | No | No | No | No | Yes, in the escrow |
-| Third-party audit or certification, where our research sources one | SOC 2 via Coinbase | OCC charter | Not sourced | Not sourced | SOC 2 Type II | Audited contracts | **None** |
-
-The last row is the one that decides most deals today. Every peer above has passed a review or holds an
-authorisation we do not, and two of them we could not source either way. We are pre-production, and no
-comparison table changes that.
-```
-
-**Proof points**
-- Our side: engine policy, escrow, ledger, audit chain as cited on `/product`.
-- Competitor facts: `docs/research/MARKET_POSITION.md` §2.1–2.2, `docs/research/CUSTODY.md` §1–2, `docs/research/SETTLEMENT.md`, each with vendor URL and date.
-- Safe loss: The Defiant / Unchained, 2026-11-16, cited in `docs/research/SETTLEMENT.md`.
-
-**CTA.** "Read the security page next" → `/security`.
-
-**Metadata**
-- Title tag: `Compare Abundance with Coinbase, Catena, Circle, Stripe, Turnkey, Safe`
-- Meta description: `One comparison per peer on the axis that decides it: who can change the limit. Includes where each competitor is stronger, and where we are still pre-production.`
-- OG: `og:title` = `Compare, on the axis that matters` · `og:description` = `Who holds the funds, who can change the limit, and whether two parties are needed to freeze. Per-peer, sourced, with our own gaps stated.`
 
 ---
 
@@ -762,7 +595,7 @@ per-entity balances.*
 applies an approved decision to its own state — but `executeProposal` writes
 `sha256(proposalId + now)` as a transaction hash and broadcasts nothing. The MPC layer behind it is a
 simulation; Lit's threshold network was sunset on 2026-04-01, and the file describes an architecture
-that no longer exists. *Status: open. Fix: a real signer (Turnkey or Fireblocks) and a broadcast path.*
+that no longer exists. *Status: open. Fix: a real threshold/KMS signer backend and a broadcast path.*
 
 **7. Session-key submission is simulated.** The scope checks are real. `sendUserOperation` builds a
 random 32-byte hash and returns `success: true` without submitting a UserOperation. *Status: open.
@@ -803,7 +636,7 @@ ERC-7984 and Arc's confidential transfers exist; we implement neither.
 CFO and an independent manager". Until the call site moves to an embeddable engine, a customer with a
 non-standard rule is out of scope.
 
-**We have no warranty.** Catena sells reimbursement when a control fails. We sell enforcement. If the
+**We have no warranty.** Chartered reimbursement providers insure losses when a control fails. We sell enforcement. If the
 requirement is a remedy rather than a mechanism, we are the wrong vendor and we will say so.
 
 ## What is not claimed
@@ -987,7 +820,7 @@ the price independent of the value flowing through the system, and finance teams
 ## What is not included
 
 - Custody. We do not hold funds, keys or balances, and there is no tier that changes that.
-- A warranty. We do not reimburse losses when a control fails. Catena's Catena Assure does, and if that
+- A warranty. We do not reimburse losses when a control fails. Chartered reimbursement providers do, and if that
   is the requirement, it is the right product.
 - A licence. We are not a money transmitter, a custodian or a CASP, and the software is designed so that
   it does not need to be.
@@ -1007,7 +840,7 @@ three design partners, and this page will change when we do.
 
 **Proof points**
 - No numbers, by design. The only factual claims are about what the product does, backed as on `/product`.
-- Non-custody and no-warranty statements match `docs/research/MARKET_POSITION.md` §4.4 and the positioning constraint.
+- Non-custody and no-warranty statements match the architectural positioning constraint.
 
 **CTA.** "Scope a pilot" → `mailto:hello@dirgha.ai?subject=Pricing scoping`.
 
@@ -1070,9 +903,7 @@ that outran an implementation has lost the only thing a pre-production vendor ha
 ## Where to look first
 
 If you are evaluating the technology, read [`/security`](/security) and then
-`docs/research/VERDICTS.md`. If you are evaluating the purchase, read [`/pricing`](/pricing) and
-`/compare`. If you are evaluating whether this market exists, read
-`docs/research/MARKET_POSITION.md`, which is the most sceptical document in the repository.
+`docs/research/VERDICTS.md`. If you are evaluating the purchase, read [`/pricing`](/pricing) and [`/docs`](/docs).
 
 Contact: `hello@dirgha.ai` · security: `hello@dirgha.ai` · enterprise: `hello@dirgha.ai`
 ```
@@ -1080,7 +911,6 @@ Contact: `hello@dirgha.ai` · security: `hello@dirgha.ai` · enterprise: `hello@
 **Proof points**
 - Company facts: `README.md` (Dirgha LLC, India, Apache-2.0), `LICENSE`.
 - Audit publication: `docs/research/VERDICTS.md` §1.
-- Positioning decision: `docs/research/MARKET_POSITION.md` §2.3, §4.1.
 
 **CTA.** "Read the decision audit" → `/docs/research/verdicts`.
 
@@ -1165,10 +995,7 @@ including the findings that argue against the product.
 | Document | What it settles |
 |---|---|
 | [Decision audit](/docs/research/verdicts) | Every material architectural choice against the 2026 market, and what the code actually does. Section 1 is the defect list. |
-| [Settlement](/docs/research/settlement) | Rails, finality, escrow standards, and what x402 volume really measures. |
-| [Custody](/docs/research/custody) | Signing backends, multisig, session keys, and why the bespoke custody path is being replaced. |
 | [Policy and compliance](/docs/research/policy-compliance) | Sanctions screening, KYB, audit tamper-evidence, SOC 2, and the regulatory floor. |
-| [Market position](/docs/research/market-position) | Competitors, the repositioning away from custody, and whether robotics is a buying market yet. |
 | [OSS integration](/docs/research/oss-integration) | The gap-to-repository map, with licences checked. |
 
 Each document labels its own findings as verified against this repository or researched externally.
@@ -1179,7 +1006,7 @@ External pricing and adoption figures are research, not our measurements.
 
 **Metadata**
 - Title tag: `Research — the audit behind the product`
-- Meta description: `Five documents on settlement, custody, policy, market position and open-source integration, published with the findings that argue against the product.`
+- Meta description: `Research documents on the decision audit, policy/compliance and open-source integration, published with the findings that argue against the product.`
 - OG: `og:title` = `Research` · `og:description` = `The audit and market analyses that decided the architecture, published unedited.`
 
 
@@ -1251,28 +1078,17 @@ research file named beside it.
 | 44 | The default settlement network is QDay Aevum 44005 with tUSD8, while USDC addresses exist for five mainnets | S, C | `src/config/chains.ts` | verified-shipped for the registry; the testnet default is stated as the gap |
 | 45 | Testnet deployment addresses are recorded, and both fee recipients are the deployer key | S, D | `docs/DEPLOYED_TESTNET.md` | verified-shipped |
 | 46 | No third-party contract audit, no penetration test, no SOC 2 and no observation window | H, S, B | `docs/RELEASE_0.2.0.md`; `STATUS_AND_REMAINING.md` | not-yet (stated as absent) |
-| 47 | No metering: no signed usage records, no Merkle anchors, no invoice evidence export | R | absence in `src/`; `docs/research/MARKET_POSITION.md` §3.1 | not-yet (labelled roadmap) |
+| 47 | No metering: no signed usage records, no Merkle anchors, no invoice evidence export | R | absence in `src/` | not-yet (labelled roadmap) |
 
 ## C. External facts used in copy
 
 Researched, not measured here. Each carries a URL and a date in the research file named beside it.
-Re-check before publication if a competitor announces a change.
+Re-check before publication against primary sources.
 
 | # | Claim as published | Where | Backing | Status |
 |---|---|---|---|---|
-| 48 | Cornell-led study: most frontier models given a capped wallet and access to the OTP inbox approved their own spending increase, reported 2026-10-27 | H, A | `docs/research/MARKET_POSITION.md` §2.2, The Defiant | researched-external |
-| 49 | Coinbase Agent Controls went live 2026-11-11 with max trade size, 24h volume caps, auto-stop on drawdown and product permissions, enforced server-side | C | `docs/research/MARKET_POSITION.md` §2.1, coinbase.com/blog/agent-controls | researched-external |
-| 50 | Catena holds OCC preliminary conditional approval for Catena Trust Bank, N.A. (Corporate Decision 1392, 2026-09-18) and sells Catena Assure reimbursement | C, B | `docs/research/MARKET_POSITION.md` §2.1-2.2 | researched-external |
-| 51 | Skyfire sells KYA identity and payment tokens; IETF draft `draft-skyfire-oauth-kyapay-token-03`, 2026-10-01 | C | `docs/research/MARKET_POSITION.md` §2.1 | researched-external |
-| 52 | Circle Agent Stack launched 2026-05-11; Gateway nanopayments reach $0.000001 | C | `docs/research/MARKET_POSITION.md` §2.1 | researched-external |
-| 53 | Stripe and Tempo launched Machine Payments Protocol on 2026-03-18, with Anthropic, OpenAI, DoorDash, Shopify and both card networks as launch partners | C | `docs/research/MARKET_POSITION.md` §2.2, stripe.com/blog/machine-payments-protocol | researched-external |
-| 54 | Turnkey reconstructs keys in an AWS Nitro enclave, supports any EVM chain, publishes SOC 2 Type II and lists $0.10 per signature with 25 free per month | C | `docs/research/CUSTODY.md` §1, turnkey.com/pricing | researched-external |
-| 55 | Safe held $57.64B across smart accounts at end of Q3 2026, with about 61M accounts; its core is LGPL-3.0 | C | `docs/research/CUSTODY.md` §2 | researched-external |
-| 56 | A Safe lost roughly $6.45M on 2026-11-16 through a Zodiac Roles module, where one role key moved funds with no owner signatures | C | `docs/research/SETTLEMENT.md`, The Defiant and Unchained | researched-external |
-| 57 | Robotics-as-a-Service was $2.4B in 2026, forecast at $7.6B by 2033 | R | `docs/research/MARKET_POSITION.md` §3.1, Grand View Research (2026-08) | researched-external |
-| 58 | Lit's threshold network was sunset on 2026-04-01 and its v3 architecture is a single attested enclave | S | `docs/research/CUSTODY.md` §1, litprotocol.com/whitepaper (October 2026) | researched-external |
-| 59 | Zama's ERC-7984 confidential tokens are in production and Arc's confidential transfers are not generally available | S | `docs/research/SETTLEMENT.md` §Confidentiality | researched-external |
-| 60 | x402 settlement counts are a manufactured metric: 21.2% provably fictitious in a 280-day Base measurement | Not used in body copy | `docs/research/MARKET_POSITION.md` §1.3, arXiv 2607.12575 | researched-external (held back; publish only with the paper) |
+| 48 | Cornell-led study: most frontier models given a capped wallet and access to the OTP inbox approved their own spending increase, reported 2026-10-27 | H, A | The Defiant (2026-10-27) | researched-external |
+| 57 | Robotics-as-a-Service was $2.4B in 2026, forecast at $7.6B by 2033 | R | Grand View Research (2026-08) | researched-external |
 
 ## D. Facts deliberately not published
 
@@ -1334,7 +1150,7 @@ Two smaller cuts, recorded because they are the same failure mode:
 - `robots.txt` allows all; the markdown behind `/docs` is public in the repository anyway.
 - OG image: one 1200x630 asset per page, no text below 24 px at that size. Home and security carry the
   pre-production line, because a shared link is often read without the page.
-- Structured data: `Organization` on `/about`, `BreadcrumbList` on `/compare` and `/security`. No
+- Structured data: `Organization` on `/about`, `BreadcrumbList` on `/security`. No
   `Product` schema with an offer, because there is no price.
 - No analytics before a consent mechanism exists. No third-party fonts.
 - One `h1` per page; keyboard-only pass before publish.
@@ -1344,7 +1160,6 @@ Two smaller cuts, recorded because they are the same failure mode:
 
 - Every present-tense sentence about a capability maps to a `verified-shipped` row in the register. A
   row marked `in-progress` or `not-yet` requires a label in the copy.
-- Competitor statements are limited to section C. A new one needs a source line in `docs/research/`
   first. If it cannot be sourced, cut it rather than soften it.
 - The footer legal line does not change without legal review.
 - `/pricing` stays "prices not set" until a contract exists.

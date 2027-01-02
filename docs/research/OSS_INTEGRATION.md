@@ -130,7 +130,7 @@ advance) are already correct — no change, and no reason to replace them with a
 
 ## 10. What no repository gives us
 
-Licensing position (custody vs non-custodial), SOC 2, insurance, and a pen test. `docs/research/MARKET_POSITION.md`
+Licensing position (custody vs non-custodial), SOC 2, insurance, and a pen test.
 §4 has the detail; the short version is that the licensing question is an architecture decision we can
 make for free by not holding funds, and the audit is a $15-40k invoice with a lead time.
 

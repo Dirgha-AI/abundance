@@ -14,7 +14,6 @@
 ## Remaining Priorities (in sequence)
 - [x] P6: Android Path B — Native Kotlin/Compose + StrongBox + BiometricPrompt + Play Integrity + FCM + FLAG_SECURE (android/ directory)
 - [x] Adversarial testing suite — ADVERSARIAL_TESTING.md (reentrancy, replay, nonce exhaustion, session key bypass, SQL injection, privilege escalation)
-- [x] SWOT analysis — SWOT_ANALYSIS.md (vs Gnosis Safe, Fireblocks, Turnkey, x402-foundation, Coinbase AP2)
 - [x] P9: MPC custody (Lit Protocol) + 2-of-3 threshold signer for kill switch / wind-down beneficiary (src/mpc/, src/custody/)
 - [x] P10: Compliance & ops — rate limiting, WAF, SOC 2 logging, KYB/KYC, sanctions screening (src/compliance/)
 - [x] Critical red analysis — CRITICAL_RED_ANALYSIS.md (fake claims vs reality, real vulnerabilities)
