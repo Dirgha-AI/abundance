@@ -26,7 +26,7 @@ describe('Abundance MCP surface', () => {
     await close?.();
   });
 
-  it('lists the six treasury tools with JSON Schemas', async () => {
+  it('lists the seven treasury tools with JSON Schemas', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'create_escrow',
@@ -35,6 +35,7 @@ describe('Abundance MCP surface', () => {
       'list_listings',
       'list_proposals',
       'propose_kill_switch',
+      'purchase_resource',
     ]);
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: 'object' });
