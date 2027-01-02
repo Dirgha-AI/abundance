@@ -259,7 +259,7 @@ bump and are recorded so they are not lost.
 
 ## Audit round — 2026-12-02
 
-A second independent scan (trivy, osv-scanner, grype, syft) reported 3 critical
+A second independent vulnerability and SBOM scan reported 3 critical
 and 10 high advisories and named `bitcoinjs-lib`, `cross-spawn`, `protobufjs`,
 `@grpc/grpc-js` and `tinypool`. This section reproduced the list with
 `npm audit` and the OSV API. Its fixed rows are history; its remaining rows were

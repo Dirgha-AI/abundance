@@ -25,9 +25,9 @@ It is divided into four layers:
 ### 1.2 Secrets Detection
 | Check | Tool | Frequency | Fail Condition |
 |-------|------|-----------|----------------|
-| Secret scanning | `gitleaks` / `trufflehog` | Pre-commit + CI | Any secret detected |
+| Secret scanning | Pre-commit + CI secret scanner | Pre-commit + CI | Any secret detected |
 | `.env` committed | Custom pre-commit hook | Pre-commit | `.env`, `.env.local`, `*.key`, `*.pem` in repo |
-| Hardcoded keys | `trufflehog --rules` | Pre-commit | `sk_live`, `rk_live`, `api_key=` patterns |
+| Hardcoded keys | Secret-pattern rules | Pre-commit | `sk_live`, `rk_live`, `api_key=` patterns |
 
 ### 1.3 Code Quality
 | Check | Tool | Frequency | Fail Condition |
@@ -51,7 +51,7 @@ It is divided into four layers:
 npx lint-staged
 npx tsc --noEmit
 npx vitest run --coverage
-npx gitleaks protect --staged
+# Run configured pre-commit secret scanner against staged changes
 ```
 
 ---
@@ -279,7 +279,7 @@ Run: `forge test --runs 10000` for fuzz variants.
 
 ## 6. Immediate Next Steps (Do This Week)
 
-1. [ ] Add `npx gitleaks protect --staged` pre-commit hook
+1. [ ] Add `# Run configured pre-commit secret scanner against staged changes` pre-commit hook
 2. [ ] Remove `--no-audit` from npm install; fix vulnerabilities
 3. [ ] Add CSRF middleware to all state-changing routes
 4. [ ] Add CORS configuration with explicit origins

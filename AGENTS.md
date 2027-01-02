@@ -1,6 +1,6 @@
 # AGENTS.md — Abundance Protocol 2.0
 
-Guidance for AI coding agents (Claude, Cursor, Copilot, OpenCode, etc.) working in this repository.
+Guidance for AI coding agents working in this repository.
 
 ## What this repo is
 
