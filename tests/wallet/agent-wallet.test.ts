@@ -244,3 +244,114 @@ describe('AgentWallet — purpose hashing', () => {
     expect(hashPurpose('')).toMatch(/^0x[0-9a-f]{64}$/);
   });
 });
+
+
+describe('AgentWallet — concurrency & zero-amount hardening', () => {
+  it('enforces dailyLimitMicro atomically under concurrent authorize() calls', async () => {
+    const clock = NOW;
+    const baseSigner = privateKeySigner(generatePrivateKey());
+    const delayedSigner = {
+      address: baseSigner.address,
+      async signTypedData(typedData: Parameters<typeof baseSigner.signTypedData>[0]) {
+        await new Promise((r) => setTimeout(r, 15));
+        return baseSigner.signTypedData(typedData);
+      },
+    };
+    const wallet = new AgentWallet({
+      signer: delayedSigner,
+      limits: {
+        chainId: CHAIN_ID,
+        token: TOKEN,
+        maxPerPaymentMicro: 10_000_000n,
+        dailyLimitMicro: 20_000_000n,
+        allowlistedPayees: [PAYEE],
+        expiresAt: NOW + 3600,
+      },
+      now: () => clock,
+    });
+
+    const settled = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, i) =>
+        wallet.authorize({ payee: PAYEE, amountMicro: 10_000_000n, purpose: `burst-${i}` })
+      )
+    );
+    const fulfilled = settled.filter(
+      (r): r is PromiseFulfilledResult<Awaited<ReturnType<AgentWallet['authorize']>>> => r.status === 'fulfilled'
+    );
+    const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(2);
+    expect(rejected).toHaveLength(8);
+    expect(wallet.spentToday).toBe(20_000_000n);
+    for (const r of rejected) {
+      expect(r.reason).toBeInstanceOf(WalletPolicyError);
+      expect((r.reason as WalletPolicyError).code).toBe('EXCEEDS_DAILY_LIMIT');
+    }
+    for (const r of fulfilled) {
+      const v = await verifyPaymentAuthorization(r.value, {
+        chainId: CHAIN_ID,
+        token: TOKEN,
+        now: clock,
+        maxPerPaymentMicro: 10_000_000n,
+      });
+      expect(v.valid).toBe(true);
+    }
+  });
+
+  it('releases reserved daily budget when the underlying signer fails', async () => {
+    const baseSigner = privateKeySigner(generatePrivateKey());
+    let shouldFail = true;
+    const flakySigner = {
+      address: baseSigner.address,
+      async signTypedData(typedData: Parameters<typeof baseSigner.signTypedData>[0]) {
+        if (shouldFail) throw new Error('HSM unavailable');
+        return baseSigner.signTypedData(typedData);
+      },
+    };
+    const wallet = new AgentWallet({
+      signer: flakySigner,
+      limits: { chainId: CHAIN_ID, token: TOKEN, maxPerPaymentMicro: 10_000_000n, dailyLimitMicro: 10_000_000n, allowlistedPayees: [PAYEE], expiresAt: NOW + 3600 },
+      now: () => NOW,
+    });
+
+    await expect(
+      wallet.authorize({ payee: PAYEE, amountMicro: 10_000_000n, purpose: 'fail' })
+    ).rejects.toThrow('HSM unavailable');
+    expect(wallet.spentToday).toBe(0n);
+
+    shouldFail = false;
+    const auth = await wallet.authorize({ payee: PAYEE, amountMicro: 10_000_000n, purpose: 'retry' });
+    expect(auth.message.amountMicro).toBe(10_000_000n);
+    expect(wallet.spentToday).toBe(10_000_000n);
+  });
+
+  it('rejects zero-amount signed authorizations in verifyPaymentAuthorization', async () => {
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const msg = {
+      payer: signer.address,
+      payee: PAYEE,
+      token: TOKEN,
+      amountMicro: 0n,
+      chainId: CHAIN_ID,
+      nonce: 1n,
+      deadline: NOW + 300,
+      purposeHash: hashPurpose('zero'),
+    };
+    const sig = await signer.signTypedData({
+      domain: paymentDomain(CHAIN_ID),
+      types: PAYMENT_TYPES,
+      primaryType: 'Payment',
+      message: {
+        ...msg,
+        chainId: BigInt(msg.chainId),
+        deadline: BigInt(msg.deadline),
+      },
+    });
+    const res = await verifyPaymentAuthorization(
+      { message: msg, signature: sig },
+      { chainId: CHAIN_ID, token: TOKEN, now: NOW }
+    );
+    expect(res.valid).toBe(false);
+    expect(res.reason).toMatch(/positive/);
+  });
+});

@@ -171,3 +171,39 @@ describe('provider labels', () => {
     expect(comparable.blockNumber).toBe(1n);
   });
 });
+
+
+describe('receipt reconciliation hardening', () => {
+  it('normalises hex case in event log topics', () => {
+    const upper = receipt({
+      logs: [{
+        address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        topics: ['0xDDF252AD1BE2C89B69C2B068FC378DAA952BA7F163C4A11628F55A4DF523B3EF'],
+        data: '0x0000000000000000000000000000000000000000000000000000000000989680',
+      }],
+    });
+    const lower = receipt({
+      logs: [{
+        address: '0x036cbd53842c5426634e7929541ec2318f3dcf7e',
+        topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'],
+        data: '0x0000000000000000000000000000000000000000000000000000000000989680',
+      }],
+    });
+    expect(reconcileReceipts(upper, lower)).toEqual({ agreed: true });
+  });
+
+  it('refuses duplicate provider labels masquerading as independent confirmations', () => {
+    const outcome = crossCheckOutcome({
+      primary: receipt(),
+      secondary: { receipt: receipt() },
+      labels: { primary: 'rpc.base.org', secondary: 'RPC.BASE.ORG' },
+      minConfirmations: 2,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome).toHaveProperty('reason', expect.stringContaining('distinct independent providers'));
+
+    const dedup = requireIndependentConfirmations(['rpc.base.org', 'rpc.base.org'], 2);
+    expect(dedup.ok).toBe(false);
+    expect(dedup).toHaveProperty('reason', expect.stringContaining('Only 1 independent RPC'));
+  });
+});
