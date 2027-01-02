@@ -1,0 +1,57 @@
+name: astra-exp CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "astra-exp/**"
+      - "post-labor-sim/**"
+      - ".github/workflows/astra-exp-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "astra-exp/**"
+      - "post-labor-sim/**"
+      - ".github/workflows/astra-exp-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: astra-exp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ASTRA-EXP-1 harness tests, witness, solver and pilot smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: astra-exp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          pip install -e ../post-labor-sim -e ".[dev]"
+
+      - name: Tests
+        run: |
+          . .venv/bin/activate
+          pytest -q
+
+      - name: Falsification witnesses and G1 checks
+        run: |
+          . .venv/bin/activate
+          astra-exp witness
+          astra-exp checks --arm A --adversary R2 --shock compound --seed 1
+
+      - name: Pilot smoke (2 seeds) and receipt verification
+        run: |
+          . .venv/bin/activate
+          astra-exp pilot --seeds 2 --shocks benign compound --out results/smoke --receipts seed1
+          astra-exp verify results/smoke/receipts/*.json --no-reproduce
