@@ -58,8 +58,23 @@ function isPositiveSafeInt(value: unknown): boolean {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 }
 
-function isIsoDateTime(value: unknown): boolean {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+const RFC3339_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
+
+/** Strict RFC 3339 date-time (4-digit year, real calendar date, explicit offset). */
+export function isRfc3339DateTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = RFC3339_DATE_TIME.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second, , offHour, offMinute] = match;
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (m < 1 || m > 12) return false;
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d < 1 || d > daysInMonth) return false;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return false;
+  if (offHour !== undefined && (Number(offHour) > 23 || Number(offMinute) > 59)) return false;
+  return Number.isFinite(Date.parse(value));
 }
 
 function isEvmToken(value: unknown): boolean {
@@ -110,7 +125,7 @@ export function spendEnvelopeViolations(value: unknown): string[] {
       (Array.isArray(allowlist) && allowlist.every((entry) => typeof entry === 'string' && entry.length > 0));
     if (!ok) violations.push('payeeAllowlist must be null or an array of non-empty strings');
   }
-  if ('expiresAt' in value && value.expiresAt !== null && !isIsoDateTime(value.expiresAt)) {
+  if ('expiresAt' in value && value.expiresAt !== null && !isRfc3339DateTime(value.expiresAt)) {
     violations.push('expiresAt must be null or an ISO date-time string');
   }
   if ('policyVersionHash' in value && value.policyVersionHash !== undefined) {
@@ -128,22 +143,42 @@ function microToCap(value: bigint, field: string): number {
   return Number(value);
 }
 
+function assertCap(value: number, field: string): number {
+  if (!isPositiveSafeInt(value)) {
+    throw new RangeError(`${field} must be a positive safe integer`);
+  }
+  return value;
+}
+
 /**
  * Map wallet SpendLimits onto the shared envelope policy. Caps are micro-units
  * held as bigint in SpendLimits; the shared schema carries safe integers, so an
  * amount outside 1..Number.MAX_SAFE_INTEGER is rejected rather than rounded.
+ * Every field is checked: an envelope that would fail dirgha.spend-envelope/v1
+ * throws instead of being returned.
  */
 export function spendEnvelopeFromLimits(limits: SpendLimits, envelope: EnvelopeScope): SpendEnvelopePolicy {
-  const expiresAt = Number.isFinite(limits.expiresAt) ? new Date(limits.expiresAt * 1000).toISOString() : null;
-  return {
+  if (!isPositiveSafeInt(limits.chainId)) throw new RangeError('chainId must be a positive safe integer');
+  if (typeof limits.token !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(limits.token)) {
+    throw new RangeError('token must be a 0x-prefixed 20-byte address');
+  }
+  if (typeof limits.expiresAt !== 'number' || !Number.isFinite(limits.expiresAt)) {
+    throw new RangeError('expiresAt must be a finite unix timestamp in seconds');
+  }
+  const expiresAt = new Date(limits.expiresAt * 1000).toISOString();
+  if (!isRfc3339DateTime(expiresAt)) throw new RangeError('expiresAt is outside the RFC 3339 four-digit-year range');
+  const policy: SpendEnvelopePolicy = {
     workspaceId: envelope.workspaceId,
     scope: envelope.scope,
     currency: { chainId: limits.chainId, token: limits.token },
     perTxCap: microToCap(limits.maxPerPaymentMicro, 'maxPerPaymentMicro'),
     dayCap: microToCap(limits.dailyLimitMicro, 'dailyLimitMicro'),
-    lifetimeCap: envelope.lifetimeCap,
-    cumulativeCap: envelope.cumulativeCap,
+    lifetimeCap: assertCap(envelope.lifetimeCap, 'lifetimeCap'),
+    cumulativeCap: assertCap(envelope.cumulativeCap, 'cumulativeCap'),
     payeeAllowlist: limits.allowlistedPayees.length > 0 ? [...limits.allowlistedPayees] : null,
     expiresAt,
   };
+  const violations = spendEnvelopeViolations(policy);
+  if (violations.length > 0) throw new RangeError(`spend envelope is invalid: ${violations.join('; ')}`);
+  return policy;
 }

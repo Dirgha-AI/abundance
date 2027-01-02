@@ -59,24 +59,37 @@ describe('dirgha.spend-envelope/v1 (abundance)', () => {
     expect(spendEnvelopeViolations(envelope)).toEqual([]);
   });
 
-  it('fails closed on a zero or oversized cap and on a missing allowlist', () => {
+  it('fails closed on a zero or oversized cap in either SpendLimits or the scope', () => {
     expect(() => spendEnvelopeFromLimits({ ...LIMITS, maxPerPaymentMicro: 0n }, SCOPE)).toThrow(RangeError);
     expect(() =>
       spendEnvelopeFromLimits({ ...LIMITS, dailyLimitMicro: BigInt(Number.MAX_SAFE_INTEGER) + 1n }, SCOPE),
     ).toThrow(RangeError);
+    for (const bad of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN]) {
+      expect(() => spendEnvelopeFromLimits(LIMITS, { ...SCOPE, lifetimeCap: bad })).toThrow(RangeError);
+      expect(() => spendEnvelopeFromLimits(LIMITS, { ...SCOPE, cumulativeCap: bad })).toThrow(RangeError);
+    }
+    expect(() => spendEnvelopeFromLimits({ ...LIMITS, chainId: 0 }, SCOPE)).toThrow(RangeError);
+    expect(() => spendEnvelopeFromLimits({ ...LIMITS, token: '0x1234' }, SCOPE)).toThrow(RangeError);
+    expect(() => spendEnvelopeFromLimits({ ...LIMITS, expiresAt: Number.NaN }, SCOPE)).toThrow(RangeError);
     const empty = spendEnvelopeFromLimits({ ...LIMITS, allowlistedPayees: [] }, SCOPE);
     expect(empty.payeeAllowlist).toBeNull();
     expect(spendEnvelopeViolations(empty)).toEqual([]);
   });
 
-  it('rejects an envelope with a ledger currency from another rail or a non-integer cap', () => {
+  it('rejects an envelope with a non-integer cap or a bad currency or expiry', () => {
     const envelope = spendEnvelopeFromLimits(LIMITS, SCOPE);
     expect(spendEnvelopeViolations({ ...envelope, perTxCap: 1.5 })).toContain('perTxCap must be a positive safe integer');
     expect(spendEnvelopeViolations({ ...envelope, currency: { chainId: 0, token: TOKEN } })).toContain(
       'currency must be one of usd_cents|micro_usdc|sats or {chainId, token}',
     );
-    expect(spendEnvelopeViolations({ ...envelope, expiresAt: 'never' })).toContain(
-      'expiresAt must be null or an ISO date-time string',
+    expect(spendEnvelopeViolations({ ...envelope, currency: 'eur_cents' })).toContain(
+      'currency must be one of usd_cents|micro_usdc|sats or {chainId, token}',
     );
+    for (const bad of ['never', '2027-06-01', '2027-02-30T00:00:00Z']) {
+      expect(spendEnvelopeViolations({ ...envelope, expiresAt: bad })).toContain(
+        'expiresAt must be null or an ISO date-time string',
+      );
+    }
+    expect(spendEnvelopeViolations({ ...envelope, expiresAt: '2027-06-01T00:00:00+05:30' })).toEqual([]);
   });
 });
