@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "ablation": 2400,
+    "base": 2592,
+    "graph": 1152,
+    "ordering": 640,
+    "sensitivity": 2880,
+    "sensitivity_2d": 864,
+    "starvation": 256,
+    "timing_offset": 384
+  },
+  "elapsed_s": 943.4,
+  "n_runs": 11168
+}

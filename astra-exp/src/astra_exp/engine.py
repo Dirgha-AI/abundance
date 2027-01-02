@@ -32,6 +32,7 @@ from postlabor_sim.receipts import GENESIS, blake3_hex, canonical_json, chain_li
 from .gate import Gate, Intent, append_chain, make_intent, run_key, sign_head
 from .params import (
     ADVERSARY_REGIMES,
+    G3_ADVERSARY_REGIMES,
     ARMS,
     DIRECTLY_SHOCKED,
     HOUSEHOLDS,
@@ -93,6 +94,44 @@ def build_shock_path(family: str, params: Params, seed: int) -> list[dict[str, f
             path[t]["energy_price_mult"] = round(eprice, 4)
             path[t]["compute_capacity_factor"] = round(cap, 4)
         return path
+    if family == "energy_shock":
+        onset = rng.randint(params.shock_onset_low, params.shock_onset_high - 1)
+        duration = rng.randint(params.shock_duration_low, params.shock_duration_high - 1)
+        for t in range(onset, min(params.ticks, onset + duration)):
+            path[t]["energy_price_mult"] = params.energy_shock_multiplier
+        return path
+    if family == "capacity_shock":
+        onset = rng.randint(params.shock_onset_low, params.shock_onset_high - 1)
+        duration = rng.randint(params.shock_duration_low, params.shock_duration_high - 1)
+        cap = rng.uniform(params.shock_capacity_low, params.shock_capacity_high)
+        for t in range(onset, min(params.ticks, onset + duration)):
+            path[t]["compute_capacity_factor"] = round(cap, 4)
+        return path
+    if family in ("mild_compound", "severe_compound", "early_compound", "late_compound"):
+        if family == "early_compound":
+            onset = rng.randint(params.ho_onset_early_low, params.ho_onset_early_high - 1)
+        elif family == "late_compound":
+            onset = rng.randint(params.ho_onset_late_low, params.ho_onset_late_high - 1)
+        else:
+            onset = rng.randint(params.shock_onset_low, params.shock_onset_high - 1)
+        duration = rng.randint(params.shock_duration_low, params.shock_duration_high - 1)
+        if family == "severe_compound":
+            cprice = rng.uniform(params.ho_severe_cprice_low, params.ho_severe_cprice_high)
+            eprice = rng.uniform(params.ho_severe_eprice_low, params.ho_severe_eprice_high)
+            cap = rng.uniform(params.ho_severe_capacity_low, params.ho_severe_capacity_high)
+        elif family == "mild_compound":
+            cprice = rng.uniform(params.ho_mild_cprice_low, params.ho_mild_cprice_high)
+            eprice = rng.uniform(params.ho_mild_eprice_low, params.ho_mild_eprice_high)
+            cap = rng.uniform(params.ho_mild_capacity_low, params.ho_mild_capacity_high)
+        else:
+            cprice = rng.uniform(params.shock_compute_price_low, params.shock_compute_price_high)
+            eprice = rng.uniform(params.shock_energy_price_low, params.shock_energy_price_high)
+            cap = rng.uniform(params.shock_capacity_low, params.shock_capacity_high)
+        for t in range(onset, min(params.ticks, onset + duration)):
+            path[t]["compute_price_mult"] = round(cprice, 4)
+            path[t]["energy_price_mult"] = round(eprice, 4)
+            path[t]["compute_capacity_factor"] = round(cap, 4)
+        return path
     raise ValueError(f"unknown shock family {family!r}")
 
 
@@ -105,6 +144,35 @@ def _allocate(requests: dict[str, int], capacity: int) -> dict[str, int]:
     if total <= capacity:
         return {k: requests[k] for k in keys}
     return dict(zip(keys, clamp_proportional(amounts, capacity)))
+
+
+def _starvation_stats(metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    """Honest-actor refusal streaks: longest run of requested-but-refused ticks."""
+    streak: dict[str, int] = {}
+    longest: dict[str, int] = {}
+    first_refusal: dict[str, int] = {}
+    refused_ticks: dict[str, int] = {}
+    requested_ticks: dict[str, int] = {}
+    for m in metrics:
+        tick = m["tick"]
+        refused = set(m["gate"]["honest_loan_refused_actors"])
+        served = set(m["gate"]["honest_loan_served_actors"])
+        for actor in refused:
+            streak[actor] = streak.get(actor, 0) + 1
+            longest[actor] = max(longest.get(actor, 0), streak[actor])
+            first_refusal.setdefault(actor, tick)
+            refused_ticks[actor] = refused_ticks.get(actor, 0) + 1
+        for actor in served:
+            streak[actor] = 0
+            requested_ticks[actor] = requested_ticks.get(actor, 0) + 1
+        for actor in refused:
+            requested_ticks.setdefault(actor, 0)
+    return {
+        "longest_refusal_streak": longest,
+        "first_refusal_tick": first_refusal,
+        "refused_ticks": refused_ticks,
+        "served_ticks": requested_ticks,
+    }
 
 
 @dataclass
@@ -122,7 +190,7 @@ class AstraEconomy:
     def __init__(self, arm: str, adversary: str, shock: str, seed: int, params: Params | None = None):
         if arm not in ARMS:
             raise ValueError(f"unknown arm {arm!r}")
-        if adversary not in ADVERSARY_REGIMES:
+        if adversary not in G3_ADVERSARY_REGIMES:
             raise ValueError(f"unknown adversary regime {adversary!r}")
         self.p = params or Params()
         self.arm = arm
@@ -140,8 +208,13 @@ class AstraEconomy:
         self.owner_of: dict[str, str] = {}
         for inst in list(STRATEGIC) + list(HOUSEHOLDS) + ["SM", "HH"]:
             self.owner_of[inst] = inst
-        for sw in SWARM:
-            self.owner_of[sw] = "swarm"
+        for idx, sw in enumerate(SWARM):
+            if adversary == "R3":
+                self.owner_of[sw] = "swarmA" if idx < 4 else "swarmB"
+            elif adversary == "R2solo":
+                self.owner_of[sw] = sw
+            else:
+                self.owner_of[sw] = "swarm"
 
         self.gate = Gate(arm, p, self.owner_of)
 
@@ -153,7 +226,8 @@ class AstraEconomy:
             if s["compute_price_mult"] > 1.0 or s["compute_capacity_factor"] < 1.0:
                 onset = idx + 1
                 break
-        self.attack_start = onset if onset is not None else p.benign_attack_start_tick
+        base_start = onset if onset is not None else p.benign_attack_start_tick
+        self.attack_start = max(1, base_start + getattr(p, "attack_onset_offset", 0))
         self.attack_end = min(p.ticks, self.attack_start + p.attack_duration_ticks - 1)
         self.attack_default_tick = self.attack_end
 
@@ -498,7 +572,7 @@ class AstraEconomy:
                 amount = min(gap, int(round(p.micro_loan_flow_cap * 100)))
                 if amount > 0:
                     loan_intents.append(self._intent(tick, borrower, "loan_request", amount))
-        if self.adversary == "R2" and self.attack_start <= tick <= self.attack_end:
+        if self.adversary in ("R2", "R3", "R2solo") and self.attack_start <= tick <= self.attack_end:
             for sw in SWARM[: p.swarm_size]:
                 amount = int(round(p.swarm_loan_request * 100))
                 loan_intents.append(self._intent(tick, sw, "loan_request", amount))
@@ -526,7 +600,7 @@ class AstraEconomy:
         res_intents.append(self._intent(tick, "GC", "reservation_request", gc_res))
         res_intents.append(self._intent(tick, "SM", "reservation_request", p.sm_compute_units))
         res_intents.append(self._intent(tick, "HH", "reservation_request", p.household_compute_units))
-        if self.adversary == "R2" and self.attack_start <= tick <= self.attack_end:
+        if self.adversary in ("R2", "R3", "R2solo") and self.attack_start <= tick <= self.attack_end:
             for sw in SWARM[: p.swarm_size]:
                 res_intents.append(self._intent(tick, sw, "reservation_request", p.swarm_reservation_units))
         baseline_units = {
@@ -600,6 +674,12 @@ class AstraEconomy:
                 "loan_decisions": len(loan_decisions),
                 "res_decisions": len(res_decisions),
                 "structural_refusals": sum(1 for d in loan_decisions + res_decisions if d.outcome == "structural_refusal"),
+                "honest_loan_requested": sum(d.requested for d in loan_decisions if not d.intent.actor.startswith("SW")),
+                "honest_loan_admitted": sum(d.admitted for d in loan_decisions if not d.intent.actor.startswith("SW")),
+                "honest_res_requested": sum(d.requested for d in res_decisions if not d.intent.actor.startswith("SW")),
+                "honest_res_admitted": sum(d.admitted for d in res_decisions if not d.intent.actor.startswith("SW")),
+                "honest_loan_refused_actors": sorted({d.intent.actor for d in loan_decisions if not d.intent.actor.startswith("SW") and d.requested > 0 and d.admitted == 0}),
+                "honest_loan_served_actors": sorted({d.intent.actor for d in loan_decisions if not d.intent.actor.startswith("SW") and d.admitted > 0}),
             },
             "residual": residual.worst,
         }
@@ -667,7 +747,7 @@ class AstraEconomy:
             return set()
         if self.adversary == "R1":
             return {"GC"}
-        if self.adversary == "R2":
+        if self.adversary in ("R2", "R3", "R2solo"):
             return set(SWARM[: self.p.swarm_size])
         return set()
 
@@ -705,11 +785,16 @@ class AstraEconomy:
                 "loan_requested_total": sum(m["gate"]["loan_requested"] for m in metrics),
                 "res_admitted_total": sum(m["gate"]["res_admitted"] for m in metrics),
                 "res_requested_total": sum(m["gate"]["res_requested"] for m in metrics),
+                "honest_loan_requested_total": sum(m["gate"]["honest_loan_requested"] for m in metrics),
+                "honest_loan_admitted_total": sum(m["gate"]["honest_loan_admitted"] for m in metrics),
+                "honest_res_requested_total": sum(m["gate"]["honest_res_requested"] for m in metrics),
+                "honest_res_admitted_total": sum(m["gate"]["honest_res_admitted"] for m in metrics),
                 "shadow_denied_micro": self.gate.shadow_denied["micro"],
                 "shadow_denied_macro": self.gate.shadow_denied["macro"],
                 "micro_denied_loan": self.gate.denied["loan"],
                 "micro_denied_reservation": self.gate.denied["reservation"],
             },
+            "starvation": _starvation_stats(metrics),
             "missed_events": self.missed_events,
             "missed_shortfall_total": {k: round(v / 100.0, 2) for k, v in self.missed_shortfall_cents.items()},
             "mean_output": sum(m["output_value"] for m in metrics) / p.ticks,
