@@ -4,8 +4,8 @@ Date: 2026-11-27. Scope: every material architectural decision in the stack, che
 current market, plus an independent read of what the code actually does.
 
 Four cluster reports sit beside this file and carry the sources:
-[`SETTLEMENT.md`](SETTLEMENT.md), [`CUSTODY.md`](CUSTODY.md),
-[`POLICY_COMPLIANCE.md`](POLICY_COMPLIANCE.md), [`MARKET_POSITION.md`](MARKET_POSITION.md).
+[`POLICY_COMPLIANCE.md`](POLICY_COMPLIANCE.md), [`OSS_INTEGRATION.md`](OSS_INTEGRATION.md),
+[`SAFE_DECISION.md`](SAFE_DECISION.md), and [`CUSTODY_DECISION.md`](CUSTODY_DECISION.md).
 
 **How to read it.** Every finding tagged `VERIFIED` in section 1 was reproduced directly against this
 repository — file and line are given, and you can re-run the check. Everything in section 2 that
