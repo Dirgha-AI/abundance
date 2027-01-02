@@ -51,8 +51,10 @@ It is divided into four layers:
 npx lint-staged
 npx tsc --noEmit
 npx vitest run --coverage
-# Run configured pre-commit secret scanner against staged changes
+if git diff --cached | grep -nE '(sk_live_|rk_live_|api_key=|BEGIN [A-Z ]*PRIVATE KEY)'; then echo "Secret pattern detected in staged diff" >&2; exit 1; fi
 ```
+
+> Pair this staged-diff check with the repository's configured pre-commit and CI secret scanner.
 
 ---
 
@@ -279,7 +281,7 @@ Run: `forge test --runs 10000` for fuzz variants.
 
 ## 6. Immediate Next Steps (Do This Week)
 
-1. [ ] Add `# Run configured pre-commit secret scanner against staged changes` pre-commit hook
+1. [ ] Wire a pre-commit secret-scanning hook (starting with the staged-diff check in §1) to block staged API keys and private keys
 2. [ ] Remove `--no-audit` from npm install; fix vulnerabilities
 3. [ ] Add CSRF middleware to all state-changing routes
 4. [ ] Add CORS configuration with explicit origins
