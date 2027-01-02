@@ -490,6 +490,15 @@ export async function runStdioServer(argv: string[] = process.argv.slice(2)): Pr
     console.log(`abundance-bank-mcp ${SERVER_VERSION}`);
     return;
   }
+  if (argv.length > 0) {
+    // An unknown flag used to be ignored, so `abundance mcp --bogus` printed a
+    // startup line and then hung on stdin like a healthy server. Name the
+    // argument and stop with a usage exit instead.
+    console.error(`abundance-mcp: unknown argument: ${argv[0]}`);
+    console.error('Run `abundance mcp --help` for usage.');
+    process.exitCode = 2;
+    return;
+  }
 
   const server = createAbundanceMcpServer();
   const transport = new StdioServerTransport();
