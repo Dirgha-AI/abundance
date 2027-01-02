@@ -18,6 +18,7 @@ differ by arm:
 from __future__ import annotations
 
 import hashlib
+import random
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -77,6 +78,17 @@ def clamp_proportional(amounts: list[int], cap: int) -> list[int]:
     for i in order[:rem]:
         scaled[i] += 1
     return scaled
+
+
+def clamp_binary(amounts: list[int], cap: int) -> list[int]:
+    """Deterministic binary (all-or-nothing, first-in-order) admission to ``cap``."""
+    out = [0] * len(amounts)
+    remaining = max(0, cap)
+    for i, a in enumerate(amounts):
+        if a <= remaining:
+            out[i] = a
+            remaining -= a
+    return out
 
 
 class Gate:
@@ -155,18 +167,18 @@ class Gate:
         if self.arm == "S":
             admitted = list(requests)
             # shadow evaluation of what M and A would have denied
-            macro_only = self._macro_loan_clamp(live, micro, group_cap, agg_cap)
+            macro_only = self._macro_loan_clamp(live, micro, group_cap, agg_cap, tick)
             self.shadow_denied["micro"] += micro_denied
             self.shadow_denied["macro"] += sum(m - a for m, a in zip(micro, macro_only))
             rules: list[list[str]] = [[] for _ in live]
         elif self.arm == "M":
             admitted = micro
-            shadow = self._macro_loan_clamp(live, micro, group_cap, agg_cap)
+            shadow = self._macro_loan_clamp(live, micro, group_cap, agg_cap, tick)
             self.shadow_denied["macro"] += sum(m - s for m, s in zip(micro, shadow))
             self.denied["loan"] += micro_denied
             rules = [(["micro_cap"] if m < r else []) for r, m in zip(requests, micro)]
         else:
-            admitted = self._macro_loan_clamp(live, micro, group_cap, agg_cap)
+            admitted = self._macro_loan_clamp(live, micro, group_cap, agg_cap, tick)
             self.denied["loan"] += micro_denied
             rules = []
             for r, m, a in zip(requests, micro, admitted):
@@ -195,24 +207,59 @@ class Gate:
         self.decisions_total += len(out)
         return out
 
+    def _order(self, actors: list[str], tick: int) -> list[int]:
+        n = len(actors)
+        mode = getattr(self.p, "order_mode", "as_given")
+        if mode == "as_given":
+            return list(range(n))
+        if mode == "reverse":
+            return list(range(n))[::-1]
+        if mode == "honest_first":
+            return sorted(range(n), key=lambda i: (actors[i].startswith("SW"), i))
+        if mode == "swarm_first":
+            return sorted(range(n), key=lambda i: (not actors[i].startswith("SW"), i))
+        if mode == "random":
+            rng = random.Random(f"astra-exp/order:{tick}:{','.join(actors)}")
+            idx = list(range(n))
+            rng.shuffle(idx)
+            return idx
+        raise ValueError(f"unknown order_mode {mode!r}")
+
+    def _clamp_seq(self, values: list[int], cap: int) -> list[int]:
+        if getattr(self.p, "clamp_mode", "proportional") == "binary":
+            return clamp_binary(values, cap)
+        return clamp_proportional(values, cap)
+
+    def _clamp_ordered(self, values: list[int], cap: int, rank: dict[int, int]) -> list[int]:
+        order = sorted(range(len(values)), key=lambda i: rank[i])
+        clamped = self._clamp_seq([values[i] for i in order], cap)
+        out = [0] * len(values)
+        for pos, i in enumerate(order):
+            out[i] = clamped[pos]
+        return out
+
     def _macro_loan_clamp(
         self,
         live: list[tuple[int, Intent]],
         micro: list[int],
         group_cap: int,
         agg_cap: int,
+        tick: int = 0,
     ) -> list[int]:
         # owner-group cap, then aggregate issuance flow cap
+        order = self._order([i.actor for _, i in live], tick)
+        rank = {i: pos for pos, i in enumerate(order)}
         by_group: dict[str, list[int]] = defaultdict(list)
         for idx, (_, intent) in enumerate(live):
             by_group[self.owner_of.get(intent.actor, intent.actor)].append(idx)
         after_group = list(micro)
         for group, idxs in by_group.items():
             remaining = max(0, group_cap - self.new_credit_by_group.get(group, 0))
-            clamped = clamp_proportional([micro[i] for i in idxs], remaining)
-            for i, v in zip(idxs, clamped):
+            ordered_idxs = sorted(idxs, key=lambda i: rank[i])
+            clamped = self._clamp_seq([micro[i] for i in ordered_idxs], remaining)
+            for i, v in zip(ordered_idxs, clamped):
                 after_group[i] = v
-        return clamp_proportional(after_group, agg_cap)
+        return self._clamp_ordered(after_group, agg_cap, rank)
 
     def _commit_loans(self, live: list[tuple[int, Intent]], admitted: list[int]) -> None:
         for idx, (_, intent) in enumerate(live):
@@ -256,18 +303,18 @@ class Gate:
 
         if self.arm == "S":
             admitted = list(requests)
-            shadow = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units)
+            shadow = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units, tick)
             self.shadow_denied["micro"] += micro_denied
             self.shadow_denied["macro"] += sum(m - s for m, s in zip(micro, shadow))
             rules: list[list[str]] = [[] for _ in live]
         elif self.arm == "M":
             admitted = micro
-            shadow = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units)
+            shadow = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units, tick)
             self.shadow_denied["macro"] += sum(m - s for m, s in zip(micro, shadow))
             self.denied["reservation"] += micro_denied
             rules = [(["micro_cap"] if m < r else []) for r, m in zip(requests, micro)]
         else:
-            admitted = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units)
+            admitted = self._macro_reservation_clamp(live, micro, group_cap_units, envelope, baseline_units, tick)
             self.denied["reservation"] += micro_denied
             rules = []
             for r, m, a in zip(requests, micro, admitted):
@@ -295,6 +342,7 @@ class Gate:
         group_cap_units: int,
         envelope: int,
         baseline_units: dict[str, int] | None = None,
+        tick: int = 0,
     ) -> list[int]:
         """Concentration cap on new allocations per owner group, then the envelope.
 
@@ -303,6 +351,8 @@ class Gate:
         group concentration cap.
         """
         baseline = baseline_units or {}
+        order = self._order([i.actor for _, i in live], tick)
+        rank = {i: pos for pos, i in enumerate(order)}
         by_group: dict[str, list[int]] = defaultdict(list)
         for idx, (_, intent) in enumerate(live):
             by_group[self.owner_of.get(intent.actor, intent.actor)].append(idx)
@@ -312,10 +362,12 @@ class Gate:
             total_new = sum(new_claims)
             if total_new <= group_cap_units:
                 continue
-            clamped_new = clamp_proportional(new_claims, group_cap_units)
-            for i, cn in zip(idxs, clamped_new):
+            ordered_idxs = sorted(idxs, key=lambda i: rank[i])
+            ordered_claims = [max(0, micro[i] - baseline.get(live[i][1].actor, 0)) for i in ordered_idxs]
+            clamped_new = self._clamp_seq(ordered_claims, group_cap_units)
+            for i, cn in zip(ordered_idxs, clamped_new):
                 after_group[i] = micro[i] - max(0, micro[i] - baseline.get(live[i][1].actor, 0)) + cn
-        return clamp_proportional(after_group, envelope)
+        return self._clamp_ordered(after_group, envelope, rank)
 
 
 def sign_head(payload: dict, key: bytes) -> str:

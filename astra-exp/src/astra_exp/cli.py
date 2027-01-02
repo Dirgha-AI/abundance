@@ -69,6 +69,15 @@ def _cmd_checks(args: argparse.Namespace) -> int:
     return 0 if conservation["ok"] and solver["feasible"] and solver["maximal"] else 1
 
 
+def _cmd_g3(args: argparse.Namespace) -> int:
+    from .g3 import main as g3_main
+
+    argv2 = ["--out", args.out, "--workers", str(args.workers)]
+    if args.analyse_only:
+        argv2.append("--analyse-only")
+    return g3_main(argv2)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="astra-exp", description="ASTRA-EXP-1 experiment harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -105,6 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     p_chk.add_argument("--shock", choices=["benign", "price_shock", "compound"], default="compound")
     p_chk.add_argument("--seed", type=int, default=1)
     p_chk.set_defaults(func=_cmd_checks)
+
+    p_g3 = sub.add_parser("g3", help="run the G3 heuristic/ablation/held-out campaign")
+    p_g3.add_argument("--out", default="results/g3")
+    p_g3.add_argument("--workers", type=int, default=4)
+    p_g3.add_argument("--analyse-only", action="store_true")
+    p_g3.set_defaults(func=_cmd_g3)
 
     args = parser.parse_args(argv)
     return args.func(args)

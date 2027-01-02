@@ -1,4 +1,4 @@
-# astra-exp — smallest Abundance–Astra S/M/A × Ø/R1/R2 experiment (G0–G2)
+# astra-exp — smallest Abundance–Astra S/M/A × Ø/R1/R2 experiment (G0–G3)
 
 This package is the minimal run harness for the experiment designed in
 `plans/2026-12-30-experiment-research-abundance-astra.md` and its adversarial
@@ -35,9 +35,10 @@ astra-exp/
 │   ├── solver.py     # exact tiny solver + independent conservation check
 │   ├── witness.py    # micro-legal accumulation falsification witnesses
 │   ├── pilot.py      # paired pilot runner, statistics, sensitivity grid
-│   └── cli.py        # `astra-exp run|pilot|verify|witness|checks`
-├── tests/            # pytest suite (44 tests)
-├── results/          # pilot outputs, both confirmations, receipts, sensitivity grids
+│   ├── g3.py         # G3 campaign: held-out families, ablations, ordering, starvation, sensitivity
+│   └── cli.py        # `astra-exp run|pilot|verify|witness|checks|g3`
+├── tests/            # pytest suite (52 tests)
+├── results/          # pilot outputs, both confirmations, receipts, sensitivity grids, G3 campaign (results/g3)
 ├── figures/          # paper figures (PNG/SVG) and make_figures.py, generated from the confirmation JSON
 └── G0-SCOPE.md       # the frozen scope statement
 ```
@@ -55,6 +56,7 @@ astra-exp checks                          # conservation + tiny solver on one ru
 astra-exp run --arm A --adversary R2 --shock compound --seed 1
 astra-exp pilot --seeds 16 --shocks benign price_shock compound --out results/pilot --sensitivity
 astra-exp verify results/pilot/receipts/*.json
+astra-exp g3 --out results/g3 --workers 4    # 11,168-run G3 campaign (~15 min on 4 cores)
 ```
 
 ## What the pilot shows (and what it does not)
@@ -77,6 +79,39 @@ See `results/pilot/pilot.md` and the report. In the 16-seed development pilot:
 
 The pilot is 16 development seeds on one synthetic economy: a mechanism check,
 not a powered confirmatory result.
+
+## What G3 adds (held-out campaign)
+
+`astra-exp g3` runs 11,168 economies on **fresh seeds 17+** (the pilot used 1–16):
+nine shock families (the three frozen ones plus `energy_shock`, `capacity_shock`,
+`mild_compound`, `severe_compound`, `early_compound`, `late_compound`), ten rule
+variants (leave-one-rule-out for the aggregate issuance cap, group credit cap,
+reservation envelope and group reservation share; coarse global cap; group-only;
+binary all-or-nothing clamp), five ordering modes, long-attack starvation probes,
+one- and two-dimensional threshold sweeps, ±10-tick attack-timing offsets and two
+held-out ownership graphs (R3 two swarm clusters, R2solo independent owners).
+Results: `results/g3/g3.md` (tables) and `g3.json` (full analysis).
+
+Headline (32 seeds per cell, paired permutation + bootstrap):
+- **Adversary-attributable effect survives everywhere it is defined**: τ_adv < 0
+  with 95% CI excluding 0 in all 9 families (R1 and R2), both held-out graph
+  regimes and both timing offsets.
+- **Honest-channel non-inferiority does not survive**: A − M on the Ø arm is
+  −0.127 compound and −0.241 early_compound, but **+0.125 capacity_shock**,
+  **+0.019 severe_compound** and +0.070 K3 on mild_compound. The aggregate
+  issuance cap is procyclical (κ × lagged output shrinks when output shrinks),
+  so a capacity-led shock starves a solvent producer's working-capital loan; it
+  misses wages and its energy bill and the energy operator enters distress.
+- **Rule ablation**: the aggregate issuance cap is load-bearing on
+  severe_compound R2 (0.011 → 0.140 when removed) and is the source of the
+  honest-channel harm (capacity_shock Ø 0.147 → 0.046 when removed); the group
+  reservation share is load-bearing on compound R2 (0.020 → 0.033); the group
+  credit cap never binds (no change from $12.5k to $1e12).
+- **Binary clamp is fragile**: 0.125–0.138 third-party distress on compound /
+  severe Ø vs 0.009–0.014 for proportional, and order-sensitive (severe R1:
+  reverse 0.000 vs as-given 0.138). Proportional clamping is order-invariant.
+- **Starvation**: honest loan admission under A is 0.1–1.6% on every shock
+  family; longest honest refusal streak 14–58 ticks (the shock window).
 
 ## Limits
 
