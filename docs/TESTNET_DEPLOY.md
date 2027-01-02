@@ -10,7 +10,7 @@ A real testnet deploy needs a **funded `DEPLOYER_PRIVATE_KEY`** holding test QDA
 
 | Requirement | Notes |
 |---|---|
-| Foundry | Built and tested with `forge 1.10.0`. On this workstation it is at `D:\programs\foundry\forge.exe`, not on `PATH`. |
+| Foundry | Built and tested with `forge 1.10.0` (`$FORGE_BIN` or `forge` on `PATH`). |
 | Solidity 0.8.24 | `foundry.toml` pins `solc_version = "0.8.24"`; forge downloads it on first build. |
 | forge-std | `lib/` is gitignored. `foundry.lock` pins forge-std `v1.17.0` (`f3dae6e`). If `lib/forge-std` is empty, run `forge install foundry-rs/forge-std --no-commit` or clone that revision into `lib/forge-std`. |
 | tUSD8 on the target chain | QDay Aevum testnet: `0x456569838f1d43009A91ebA4263147Afd7233483`, 6 decimals. This is the only address the deploy script defaults, and only on chain id 44005. |

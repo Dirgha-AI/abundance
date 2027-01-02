@@ -1,7 +1,7 @@
 # Abundance Protocol 2.0 — Complete Build Plan (SOTA / Competition-Proof)
 
 ## Completed (local commits only — NOT pushed)
-- [x] P1: Download repo from private `salikshah/abundance-2.0` → `D:\Projects\Public\abundance protocol 2.0`
+- [x] P1: Clone repository into local working tree
 - [x] P1: Baseline verification (7/7 bank tests, 11/11 vitest files, 132 tests, 0 type errors)
 - [x] P1: PostgreSQL double-entry ledger + hash-chained audit (migrations 002/003, LedgerService)
 - [x] P2: On-chain x402 finality verification (viem receipt + Transfer log match + paymentId non-reuse)

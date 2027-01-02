@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-23  
 **Status:** Internal security review — NOT for public release  
-**Scope:** All code committed to `D:\Projects\Public\abundance protocol 2.0` (11 local commits, not pushed)
+**Scope:** All code committed to the repository working tree (11 local commits, not pushed)
 
 ---
 

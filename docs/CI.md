@@ -33,7 +33,7 @@ that failed — audit findings above `high`), or `SKIP`.
 Forty lines of detail that matter in practice:
 
 - **Foundry is optional and never fails the run.** The script tries `forge` on `PATH`, then
-  `$FORGE_BIN`, then the known install paths (`D:\programs\foundry\forge.exe` on Windows,
+  `$FORGE_BIN`, then the standard Foundry install paths (`~/.foundry/bin/forge`,
   `~/.foundry/bin/forge` elsewhere). If none work, `contracts` reports `SKIP` with an install hint
   instead of failing, so the harness is still useful on a machine without Foundry — but a `SKIP`
   on `contracts` means the Solidity tests did not run, and you should not read it as green.
@@ -81,9 +81,9 @@ tar xzf actions-runner-linux-x64.tar.gz
 
 # 3. A registration token (expires in one hour; the UI path is
 #    Settings -> Actions -> Runners -> New self-hosted runner)
-TOKEN=$(gh api -X POST repos/salikshah/abundance-2.0/actions/runners/registration-token --jq .token)
+TOKEN=$(gh api -X POST repos/Dirgha-AI/abundance/actions/runners/registration-token --jq .token)
 
-./config.sh --url https://github.com/salikshah/abundance-2.0 \
+./config.sh --url https://github.com/Dirgha-AI/abundance \
   --token "$TOKEN" --labels self-hosted,linux --name abundance-vps --unattended
 
 # 4. Run it as a service

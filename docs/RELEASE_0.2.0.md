@@ -69,10 +69,10 @@ Every result below was produced by running the command in this repository at `ma
 | Test suite | `npx vitest run` | **271 tests passed, 20 files**, 0 failed |
 | Security gate (fail-closed) | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
 | Startup durability guard | `npx vitest run tests/security/startup-durability.test.ts` | 3 tests passed |
-| Reputation write authorization | `D:\programs\foundry\forge.exe test --match-contract ReputationRegistryAuthTest` | 6 tests passed |
+| Reputation write authorization | `forge test --match-contract ReputationRegistryAuthTest` | 6 tests passed |
 | Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
 | Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |
-| Smart contracts | `D:\programs\foundry\forge.exe test` | **20 passed across 3 suites**, 0 failed, 0 skipped; `testFuzzSplitConservation(uint128)` at 1000 runs |
+| Smart contracts | `forge test` | **20 passed across 3 suites**, 0 failed, 0 skipped; `testFuzzSplitConservation(uint128)` at 1000 runs |
 | Production build | `npm run build` (`vite build && tsc`) | Succeeds — bundle emitted to `dist-web/`, then tsc clean |
 | MCP tool surface | read `src/mcp/server.ts` | 6 `server.tool(...)` registrations (server not started) |
 | Dependency vulnerabilities | `npm audit` | See [`SECURITY_ADVISORIES.md`](./SECURITY_ADVISORIES.md) — counts move with the advisory database, so they are not restated here |

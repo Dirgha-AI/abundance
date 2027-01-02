@@ -12,7 +12,7 @@ refusals intact. Nothing here needs a funded wallet or a public chain.
 ## Run it
 
 ```bash
-git clone https://github.com/salikshah/abundance-2.0
+git clone https://github.com/Dirgha-AI/abundance
 cd abundance-2.0
 npm install
 npm run demo:first-run          # .env is optional; defaults are enough

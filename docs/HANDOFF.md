@@ -74,7 +74,7 @@ non-custodial repositioning reviewed by counsel.
 
 | Thing | Location |
 |---|---|
-| Repository | `github.com/salikshah/abundance-2.0` (private), remote name `github` |
+| Repository | `github.com/Dirgha-AI/abundance`, remote name `origin` |
 | Linux server | `ssh dirgha-server` — root@31.97.239.223, Docker, node 22, Foundry at `/opt/foundry/bin/forge`, clone at `/root/abundance` |
 | CI | self-hosted runner service `actions.runner.salikshah-abundance-2.0.dirgha-server.service`; its Postgres publishes `5433:5432` because 5432 is taken |
 | Testnet deployer | key file at `/root/.abundance-deployer.json` on the server — **never copy its contents into a repo, an env var in a doc, or a chat** |
