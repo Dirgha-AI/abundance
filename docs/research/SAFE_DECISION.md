@@ -7,7 +7,7 @@ Method, so the reader knows what is measured and what is researched:
 
 - **Measured** items were run from this machine on 2026-11-27: `eth_getCode` against
   `https://rpc-test.qday.info`, and a Foundry gas harness on Safe v1.4.1 (`forge 1.10.0`, solc 0.8.24,
-  optimizer 200 runs; scratch project at `~/.capy/work/safegas`).
+  optimizer 200 runs; verified in a local scratch Foundry project).
 - **Researched** items are cited by URL; GitHub facts carry the API's own dates.
 - Anything inferred is labelled `INFERRED`.
 - **No prices are invented.** Where a vendor or firm does not publish a price, the document says so.

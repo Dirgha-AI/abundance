@@ -1,6 +1,6 @@
 # Policy engines, sanctions/KYB, auditability, SOC 2
 
-Research date: **2026-11-27**. Repo: `abundance-2.0`, branch `main`, HEAD `59ec850`.
+Research date: **2026-11-27**. Repo: `Dirgha-AI/abundance`, branch `main`, HEAD `59ec850`.
 Everything in §0 was read from the code in this checkout. Everything in §1–§6 was read from the
 sources cited inline, on the date given; where I am reasoning rather than reporting, the sentence
 says so.
@@ -13,7 +13,7 @@ correcting them — they change what needs to be built.
 ## 0. What the code actually does
 
 **"The Arniko gate"** is not an authorization engine. `src/bridge/arniko-bridge.ts:52-103` POSTs a
-code sample to `POST {ARNIKO_URL}/api/arniko/scans` with `tools: ['semgrep','trufflehog']` and maps
+code sample to `POST {ARNIKO_URL}/api/arniko/scans` with configured static-analysis and secret-scanning tools and maps
 the response to `passed`. Its fail-closed behaviour is correct and well built (§1.1), but it decides
 "is this code safe to run", not "may this entity spend this amount to this payee".
 

@@ -177,7 +177,7 @@ mainnet deployment.
 Run Foundry fuzz tests:
 
 ```bash
-cd D:\Projects\Public\abundance protocol 2.0
+cd <repo-root>
 forge test --contracts test/AbundanceTreasuryEscrow.t.sol -vv
 ```
 

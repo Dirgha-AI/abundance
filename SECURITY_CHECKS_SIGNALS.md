@@ -25,9 +25,9 @@ It is divided into four layers:
 ### 1.2 Secrets Detection
 | Check | Tool | Frequency | Fail Condition |
 |-------|------|-----------|----------------|
-| Secret scanning | `gitleaks` / `trufflehog` | Pre-commit + CI | Any secret detected |
+| Secret scanning | Pre-commit + CI secret scanner | Pre-commit + CI | Any secret detected |
 | `.env` committed | Custom pre-commit hook | Pre-commit | `.env`, `.env.local`, `*.key`, `*.pem` in repo |
-| Hardcoded keys | `trufflehog --rules` | Pre-commit | `sk_live`, `rk_live`, `api_key=` patterns |
+| Hardcoded keys | Secret-pattern rules | Pre-commit | `sk_live`, `rk_live`, `api_key=` patterns |
 
 ### 1.3 Code Quality
 | Check | Tool | Frequency | Fail Condition |
@@ -51,8 +51,10 @@ It is divided into four layers:
 npx lint-staged
 npx tsc --noEmit
 npx vitest run --coverage
-npx gitleaks protect --staged
+if git diff --cached | grep -nE '(sk_live_|rk_live_|api_key=|BEGIN [A-Z ]*PRIVATE KEY)'; then echo "Secret pattern detected in staged diff" >&2; exit 1; fi
 ```
+
+> Pair this staged-diff check with the repository's configured pre-commit and CI secret scanner.
 
 ---
 
@@ -279,7 +281,7 @@ Run: `forge test --runs 10000` for fuzz variants.
 
 ## 6. Immediate Next Steps (Do This Week)
 
-1. [ ] Add `npx gitleaks protect --staged` pre-commit hook
+1. [ ] Wire a pre-commit secret-scanning hook (starting with the staged-diff check in §1) to block staged API keys and private keys
 2. [ ] Remove `--no-audit` from npm install; fix vulnerabilities
 3. [ ] Add CSRF middleware to all state-changing routes
 4. [ ] Add CORS configuration with explicit origins

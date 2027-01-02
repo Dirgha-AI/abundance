@@ -14,7 +14,7 @@
 | Security suite | `npx vitest run tests/security/security.test.ts` | 82 tests passed |
 | Arniko fail-closed gate | `npx vitest run tests/security/arniko-gate.test.ts` | 6 tests passed |
 | Route integration | `npx vitest run tests/routes/bank.integration.test.ts` | 12 tests passed |
-| Smart contracts | `D:\programs\foundry\forge.exe test` | 20 tests passed across 3 suites, 0 failed; one fuzz test at 1000 runs |
+| Smart contracts | `forge test` | 20 tests passed across 3 suites, 0 failed; one fuzz test at 1000 runs |
 | Production build | `npm run build` | Succeeds (`vite build`, then `tsc`) |
 | Dependency advisories | `npm audit` | Tracked in [`docs/SECURITY_ADVISORIES.md`](docs/SECURITY_ADVISORIES.md). Counts move with the advisory database, so they are deliberately not restated here. |
 
@@ -79,7 +79,7 @@ Three suites, **20 tests, all passing**: `test/AbundanceTreasuryEscrow.t.sol` (9
 - `testNonSponsorCannotSetAllowlist`
 - `testSponsorAloneCannotActivateKillSwitch`
 
-Foundry 1.10.0 installed at `D:\programs\foundry`; `forge-std` vendored under `lib/forge-std`.
+Foundry 1.10.0 installed; `forge-std` vendored under `lib/forge-std`.
 
 NOT yet done: contract not deployed to QDay Aevum testnet, no third-party audit, no formal verification (the Certora spec is a scaffold).
 **To make real:** deploy to testnet, third-party audit.

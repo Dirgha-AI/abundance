@@ -1,6 +1,6 @@
 # AGENTS.md — Abundance Protocol 2.0
 
-Guidance for AI coding agents (Claude, Cursor, Copilot, OpenCode, etc.) working in this repository.
+Guidance for AI coding agents working in this repository.
 
 ## What this repo is
 
@@ -115,7 +115,7 @@ npm run dev             # tsx watch src/daemon/index.ts
 - Pre-spend scanning (`ARNIKO_URL`) fails closed; `ARNIKO_FAIL_OPEN` is honoured outside production only.
 - Sanctions screening (`SANCTIONS_MODE=yente`, `SANCTIONS_YENTE_URL`) refuses to start disabled in
   production and blocks the application when the screener is unreachable.
-- Foundry at `D:\programs\foundry\forge.exe` on the maintainer's Windows box, `/opt/foundry/bin/forge`
+- Foundry `forge` on `PATH` (or `$FORGE_BIN` / `/opt/foundry/bin/forge`)
   on the Linux runner, `~/.foundry/bin/forge` when installed from a release tarball.
 - `@openzeppelin/contracts` (MIT) is a dependency for `EIP712`/`ECDSA`; `foundry.toml` maps
   `@openzeppelin/` to `node_modules`.

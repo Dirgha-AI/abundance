@@ -50,7 +50,7 @@ reads as if the software were deployable today is a defect in this pack.
 | Pricing | `/pricing` | always |
 
 **Header, right side:** status pill `Pre-production` (links to `/security#status`), then the primary CTA
-button **Read the source** → `https://github.com/salikshah/abundance-2.0`.
+button **Read the source** → `https://github.com/Dirgha-AI/abundance`.
 
 **Secondary (footer, and a "More" menu on viewports under 1024 px):** `/about`, `/changelog`,
 `/docs/research`, `/security#disclosure`.
@@ -85,7 +85,7 @@ Four columns plus a legal row.
 - Decision audit → `/docs/research/verdicts`
 - Market analysis → `/docs/research/market-position`
 - Changelog → `/changelog`
-- Source (Apache-2.0) → `https://github.com/salikshah/abundance-2.0`
+- Source (Apache-2.0) → `https://github.com/Dirgha-AI/abundance`
 
 **Column 4 — Company**
 - About → `/about`
@@ -858,7 +858,7 @@ and the sanctions screener (which blocks onboarding when absent).
 ## Run it
 
 ```bash
-git clone https://github.com/salikshah/abundance-2.0.git
+git clone https://github.com/Dirgha-AI/abundance.git
 cd abundance-2.0
 npm install
 
@@ -1104,7 +1104,7 @@ Contact: `hello@dirgha.ai` · security: `hello@dirgha.ai` · enterprise: `hello@
 ```md
 # Changelog
 
-This page renders [`CHANGELOG.md`](https://github.com/salikshah/abundance-2.0/blob/main/CHANGELOG.md)
+This page renders [`CHANGELOG.md`](https://github.com/Dirgha-AI/abundance/blob/main/CHANGELOG.md)
 from the repository. It follows Keep a Changelog and semantic versioning. Nothing is edited on the way
 in: if an entry says a defect was fixed, the commit that fixed it is in the same release.
 

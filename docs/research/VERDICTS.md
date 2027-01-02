@@ -217,8 +217,8 @@ Cedar at the policy call site with approver quorum and cumulative budgets; a rea
 ## 4. What this means for future builds
 
 **The strategic correction matters more than any single fix.** "Zero-human treasury" is a custody
-product, and custody is licensed, underwritten and dominated by chartered competitors — Coinbase
-already ships server-side caps an agent cannot change, and Catena has a bank charter path plus a
+product, and custody is licensed, underwritten and dominated by chartered custodians — hosted
+wallet platforms already ship server-side caps an agent cannot change, and chartered issuers pair that with a
 product that reimburses failed controls. We cannot out-custody either of them. What we can own is the
 narrower, defensible claim: **spend authority for autonomous operations — non-custodial,
 customer-deployed contracts, with a control structure that survives an agent holding the approval

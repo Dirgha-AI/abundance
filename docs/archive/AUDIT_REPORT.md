@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-23 (point-in-time self-audit; status of each finding re-checked 2026-11-27)
 **Auditor:** AI agent (self-audit of own work)
-**Scope:** All 18 commits on `main`, pushed to `github.com/salikshah/abundance-2.0`
+**Scope:** All 18 commits on `main`, pushed to `github.com/Dirgha-AI/abundance`
 **Method:** Static code review + live adversarial testing + database verification
 
 > **This is an AI self-audit, not a third-party security audit.** The ratings and test numbers below describe the repository as it stood on 2026-11-23. Read them as history plus a remediation ledger, not as the current state — for that, see [`STATUS_AND_REMAINING.md`](STATUS_AND_REMAINING.md) and [`docs/RELEASE_0.2.0.md`](docs/RELEASE_0.2.0.md).
@@ -115,7 +115,7 @@ No Authorization header, no API key, no CSRF token required.
 **Status:** CONFIRMED
 
 **Finding:**
-- PostgreSQL 18 is installed and running at `D:\programs\postgres18\data`
+- PostgreSQL 18 is installed and running at the local PostgreSQL 18 data directory
 - Database `abundance_protocol` exists with 5 tables (migrations applied manually via psql)
 - `audit_events` table has **0 rows** — audit path never exercised against DB
 - `ledger_entries` has 2 rows from manual psql insert, not from app

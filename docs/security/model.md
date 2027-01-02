@@ -35,4 +35,4 @@ Abundance Bank is engineered so that the treasury's rules cannot be bypassed by 
 
 ## Disclosure
 
-See [SECURITY.md](https://github.com/salikshah/abundance-2.0/blob/main/SECURITY.md) for the vulnerability disclosure policy. Do not file public issues for vulnerabilities.
+See [SECURITY.md](https://github.com/Dirgha-AI/abundance/blob/main/SECURITY.md) for the vulnerability disclosure policy. Do not file public issues for vulnerabilities.
