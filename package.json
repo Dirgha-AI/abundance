@@ -30,7 +30,8 @@
     "mcp": "tsx --tsconfig tsconfig.runtime.json src/mcp/server.ts",
     "x402:proof": "tsx --tsconfig tsconfig.runtime.json scripts/x402-base-sepolia-proof.ts",
     "gen:escrow-abi": "tsx scripts/generate-escrow-abi.ts",
-    "demo:first-run": "tsx --tsconfig tsconfig.runtime.json scripts/first-run-smoke.ts"
+    "demo:first-run": "tsx --tsconfig tsconfig.runtime.json scripts/first-run-smoke.ts",
+    "demo:bess-swarm": "tsx --tsconfig tsconfig.runtime.json demos/bess-swarm-defense/run.ts"
   },
   "dependencies": {
     "@cedar-policy/cedar-wasm": "^4.15.0",
