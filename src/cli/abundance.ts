@@ -104,7 +104,23 @@ export async function probe(
   timeoutMs = 3000
 ): Promise<ProbeResult> {
   const url = new URL(path, baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    // A refused connection or a timeout is the common first-run case: the
+    // daemon is not running yet. Name the URL and the next step instead of
+    // letting the bare "fetch failed" reach the user.
+    const detail =
+      error instanceof Error && error.cause instanceof Error
+        ? `${error.message}: ${error.cause.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    throw new Error(
+      `cannot reach the Abundance daemon at ${url.toString()}: ${detail}. Start it with \`abundance serve\` or pass the daemon's address with --url.`
+    );
+  }
   const text = await response.text();
   let body: unknown = text;
   try {

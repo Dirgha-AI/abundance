@@ -87,3 +87,11 @@ describe('abundance bin', () => {
     expect(result.body).toEqual({ status: 'healthy' });
   });
 });
+
+describe('unreachable daemon', () => {
+  it('names the URL, the cause and the next step when the daemon is unreachable', async () => {
+    await expect(probe('http://127.0.0.1:9', '/health')).rejects.toThrow(
+      /cannot reach the Abundance daemon at http:\/\/127\.0\.0\.1:9\/health.*abundance serve.*--url/
+    );
+  });
+});
