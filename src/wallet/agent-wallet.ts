@@ -192,8 +192,18 @@ export class AgentWallet {
    * Throws {@link WalletPolicyError} rather than returning a refusal: a caller that
    * forgets to inspect a result cannot accidentally spend.
    */
+  /**
+   * Concurrency invariant: reserve the daily budget synchronously before
+   * yielding to the async signer so concurrent authorize() calls cannot
+   * observe a stale spentTodayMicro and mint authorizations past dailyLimitMicro.
+   * If signing throws, release the reservation only if the same UTC day bucket
+   * is still active so failed signs neither leak budget nor corrupt a rolled day.
+   */
   async authorize(request: PaymentRequest): Promise<PaymentAuthorization> {
     this.check(request);
+
+    const authDay = this.dayStamp;
+    this.spentTodayMicro += request.amountMicro;
 
     const now = this.now();
     const message: PaymentAuthorizationMessage = {
@@ -219,19 +229,24 @@ export class AgentWallet {
       purposeHash: message.purposeHash,
     };
 
-    const signature = await this.signer.signTypedData({
-      domain: paymentDomain(this.limits.chainId),
-      types: PAYMENT_TYPES,
-      primaryType: 'Payment',
-      message: typedMessage,
-    });
-
-    // Count it only once the signature exists, so a signing failure does not
-    // silently consume the user's daily budget.
-    this.rollDay();
-    this.spentTodayMicro += request.amountMicro;
-
-    return { message, signature };
+    try {
+      const signature = await this.signer.signTypedData({
+        domain: paymentDomain(this.limits.chainId),
+        types: PAYMENT_TYPES,
+        primaryType: 'Payment',
+        message: typedMessage,
+      });
+      return { message, signature };
+    } catch (err) {
+      this.rollDay();
+      if (this.dayStamp === authDay) {
+        this.spentTodayMicro =
+          this.spentTodayMicro >= request.amountMicro
+            ? this.spentTodayMicro - request.amountMicro
+            : 0n;
+      }
+      throw err;
+    }
   }
 }
 
@@ -268,6 +283,9 @@ export async function verifyPaymentAuthorization(
   }
   if (BigInt(message.deadline) < BigInt(now)) {
     return { valid: false, reason: 'Authorization has expired' };
+  }
+  if (BigInt(message.amountMicro) <= 0n) {
+    return { valid: false, reason: 'Authorization amount must be positive' };
   }
   if (expected.maxPerPaymentMicro !== undefined && BigInt(message.amountMicro) > expected.maxPerPaymentMicro) {
     return { valid: false, reason: `Authorization exceeds the policy cap of ${expected.maxPerPaymentMicro}` };

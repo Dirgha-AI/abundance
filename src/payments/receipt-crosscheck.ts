@@ -28,7 +28,7 @@ export type ReconcileVerdict =
   | { agreed: false; reason: string };
 
 function logKey(log: ComparableLog): string {
-  return `${log.address.toLowerCase()}:${log.topics.join(',')}:${log.data.toLowerCase()}`;
+  return `${log.address.toLowerCase()}:${log.topics.map((t) => t.toLowerCase()).join(',')}:${log.data.toLowerCase()}`;
 }
 
 /**
@@ -96,13 +96,21 @@ export function requireIndependentConfirmations(
   confirmedBy: string[],
   minConfirmations: number
 ): CrossCheckOutcome {
-  if (confirmedBy.length >= minConfirmations) {
-    return { ok: true, confirmedBy };
+  const distinct: string[] = [];
+  const seen = new Set<string>();
+  for (const label of confirmedBy) {
+    const normalized = label.trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    distinct.push(label);
+  }
+  if (distinct.length >= minConfirmations) {
+    return { ok: true, confirmedBy: distinct };
   }
   return {
     ok: false,
     reason:
-      `Only ${confirmedBy.length} independent RPC(s) confirmed this transaction; ` +
+      `Only ${distinct.length} independent RPC(s) confirmed this transaction; ` +
       `policy requires ${minConfirmations}`,
   };
 }
@@ -123,17 +131,24 @@ export function crossCheckOutcome(input: CrossCheckInput): CrossCheckOutcome {
   const confirmedBy = [input.labels.primary];
 
   if (input.secondary) {
+    const secondaryLabel = input.labels.secondary ?? 'secondary';
+    if (secondaryLabel.trim().toLowerCase() === input.labels.primary.trim().toLowerCase()) {
+      return {
+        ok: false,
+        reason: `Primary and secondary RPC labels must be distinct independent providers (${input.labels.primary})`,
+      };
+    }
     if ('error' in input.secondary) {
       return {
         ok: false,
-        reason: `Secondary RPC ${input.labels.secondary ?? 'unknown'} could not confirm the transaction: ${input.secondary.error}`,
+        reason: `Secondary RPC ${secondaryLabel} could not confirm the transaction: ${input.secondary.error}`,
       };
     }
     const verdict = reconcileReceipts(input.primary, input.secondary.receipt);
     if (!verdict.agreed) {
       return { ok: false, reason: verdict.reason };
     }
-    confirmedBy.push(input.labels.secondary ?? 'secondary');
+    confirmedBy.push(secondaryLabel);
   }
 
   return requireIndependentConfirmations(confirmedBy, input.minConfirmations);
